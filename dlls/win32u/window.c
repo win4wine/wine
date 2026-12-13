@@ -2458,7 +2458,7 @@ NTSTATUS get_window_region( HWND hwnd, BOOL surface, HRGN *region, RECT *visible
 {
     NTSTATUS status;
     RGNDATA *data;
-    size_t size = 256;
+    size_t size = 4096;  /* 256 rectangles: a shaped window's region fits, so one request */
 
     *region = 0;
     do
