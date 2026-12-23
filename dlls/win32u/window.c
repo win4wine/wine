@@ -3024,11 +3024,13 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
 
     if (ret)
     {
-        /* win4wine: a window shown, maximized or restored; before its region
-         * is set, which sends the whole new surface, still white */
+        /* win4wine: a window shown, maximized or restored, or resized into a new
+         * surface; before its region is set, which sends the whole new surface,
+         * still white */
         if (win4wine_external_shell() && !is_child && new_surface && new_surface != &dummy_surface && !is_layered &&
             ((swp_flags & SWP_SHOWWINDOW) ||
              ((swp_flags & SWP_STATECHANGED) && old_surface && old_surface != new_surface) ||
+             (old_surface && old_surface != &dummy_surface && old_surface != new_surface) ||
              (hwnd == sizing_window && !(swp_flags & SWP_NOSIZE))))
             hold_window_surface( new_surface, hwnd );
         if (surface_clip || !win4wine_external_shell() || has_other_process_child( surface_win ))
