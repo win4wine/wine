@@ -136,7 +136,7 @@ static DWORD get_mountmgr_drive_type( LPCWSTR root )
     LONG changes = 0;
     LONG64 known = 0;
     int drive;
-    DWORD br;
+    DWORD br, error = GetLastError();
 
     memset( &data, 0, sizeof(data) );
     if (root) data.letter = root[0];
@@ -171,6 +171,7 @@ static DWORD get_mountmgr_drive_type( LPCWSTR root )
         InterlockedCompareExchange64( &types[drive], ((LONG64)changes << 32) | (data.type + 1), known );
 
     CloseHandle( mgr );
+    SetLastError( error );  /* the paths that did not fit are nothing to the caller */
     return data.type;
 }
 
