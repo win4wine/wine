@@ -1385,7 +1385,7 @@ static void set_hotplug_volume_info( struct volume *volume, const struct hotplug
     if (volume->fs_type != FS_UNKNOWN || !hotplug->fs_type) return;
     /* exFAT as FAT32, the nearest there is: XP shows no file system it cannot know */
     if (strcmp( hotplug->fs_type, "vfat" ) && strcmp( hotplug->fs_type, "exfat" )) return;
-    volume->fs_type = FS_FAT32;
+    volume->fs_type = volume->device->type == DEVICE_FLOPPY ? FS_FAT1216 : FS_FAT32;
 
     /* FAT's and exFAT's ID is the volume serial number */
     if (hotplug->fs_uuid && sscanf( hotplug->fs_uuid, "%4x-%4x%c", &high, &low, &end ) == 2)
@@ -1470,6 +1470,12 @@ found:
         {
             event = DBT_DEVICEREMOVECOMPLETE;
             flags = DBTF_MEDIA;
+        }
+        else if (!mount_point && type == DEVICE_FLOPPY && !drive->announced)
+        {
+            /* a floppy drive is there before a disk is */
+            event = DBT_DEVICEARRIVAL;
+            drive->announced = TRUE;
         }
     }
     set_volume_info( volume, drive, unix_device, mount_point, type, guid, label, disk_serial );
