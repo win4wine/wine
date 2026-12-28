@@ -2202,6 +2202,7 @@ HDEVINFO WINAPI SetupDiGetClassDevsExW(const GUID *class, PCWSTR enumstr, HWND p
             win4wine_net_adapters(class);
             win4wine_input_devices(class);
             win4wine_system_devices(class);
+            win4wine_camera_devices(class);
             SETUPDI_EnumerateDevices(set, class, enumstr, flags);
         }
     }

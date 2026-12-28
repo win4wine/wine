@@ -108,6 +108,8 @@ BOOL WINAPI pSetupLoadIndirectString( const WCHAR *source, WCHAR *buffer, DWORD 
 extern void win4wine_input_devices( const GUID *class_guid );
 /* win4wine: the Linux USB devices and disks (sysdevs.c) */
 extern void win4wine_system_devices( const GUID *class_guid );
+/* win4wine: the Linux system's cameras as devices of the Image class (cameradevs.c) */
+extern void win4wine_camera_devices( const GUID *class_guid );
 
 extern BOOL create_fake_dll( const WCHAR *name, const WCHAR *source );
 extern void cleanup_fake_dlls(void);
