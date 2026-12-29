@@ -239,6 +239,9 @@ void WINAPI RegisterSystemThread(DWORD flags, DWORD reserved)
     FIXME("(%08lx, %08lx)\n", flags, reserved);
 }
 
+/* Whether this process is a taskbar: it registered for the shell hook. */
+BOOL shell_hook_registered = FALSE;
+
 /***********************************************************************
  *           RegisterShellHookWindow			[USER32.@]
  */
@@ -252,6 +255,7 @@ BOOL WINAPI RegisterShellHookWindow(HWND hWnd)
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
+    shell_hook_registered = TRUE;
     if (!SetPropW(hWnd, L"Win4WineShellHook", (HANDLE)1)) return FALSE;
     /* after the property: win32u looks for the windows again (get_shell_hooks) */
     count = HandleToULong( GetPropW( desktop, L"Win4WineShellHooks" )) + 1;
