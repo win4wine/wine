@@ -792,6 +792,29 @@ DWORD WINAPI pSetupGetGlobalFlags(void)
 
 
 /***********************************************************************
+ *		pSetupIsBiDiLocalizedSystemEx  (SETUPAPI.@)
+ *
+ * Whether the user interface reads right to left. Windows 7's Device
+ * Manager pages (the Hardware tabs of Mouse and Keyboard) ask it. No
+ * language that win4wine sets up is right to left.
+ */
+BOOL WINAPI pSetupIsBiDiLocalizedSystemEx( DWORD flags )
+{
+    TRACE( "%#lx\n", flags );
+    return FALSE;
+}
+
+
+/***********************************************************************
+ *		pSetupIsBiDiLocalizedSystem  (SETUPAPI.@)
+ */
+BOOL WINAPI pSetupIsBiDiLocalizedSystem(void)
+{
+    return pSetupIsBiDiLocalizedSystemEx( 0 );
+}
+
+
+/***********************************************************************
  *		pSetupSetGlobalFlags  (SETUPAPI.@)
  */
 void WINAPI pSetupSetGlobalFlags( DWORD flags )

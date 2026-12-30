@@ -596,6 +596,8 @@
 @ stdcall pSetupGetQueueFlags(ptr)
 @ stub pSetupGetVersionDatum
 @ stub pSetupGuidFromString
+@ stdcall pSetupIsBiDiLocalizedSystem()
+@ stdcall pSetupIsBiDiLocalizedSystemEx(long)
 @ stub pSetupIsGuidNull
 @ stdcall pSetupInstallCatalog(wstr wstr ptr)
 @ stdcall pSetupIsUserAdmin() IsUserAdmin
