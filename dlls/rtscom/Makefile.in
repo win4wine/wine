@@ -1,5 +1,7 @@
 MODULE    = rtscom.dll
 
+EXTRADLLFLAGS = -Wb,--prefer-native
+
 SOURCES = \
 	rtscom_main.c \
 	rtscom_reg.idl
