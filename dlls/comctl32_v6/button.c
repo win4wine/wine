@@ -588,7 +588,9 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         PAINTSTRUCT ps;
         HDC hdc;
 
-        if (layered_start_button( infoPtr ))
+        /* WM_PRINTCLIENT draws into the caller's DC: Windows 7's Classic Start
+         * button is the image explorer prints from it */
+        if (layered_start_button( infoPtr ) && uMsg == WM_PAINT)
         {
             if (!wParam)
             {
@@ -1966,7 +1968,7 @@ static void BUTTON_DrawThemedLabel(const BUTTON_INFO *info, HDC hdc, UINT text_f
  */
 static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
 {
-    RECT     rc, labelRect, imageRect, textRect;
+    RECT     rc, labelRect, imageRect, textRect, focusRect;
     UINT     dtFlags = (UINT)-1, uState;
     HPEN     hOldPen, hpen;
     HBRUSH   hOldBrush;
@@ -1977,7 +1979,7 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
     NMCUSTOMDRAW nmcd;
     LONG state = infoPtr->state;
     LONG style = GetWindowLongW( infoPtr->hwnd, GWL_STYLE );
-    BOOL pushedState = (state & BST_PUSHED);
+    BOOL pushedState = (state & BST_PUSHED), win7_focus = FALSE;
     HWND parent;
     HRGN hrgn;
 
@@ -2052,6 +2054,16 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
         if (dtFlags != (UINT)-1L)
         {
             if (pushedState) OffsetRect(&labelRect, 1, 1);
+            /* Windows 7's Classic Start button: the text a pixel higher than
+             * centred, the focus rectangle around the text only */
+            if (infoPtr->start_button && win4wine_shell() == WIN4WINE_SHELL_WIN7)
+            {
+                OffsetRect(&textRect, 0, -1);
+                win7_focus = TRUE;
+                focusRect = rc;
+                InflateRect(&focusRect, -3, -3);
+                focusRect.left = textRect.left;
+            }
 
             oldTxtColor = SetTextColor( hDC, GetSysColor(COLOR_BTNTEXT) );
 
@@ -2071,7 +2083,7 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
     if (action == ODA_FOCUS || (state & BST_FOCUS))
     {
         InflateRect( &rc, -2, -2 );
-        DrawFocusRect( hDC, &rc );
+        DrawFocusRect( hDC, win7_focus ? &focusRect : &rc );
     }
 
  cleanup:

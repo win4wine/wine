@@ -2908,6 +2908,24 @@ done:
     return bits;
 }
 
+/* an image without per-pixel alpha (Windows 7's Classic Start button, drawn with
+ * GDI): shown opaque, whatever GDI left in its alpha bytes */
+static void make_tray_image_opaque( struct window_surface *surface, const RECT *rect )
+{
+    char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+    BITMAPINFO *info = (BITMAPINFO *)buffer;
+    DWORD *color, *row;
+    int x, y;
+
+    if (!(color = window_surface_get_color( surface, info ))) return;
+    if (info->bmiHeader.biBitCount != 32) return;
+    for (y = rect->top; y < rect->bottom; y++)
+    {
+        row = color + (info->bmiHeader.biHeight < 0 ? y : info->bmiHeader.biHeight - 1 - y) * info->bmiHeader.biWidth;
+        for (x = rect->left; x < rect->right; x++) row[x] |= 0xff000000;
+    }
+}
+
 /* blend the partly transparent pixels of a premultiplied surface with the background;
  * window is the window's screen position */
 static void blend_tray_background( struct window_surface *surface, const RECT *rect, const RECT *window,
@@ -3186,6 +3204,8 @@ BOOL WINAPI NtUserUpdateLayeredWindow( HWND hwnd, HDC hdc_dst, const POINT *pts_
         NtGdiDeleteObjectApp( hdc );
         if (ret && tray)
         {
+            if (!(flags & ULW_ALPHA) || !blend || !(blend->AlphaFormat & AC_SRC_ALPHA))
+                make_tray_image_opaque( surface, &rect );
             overlay_bits = copy_surface_rect( surface, &rect );
             blend_tray_background( surface, &rect, &new_rects.window, background_offset, background_size,
                                    background );
