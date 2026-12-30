@@ -2129,10 +2129,20 @@ static BOOL MXD_SystemVolume(WINMM_MMDevice *mmdevice)
     return ret;
 }
 
+/* win4wine: in the ReactOS shell the master line's mute switch is control 0
+ * and its volume control 1. ReactOS's taskbar volume icon (stobject.dll)
+ * reads control 0 as the mute switch without looking it up; the other
+ * programs look the controls up by type. */
+static DWORD mixer_control_id(DWORD id)
+{
+    return id < 2 && win4wine_shell() == WIN4WINE_SHELL_REACTOS ? id ^ 1 : id;
+}
+
 static LRESULT MXD_GetControlDetails(WINMM_ControlDetails *details)
 {
     WINMM_MMDevice *mmdevice;
     MIXERCONTROLDETAILS *control = details->details;
+    DWORD id = mixer_control_id(control->dwControlID);
     HRESULT hr;
 
     TRACE("(%p)\n", details->hmix);
@@ -2153,7 +2163,7 @@ static LRESULT MXD_GetControlDetails(WINMM_ControlDetails *details)
         }
     }
 
-    if(control->dwControlID == 0){
+    if(id == 0){
         float vol;
         MIXERCONTROLDETAILS_UNSIGNED *udet;
 
@@ -2181,7 +2191,7 @@ static LRESULT MXD_GetControlDetails(WINMM_ControlDetails *details)
             for(i = 1; i < control->cChannels; i++)
                 udet[i].dwValue = udet->dwValue;
         }
-    }else if(control->dwControlID == 1){
+    }else if(id == 1){
         BOOL mute;
         MIXERCONTROLDETAILS_BOOLEAN *bdet;
 
@@ -2208,7 +2218,7 @@ static LRESULT MXD_GetControlDetails(WINMM_ControlDetails *details)
             for(i = 1; i < control->cChannels; i++)
                 bdet[i].fValue = mute;
         }
-    }else if((control->dwControlID == 2 || control->dwControlID == 3) && !mmdevice->endpoint){
+    }else if((id == 2 || id == 3) && !mmdevice->endpoint){
         FIXME("What should the sw-side mixer controls map to?\n");
     }else{
         LeaveCriticalSection(&mmdevice->lock);
@@ -2224,6 +2234,7 @@ static LRESULT MXD_SetControlDetails(WINMM_ControlDetails *details)
 {
     WINMM_MMDevice *mmdevice;
     MIXERCONTROLDETAILS *control = details->details;
+    DWORD id = mixer_control_id(control->dwControlID);
     HRESULT hr;
 
     TRACE("(%p)\n", details->hmix);
@@ -2244,7 +2255,7 @@ static LRESULT MXD_SetControlDetails(WINMM_ControlDetails *details)
         }
     }
 
-    if(control->dwControlID == 0){
+    if(id == 0){
         float vol;
         MIXERCONTROLDETAILS_UNSIGNED *udet;
 
@@ -2279,7 +2290,7 @@ static LRESULT MXD_SetControlDetails(WINMM_ControlDetails *details)
             LeaveCriticalSection(&mmdevice->lock);
             return MMSYSERR_ERROR;
         }
-    }else if(control->dwControlID == 1){
+    }else if(id == 1){
         BOOL mute;
         MIXERCONTROLDETAILS_BOOLEAN *bdet;
 
@@ -2301,7 +2312,7 @@ static LRESULT MXD_SetControlDetails(WINMM_ControlDetails *details)
             LeaveCriticalSection(&mmdevice->lock);
             return MMSYSERR_ERROR;
         }
-    }else if((control->dwControlID == 2 || control->dwControlID == 3) && !mmdevice->endpoint){
+    }else if((id == 2 || id == 3) && !mmdevice->endpoint){
         FIXME("What should the sw-side mixer controls map to?\n");
     }else{
         LeaveCriticalSection(&mmdevice->lock);
@@ -4075,7 +4086,7 @@ UINT WINAPI mixerGetLineControlsA(HMIXEROBJ hmix, LPMIXERLINECONTROLSA lpmlcA,
 static UINT WINMM_GetVolumeLineControl(WINMM_MMDevice *mmdevice, DWORD line,
         MIXERCONTROLW *ctl, DWORD flags)
 {
-    ctl->dwControlID = (line == 0xFFFF0000) ? 0 : 2;
+    ctl->dwControlID = mixer_control_id((line == 0xFFFF0000) ? 0 : 2);
     ctl->dwControlType = MIXERCONTROL_CONTROLTYPE_VOLUME;
     ctl->fdwControl = MIXERCONTROL_CONTROLF_UNIFORM;
     ctl->cMultipleItems = 0;
@@ -4091,7 +4102,7 @@ static UINT WINMM_GetVolumeLineControl(WINMM_MMDevice *mmdevice, DWORD line,
 static UINT WINMM_GetMuteLineControl(WINMM_MMDevice *mmdevice, DWORD line,
         MIXERCONTROLW *ctl, DWORD flags)
 {
-    ctl->dwControlID = (line == 0xFFFF0000) ? 1 : 3;
+    ctl->dwControlID = mixer_control_id((line == 0xFFFF0000) ? 1 : 3);
     ctl->dwControlType = MIXERCONTROL_CONTROLTYPE_MUTE;
     ctl->fdwControl = MIXERCONTROL_CONTROLF_UNIFORM;
     ctl->cMultipleItems = 0;
@@ -4165,10 +4176,10 @@ UINT WINAPI mixerGetLineControlsW(HMIXEROBJ hmix, LPMIXERLINECONTROLSW lpmlcW,
         }
         if(lpmlcW->dwLineID != 0 && lpmlcW->dwLineID != 0xFFFF0000)
             return MIXERR_INVALLINE;
-        if(lpmlcW->dwControlID == 0)
+        if(mixer_control_id(lpmlcW->dwControlID) == 0)
             return WINMM_GetVolumeLineControl(mmdevice, lpmlcW->dwLineID,
                     lpmlcW->pamxctrl, fdwControls);
-        if(lpmlcW->dwControlID == 1)
+        if(mixer_control_id(lpmlcW->dwControlID) == 1)
             return WINMM_GetMuteLineControl(mmdevice, lpmlcW->dwLineID,
                     lpmlcW->pamxctrl, fdwControls);
         return MMSYSERR_NOTSUPPORTED;

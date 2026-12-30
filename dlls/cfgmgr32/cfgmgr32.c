@@ -2179,6 +2179,24 @@ CONFIGRET WINAPI CM_Request_Device_EjectW( DEVINST node, PNP_VETO_TYPE *type, WC
 }
 
 /***********************************************************************
+ *              CM_Request_Device_Eject_ExA  (cfgmgr32.@)
+ *
+ * win4wine: ReactOS's tray icons (stobject.dll) import it.
+ */
+CONFIGRET WINAPI CM_Request_Device_Eject_ExA( DEVINST node, PNP_VETO_TYPE *type, char *name, ULONG length, ULONG flags, HMACHINE machine )
+{
+    return CM_Request_Device_EjectA( node, type, name, length, flags );
+}
+
+/***********************************************************************
+ *              CM_Request_Device_Eject_ExW  (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Request_Device_Eject_ExW( DEVINST node, PNP_VETO_TYPE *type, WCHAR *name, ULONG length, ULONG flags, HMACHINE machine )
+{
+    return CM_Request_Device_EjectW( node, type, name, length, flags );
+}
+
+/***********************************************************************
  *      CMP_WaitNoPendingInstallEvents  (cfgmgr32.@)
  */
 DWORD WINAPI CMP_WaitNoPendingInstallEvents( DWORD timeout )

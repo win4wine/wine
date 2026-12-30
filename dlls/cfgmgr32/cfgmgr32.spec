@@ -208,10 +208,10 @@
 @ stdcall CM_Register_Notification(ptr ptr ptr ptr)
 @ stub CM_Remove_SubTree
 @ stub CM_Remove_SubTree_Ex
-@ stub CM_Request_Device_EjectA
-@ stub CM_Request_Device_EjectW
-@ stub CM_Request_Device_Eject_ExA
-@ stub CM_Request_Device_Eject_ExW
+@ stdcall CM_Request_Device_EjectA(long ptr ptr long long)
+@ stdcall CM_Request_Device_EjectW(long ptr ptr long long)
+@ stdcall CM_Request_Device_Eject_ExA(long ptr ptr long long ptr)
+@ stdcall CM_Request_Device_Eject_ExW(long ptr ptr long long ptr)
 @ stub CM_Request_Eject_PC
 @ stub CM_Request_Eject_PC_Ex
 @ stub CM_RestoreAll_DefaultPowerSchemes

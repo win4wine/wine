@@ -172,6 +172,8 @@
 @ stub CM_Remove_Unmarked_Children_Ex
 @ stdcall CM_Request_Device_EjectA(ptr ptr ptr long long) cfgmgr32.CM_Request_Device_EjectA
 @ stdcall CM_Request_Device_EjectW(ptr ptr ptr long long) cfgmgr32.CM_Request_Device_EjectW
+@ stdcall CM_Request_Device_Eject_ExA(ptr ptr ptr long long ptr) cfgmgr32.CM_Request_Device_Eject_ExA
+@ stdcall CM_Request_Device_Eject_ExW(ptr ptr ptr long long ptr) cfgmgr32.CM_Request_Device_Eject_ExW
 @ stub CM_Request_Eject_PC
 @ stub CM_Reset_Children_Marks
 @ stub CM_Reset_Children_Marks_Ex
