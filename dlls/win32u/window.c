@@ -2231,11 +2231,31 @@ static NTSTATUS get_window_region( HWND hwnd, BOOL surface, HRGN *region, RECT *
     return status;
 }
 
+/* win4wine: a layered window whose constant alpha is 0 (SetLayeredWindowAttributes
+ * with LWA_ALPHA) shows nothing on Windows, and mouse input goes through it. winex11
+ * gives that alpha to the window manager as _NET_WM_WINDOW_OPACITY, which the
+ * sessions' window managers do not show, so the window stayed opaque (Windows 7's
+ * Magnifier fades its toolbar to 0 and leaves it there). Such a window gets an empty
+ * shape: nothing is drawn and X sends it no input. Alphas between 1 and 254 stay
+ * opaque. */
+static BOOL alpha_zero_window( HWND hwnd )
+{
+    COLORREF key;
+    DWORD flags;
+    BYTE alpha;
+
+    if (!win4wine_external_shell()) return FALSE;
+    if (!(get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_LAYERED)) return FALSE;
+    if (!NtUserGetLayeredWindowAttributes( hwnd, &key, &alpha, &flags )) return FALSE;
+    return (flags & LWA_ALPHA) && !alpha;
+}
+
 /***********************************************************************
  *           update_surface_region
  */
 static void update_surface_region( HWND hwnd )
 {
+    BOOL transparent = alpha_zero_window( hwnd );
     WND *win = get_win_ptr( hwnd );
     HRGN region, shape = 0;
     RECT visible;
@@ -2243,6 +2263,13 @@ static void update_surface_region( HWND hwnd )
     if (!win || win == WND_DESKTOP || win == WND_OTHER_PROCESS) return;
     if (!win->surface) goto done;
 
+    if (transparent)
+    {
+        shape = NtGdiCreateRectRgn( 0, 0, 0, 0 );
+        window_surface_set_shape( win->surface, shape );
+        NtGdiDeleteObjectApp( shape );
+        goto done;
+    }
     if (get_window_region( hwnd, FALSE, &shape, &visible )) goto done;
     if (shape)
     {
