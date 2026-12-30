@@ -1759,6 +1759,7 @@ C_ASSERT( sizeof(struct get_thread_input_reply) == 24 );
 C_ASSERT( offsetof(struct set_user_input_time_request, set) == 12 );
 C_ASSERT( sizeof(struct set_user_input_time_request) == 16 );
 C_ASSERT( offsetof(struct set_user_input_time_reply, time) == 8 );
+C_ASSERT( offsetof(struct set_user_input_time_reply, keyboard) == 12 );
 C_ASSERT( sizeof(struct set_user_input_time_reply) == 16 );
 C_ASSERT( offsetof(struct get_key_state_request, async) == 12 );
 C_ASSERT( offsetof(struct get_key_state_request, key) == 16 );

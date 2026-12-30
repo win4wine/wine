@@ -709,6 +709,11 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
             }
         }
 
+        /* Windows 7 (measured): after WM_INITDIALOG, a top-level dialog's
+         * keyboard cues are set by the last input, hidden after mouse input. */
+        if (win4wine_shell() == WIN4WINE_SHELL_WIN7 && !(template.style & WS_CHILD) && IsWindow( hwnd ))
+            SendMessageW( hwnd, WM_CHANGEUISTATE, UIS_INITIALIZE, 0 );
+
         if (modal_owner && (capture = GetCapture()))
             SendMessageW( capture, WM_CANCELMODE, 0, 0 );
 

@@ -193,6 +193,7 @@ static const struct object_ops thread_input_ops =
 
 /* pointer to input structure of foreground thread */
 static unsigned int last_input_time;
+static int last_input_keyboard;  /* whether the last key or button input was a key */
 
 static struct cursor_pos cursor_history[64];
 static unsigned int cursor_history_latest;
@@ -1903,6 +1904,7 @@ static void queue_hardware_message( struct desktop *desktop, struct message *msg
     switch ((msg_bit = get_hardware_msg_bit( msg->msg )))
     {
     case QS_KEY:
+        last_input_keyboard = 1;
         if (queue_hotkey_message( desktop, msg )) return;
         if (desktop_shm->keystate[VK_MENU] & 0x80) msg->lparam |= KF_ALTDOWN << 16;
         if (msg->wparam == VK_SHIFT || msg->wparam == VK_LSHIFT || msg->wparam == VK_RSHIFT)
@@ -1912,6 +1914,7 @@ static void queue_hardware_message( struct desktop *desktop, struct message *msg
         prepend_cursor_history( msg->x, msg->y, msg->time, msg_data->info );
         /* fallthrough */
     case QS_MOUSEBUTTON:
+        if (msg_bit == QS_MOUSEBUTTON) last_input_keyboard = 0;
         if (update_desktop_cursor_pos( desktop, msg->win, msg->x, msg->y )) always_queue = 1;
         if (desktop_shm->keystate[VK_LBUTTON] & 0x80)  msg->wparam |= MK_LBUTTON;
         if (desktop_shm->keystate[VK_MBUTTON] & 0x80)  msg->wparam |= MK_MBUTTON;
@@ -4054,6 +4057,7 @@ DECL_HANDLER(set_user_input_time)
     }
 
     reply->time = last_input_time;
+    reply->keyboard = last_input_keyboard;
 }
 
 /* set/get the current cursor */

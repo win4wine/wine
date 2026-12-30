@@ -3199,6 +3199,7 @@ enum coords_relative
     int          set;             /* update queue input time */
 @REPLY
     unsigned int time;            /* time of the last session-wide user input */
+    int          keyboard;        /* whether the last key or button input was a key */
 @END
 
 

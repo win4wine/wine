@@ -4363,7 +4363,7 @@ struct set_user_input_time_reply
 {
     struct reply_header __header;
     unsigned int time;
-    char __pad_12[4];
+    int          keyboard;
 };
 
 
@@ -7260,6 +7260,6 @@ union generic_reply
     struct get_shared_icon_reply get_shared_icon_reply;
 };
 
-#define SERVER_PROTOCOL_VERSION 995
+#define SERVER_PROTOCOL_VERSION 996
 
 #endif /* __WINE_WINE_SERVER_PROTOCOL_H */

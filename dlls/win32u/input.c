@@ -1084,6 +1084,25 @@ static BOOL preload_session(void)
 }
 
 /***********************************************************************
+ *           last_input_keyboard
+ *
+ * Whether the last key or mouse button input (of any thread) was a key: what
+ * UIS_INITIALIZE shows or hides the keyboard cues by.
+ */
+BOOL last_input_keyboard(void)
+{
+    BOOL ret;
+
+    SERVER_START_REQ( set_user_input_time )
+    {
+        wine_server_call( req );
+        ret = reply->keyboard;
+    }
+    SERVER_END_REQ;
+    return ret;
+}
+
+/***********************************************************************
  *           get_preload_layouts
  *
  * The XP or Windows 7 shell's input languages: HKCU\Keyboard Layout\Preload in

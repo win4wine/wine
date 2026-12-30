@@ -2243,6 +2243,7 @@ static void dump_set_user_input_time_request( const struct set_user_input_time_r
 static void dump_set_user_input_time_reply( const struct set_user_input_time_reply *req )
 {
     fprintf( stderr, " time=%08x", req->time );
+    fprintf( stderr, ", keyboard=%d", req->keyboard );
 }
 
 static void dump_get_key_state_request( const struct get_key_state_request *req )

@@ -2670,9 +2670,30 @@ static UINT get_ui_state( HWND hwnd )
     return 0;
 }
 
+/* Windows 7 shell (measured on Windows 7): UIS_INITIALIZE becomes UIS_CLEAR
+ * after key input and UIS_SET after mouse input, for both cues when it names
+ * none. The dialog manager sends it to top-level dialogs: those opened with
+ * the mouse hide their focus rectangles and access keys. */
+static BOOL win7_ui_state(void)
+{
+    static int win7 = -1;
+    if (win7 < 0) win7 = win4wine_shell() == WIN4WINE_SHELL_WIN7;
+    return win7;
+}
+
+static WPARAM initialized_ui_state( WPARAM wparam )
+{
+    UINT flags = HIWORD( wparam );
+
+    if (LOWORD( wparam ) != UIS_INITIALIZE || !win7_ui_state()) return wparam;
+    if (!flags) flags = UISF_HIDEFOCUS | UISF_HIDEACCEL;
+    return MAKEWPARAM( keyboard_cues() || last_input_keyboard() ? UIS_CLEAR : UIS_SET, flags );
+}
+
 static BOOL valid_ui_state_change( WPARAM wparam )
 {
     UINT action = LOWORD( wparam ), flags = HIWORD( wparam );
+    if (action == UIS_INITIALIZE && !flags && win7_ui_state()) return TRUE;
     return action >= UIS_SET && action <= UIS_INITIALIZE && flags && !(flags & ~UI_STATE_MASK);
 }
 
@@ -2694,6 +2715,7 @@ static void update_ui_state( HWND hwnd, WPARAM wparam )
     int i;
 
     if (!valid_ui_state_change( wparam )) return;
+    wparam = initialized_ui_state( wparam );
     state = changed_ui_state( get_ui_state( hwnd ), wparam );
     NtUserSetProp( hwnd, ui_state_prop, ULongToHandle( state | UI_STATE_SET ));
     if (!(list = list_window_children( hwnd ))) return;
@@ -2707,8 +2729,12 @@ static void change_ui_state( HWND hwnd, WPARAM wparam, LPARAM lparam )
 
     if (!valid_ui_state_change( wparam )) return;
     if ((get_window_long( hwnd, GWL_STYLE ) & WS_CHILD) && parent && parent != get_desktop_window())
-        send_message( parent, WM_CHANGEUISTATE, wparam, lparam );
-    else if (changed_ui_state( get_ui_state( hwnd ), wparam ) != get_ui_state( hwnd ))
+    {
+        send_message( parent, WM_CHANGEUISTATE, initialized_ui_state( wparam ), lparam );
+        return;
+    }
+    wparam = initialized_ui_state( wparam );
+    if (changed_ui_state( get_ui_state( hwnd ), wparam ) != get_ui_state( hwnd ))
         send_message( hwnd, WM_UPDATEUISTATE, wparam, 0 );
 }
 
