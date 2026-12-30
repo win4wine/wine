@@ -490,14 +490,35 @@ DWORD WINAPI EnableRouter(HANDLE * pHandle, OVERLAPPED * pOverlapped)
  *  Success: NO_ERROR
  *  Failure: error code from winerror.h
  *
- * FIXME
- *  Stub, returns ERROR_NOT_SUPPORTED.
+ * NOTES
+ *  win4wine: removing the neighbours of a Linux interface takes root. In
+ *  the shells' sessions the settings helper (WIN4WINE_SETTINGS) has it done
+ *  ("neigh-flush NAME"), after an administrator's password; elsewhere it is
+ *  a stub that returns ERROR_NOT_SUPPORTED.
  */
 DWORD WINAPI FlushIpNetTable(DWORD dwIfIndex)
 {
-  FIXME("(dwIfIndex 0x%08lx): stub\n", dwIfIndex);
-  /* this flushes the arp cache of the given index */
-  return ERROR_NOT_SUPPORTED;
+  char helper[1024], name[3 * IF_MAX_STRING_SIZE + 1], *argv[4];
+  MIB_IF_ROW2 row = { 0 };
+  DWORD err, len;
+  NTSTATUS status;
+
+  len = GetEnvironmentVariableA( "WIN4WINE_SETTINGS", helper, sizeof(helper) );
+  if (!len || len >= sizeof(helper))
+  {
+    FIXME("(dwIfIndex 0x%08lx): stub\n", dwIfIndex);
+    return ERROR_NOT_SUPPORTED;
+  }
+  row.InterfaceIndex = dwIfIndex;
+  if ((err = GetIfEntry2( &row ))) return err;
+  if (!WideCharToMultiByte( CP_UTF8, 0, row.Alias, -1, name, sizeof(name), NULL, NULL )) return GetLastError();
+  argv[0] = helper;
+  argv[1] = (char *)"neigh-flush";
+  argv[2] = name;
+  argv[3] = NULL;
+  status = __wine_unix_spawnvp( argv, TRUE );
+  TRACE( "%s: %#lx\n", debugstr_a(name), status );
+  return status ? ERROR_ACCESS_DENIED : NO_ERROR;
 }
 
 /******************************************************************
