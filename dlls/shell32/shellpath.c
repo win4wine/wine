@@ -49,6 +49,7 @@
 #include "pidl.h"
 #include "shlwapi.h"
 #include "sddl.h"
+#include "wine/win4wine.h"
 #include "knownfolders.h"
 #include "initguid.h"
 #include "shobjidl.h"
@@ -3210,9 +3211,12 @@ static HRESULT _SHRegisterFolders(HKEY hRootKey, HANDLE hToken,
         else
         {
             /* create the default dir, which may be different from the path
-             * stored in the registry. */
-            SHGetFolderPathW(NULL, folders[i] | CSIDL_FLAG_CREATE,
-             hToken, SHGFP_TYPE_DEFAULT, path);
+             * stored in the registry. In the Windows 2000 shell's session the
+             * registered one: its setup gave the folders localised names
+             * (a Japanese install's Programs folder), and its shell would list
+             * an English default as a Start menu item of its own. */
+            SHGetFolderPathW(NULL, folders[i] | CSIDL_FLAG_CREATE, hToken,
+             win4wine_shell() == WIN4WINE_SHELL_WIN2K ? SHGFP_TYPE_CURRENT : SHGFP_TYPE_DEFAULT, path);
         }
     }
     if (hUserKey)
