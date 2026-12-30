@@ -2001,6 +2001,24 @@ static BOOL PROPSHEET_Finish(HWND hwndDlg)
   return TRUE;
 }
 
+#if __WINE_COMCTL32_VERSION == 6
+/* win4wine: comctl32 6 tells the sheet's callback which button was pressed
+ * (PSCB_BUTTONPRESSED, documented): for OK and Apply once the active page
+ * accepted PSN_KILLACTIVE and before PSN_APPLY, for Cancel once it accepted
+ * PSN_QUERYCANCEL and before PSN_RESET, as on Windows 7 (message hook and
+ * tests/sheet-button-pressed.c). Windows 7's screen saver settings save the
+ * user's choice only then.
+ * Windows 7 shell only, where its programs expect it. */
+static void PROPSHEET_ButtonPressed(HWND hwnd, LPARAM button)
+{
+    PropSheetInfo *psInfo = GetPropW(hwnd, PropSheetInfoStr);
+
+    if (psInfo && COMCTL32_IsWin7Shell() && (psInfo->ppshheader.dwFlags & PSH_USECALLBACK) &&
+        psInfo->ppshheader.pfnCallback)
+        psInfo->ppshheader.pfnCallback(hwnd, PSCB_BUTTONPRESSED, button);
+}
+#endif
+
 /******************************************************************************
  *            PROPSHEET_Apply
  */
@@ -2029,6 +2047,10 @@ static BOOL PROPSHEET_Apply(HWND hwndDlg, LPARAM lParam)
 
   if (SendMessageW(hwndPage, WM_NOTIFY, 0, (LPARAM) &psn) != FALSE)
     return FALSE;
+
+#if __WINE_COMCTL32_VERSION == 6
+  PROPSHEET_ButtonPressed(hwndDlg, lParam ? PSBTN_OK : PSBTN_APPLYNOW);
+#endif
 
   /*
    * Send PSN_APPLY to all pages.
@@ -2090,6 +2112,11 @@ static void PROPSHEET_Cancel(HWND hwndDlg, LPARAM lParam)
 
   if (SendMessageW(hwndPage, WM_NOTIFY, 0, (LPARAM) &psn))
     return;
+
+#if __WINE_COMCTL32_VERSION == 6
+  if (!lParam)  /* the Cancel button, not WM_CLOSE */
+    PROPSHEET_ButtonPressed(hwndDlg, PSBTN_CANCEL);
+#endif
 
   psn.hdr.code = PSN_RESET;
   psn.lParam   = lParam;
