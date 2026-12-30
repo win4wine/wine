@@ -661,3 +661,20 @@ BOOL WINAPI PaintMonitor( HMONITOR monitor, HDC hdc, const RECT *rect )
     RestoreDC( hdc, saved );
     return ret;
 }
+
+/***********************************************************************
+ *		User32Ordinal2001 (USER32.2001)
+ *
+ * win4wine: an unnamed export of Windows 7's user32, which Windows 7's
+ * Magnify.exe imports. Its one argument is a 40-byte block: its size
+ * (40), two rectangles and flags (3 when Magnify stops), the shape of
+ * MagSetInputTransform's source and destination: on Windows it maps pen
+ * and touch input on the magnified picture to the screen beneath. Magnify
+ * only logs a failure. Wine has no input transform: the call succeeds and
+ * input is left as it is.
+ */
+BOOL WINAPI User32Ordinal2001(void *transform)
+{
+    FIXME("(%p), stub!\n", transform);
+    return TRUE;
+}

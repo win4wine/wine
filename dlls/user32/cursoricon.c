@@ -1615,6 +1615,19 @@ BOOL WINAPI SetSystemCursor(HCURSOR hcur, DWORD id)
     return TRUE;
 }
 
+/***********************************************************************
+ *		ShowSystemCursor (USER32.@)
+ *
+ * Undocumented (Windows 7): Magnify.exe hides the pointer with it while it
+ * draws its own, magnified, and shows it again. Wine cannot hide the
+ * pointer over every window: the call succeeds and the pointer stays.
+ */
+BOOL WINAPI ShowSystemCursor(BOOL show)
+{
+    FIXME("(%d), stub!\n", show);
+    return TRUE;
+}
+
 
 /**********************************************************************
  *		LookupIconIdFromDirectoryEx (USER32.@)

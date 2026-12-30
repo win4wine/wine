@@ -7,7 +7,7 @@
 # 1553 stub DwmGetDxRgn
 1554 stub @
 
-2001 stub @
+2001 stdcall -noname User32Ordinal2001(ptr)
 2002 stub @
 
 2005 stub -noname SetChildWindowNoActivate  # NtUserSetChildWindowNoActivate
@@ -1133,7 +1133,7 @@
 @ stdcall ShowOwnedPopups(long long) NtUserShowOwnedPopups
 @ stdcall ShowScrollBar(long long long) NtUserShowScrollBar
 @ stub ShowStartGlass
-# @ stub ShowSystemCursor
+@ stdcall ShowSystemCursor(long)
 @ stdcall ShowWindow(long long) NtUserShowWindow
 @ stdcall ShowWindowAsync(long long) NtUserShowWindowAsync
 @ stdcall ShutdownBlockReasonCreate(long wstr)

@@ -6,8 +6,8 @@
 @ stub MagGetImageScalingCallback
 @ stub MagGetInputTransform
 @ stub MagGetWindowFilterList
-@ stub MagGetWindowSource
-@ stub MagGetWindowTransform
+@ stdcall MagGetWindowSource(long ptr)
+@ stdcall MagGetWindowTransform(long ptr)
 @ stdcall MagInitialize()
 @ stub MagSetColorEffect
 @ stub MagSetFullscreenColorEffect
@@ -15,7 +15,8 @@
 @ stub MagSetImageScalingCallback
 @ stub MagSetInputTransform
 @ stub MagSetWindowFilterList
-@ stub MagSetWindowSource
-@ stub MagSetWindowTransform
+@ stdcall -arch=win32 MagSetWindowSource(long long long long long)
+@ stdcall -arch=win64 MagSetWindowSource(long ptr)
+@ stdcall MagSetWindowTransform(long ptr)
 @ stub MagShowSystemCursor
 @ stdcall MagUninitialize()
