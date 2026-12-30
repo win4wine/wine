@@ -706,6 +706,23 @@ BOOL WINAPI PaintMonitor( HMONITOR monitor, HDC hdc, const RECT *rect )
 }
 
 /***********************************************************************
+ *		User32Ordinal2000 (USER32.2000)
+ *
+ * win4wine: an unnamed export of Windows 7's user32, which Windows 7's
+ * shell32 imports. Its desktop view calls it without arguments when it
+ * picks the background of the desktop's list view, and keeps the list view
+ * transparent over the desktop window when it returns TRUE. It returns TRUE
+ * on the reference Windows 7 in every theme, with a wallpaper or none
+ * (tests/desktop-listview.c). Without the export the import was LoadIconA,
+ * which winebuild had put at this ordinal, and the desktop of a theme with
+ * no wallpaper stayed a solid list view that never showed a wallpaper again.
+ */
+BOOL WINAPI User32Ordinal2000(void)
+{
+    return TRUE;
+}
+
+/***********************************************************************
  *		User32Ordinal2001 (USER32.2001)
  *
  * win4wine: an unnamed export of Windows 7's user32, which Windows 7's

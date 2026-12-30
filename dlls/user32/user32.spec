@@ -7,6 +7,7 @@
 # 1553 stub DwmGetDxRgn
 1554 stub @
 
+2000 stdcall -noname User32Ordinal2000()
 2001 stdcall -noname User32Ordinal2001(ptr)
 2002 stub @
 
