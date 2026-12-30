@@ -2,22 +2,22 @@
 @ stub NetEnumerateComputerNames
 @ stdcall NetGetJoinInformation( wstr ptr ptr )
 @ stub NetGetJoinableOUs
-@ stub NetJoinDomain
+@ stdcall NetJoinDomain(wstr wstr wstr wstr wstr long) netapi32.NetJoinDomain
 @ stub NetRemoveAlternateComputerName
-@ stub NetRenameMachineInDomain
+@ stdcall NetRenameMachineInDomain(wstr wstr wstr wstr long) netapi32.NetRenameMachineInDomain
 @ stub NetSetPrimaryComputerName
-@ stub NetUnjoinDomain
+@ stdcall NetUnjoinDomain(wstr wstr wstr long) netapi32.NetUnjoinDomain
 @ stdcall NetUseAdd( str long ptr ptr )
 @ stdcall NetUseDel( str str long )
 @ stdcall NetUseEnum( str long ptr long ptr ptr ptr )
 @ stdcall NetUseGetInfo( str str long ptr )
-@ stub NetValidateName
-@ stub NetWkstaGetInfo( str long ptr )
+@ stdcall NetValidateName(wstr wstr wstr wstr long) netapi32.NetValidateName
+@ stdcall NetWkstaGetInfo(wstr long ptr) netapi32.NetWkstaGetInfo
 @ stub NetWkstaSetInfo
 @ stub NetWkstaStatisticsGet
 @ stub NetWkstaTransportAdd
 @ stub NetWkstaTransportDel
 @ stdcall NetWkstaTransportEnum( str long ptr long ptr ptr ptr )
-@ stub NetWkstaUserEnum( str long ptr long ptr ptr ptr )
-@ stub NetWkstaUserGetInfo( str long ptr )
+@ stdcall NetWkstaUserEnum(wstr long ptr long ptr ptr ptr) netapi32.NetWkstaUserEnum
+@ stdcall NetWkstaUserGetInfo(wstr long ptr) netapi32.NetWkstaUserGetInfo
 @ stub NetWkstaUserSetInfo
