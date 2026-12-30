@@ -151,26 +151,34 @@ static BOOL external_shell_caption_band( HWND hwnd, RECT *band )
     return TRUE;
 }
 
-/* The default WM_NCPAINT's update region without the band that the Luna
- * caption covers right after (uxtheme's Win4WineCaptionBand): the classic
- * caption and its buttons were drawn there only to be painted over, at each
- * step of a resize. The menu bar and the borders below stay. */
+/* The default WM_NCPAINT's update region without what the Luna frame covers
+ * right after: the caption's band (uxtheme's Win4WineCaptionBand) and the
+ * borders. The classic ones were drawn there only to be painted over, at each
+ * step of a resize, and could be seen: the X server reads a surface it shares
+ * a moment after its flush, when the next step had painted them already. The
+ * menu bar and the scroll bars between them stay. */
 static HRGN external_shell_classic_update( HWND hwnd, HRGN update )
 {
+    BOOL sizable = GetWindowLongW( hwnd, GWL_STYLE ) & WS_THICKFRAME;
     RECT band, window;
-    HRGN rest, caption;
+    HRGN rest, inner;
 
     if (!external_shell_caption_band( hwnd, &band )) return update;
     GetWindowRect( hwnd, &window );
     if (!(rest = CreateRectRgnIndirect( &window ))) return update;
     if ((UINT_PTR)update > 1) CombineRgn( rest, update, NULL, RGN_COPY );
-    if (!(caption = CreateRectRgnIndirect( &band )))
+    /* as uxtheme's draw_non_client */
+    window.top = band.bottom;
+    InflateRect( &window, -GetSystemMetrics( sizable ? SM_CXFRAME : SM_CXDLGFRAME ), 0 );
+    window.bottom -= GetSystemMetrics( sizable ? SM_CYFRAME : SM_CYDLGFRAME );
+    if (window.right < window.left || window.bottom < window.top) SetRectEmpty( &window );
+    if (!(inner = CreateRectRgnIndirect( &window )))
     {
         DeleteObject( rest );
         return update;
     }
-    CombineRgn( rest, rest, caption, RGN_DIFF );
-    DeleteObject( caption );
+    CombineRgn( rest, rest, inner, RGN_AND );
+    DeleteObject( inner );
     return rest;
 }
 
