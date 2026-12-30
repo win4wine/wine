@@ -1114,7 +1114,7 @@ found:
 
     if (!environment && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token))
     {
-        WCHAR val[16];
+        WCHAR val[16], settings[MAX_PATH];
         CreateEnvironmentBlock(&environment, token, FALSE);
         if (GetEnvironmentVariableW( L"WINEBOOTSTRAPMODE", val, ARRAY_SIZE(val) ))
         {
@@ -1122,6 +1122,16 @@ found:
             UNICODE_STRING value;
 
             RtlInitUnicodeString( &value, val );
+            RtlSetEnvironmentVariable( (WCHAR **)&environment, &name, &value );
+        }
+        /* win4wine: the session's settings helper, for the services that
+         * hand settings to the Linux system (srvsvc: the description). */
+        if (GetEnvironmentVariableW( L"WIN4WINE_SETTINGS", settings, ARRAY_SIZE(settings) ) - 1 < ARRAY_SIZE(settings) - 1)
+        {
+            UNICODE_STRING name = RTL_CONSTANT_STRING(L"WIN4WINE_SETTINGS");
+            UNICODE_STRING value;
+
+            RtlInitUnicodeString( &value, settings );
             RtlSetEnvironmentVariable( (WCHAR **)&environment, &name, &value );
         }
         CloseHandle(token);

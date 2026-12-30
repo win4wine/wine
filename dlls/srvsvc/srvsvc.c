@@ -19,10 +19,14 @@
  */
 
 #include <stdarg.h>
+#include <stdlib.h>
+#include <wchar.h>
 
 #include "windef.h"
 #include "winbase.h"
 #include "winsvc.h"
+#include "winreg.h"
+#include "lm.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(lanman);
@@ -74,6 +78,88 @@ static DWORD WINAPI svc_handler(DWORD control, DWORD type, void *data, void *con
     return NO_ERROR;
 }
 
+/* win4wine: the computer's description where programs write it themselves.
+ * ReactOS's System Properties (netid.dll) reads and writes the registry's
+ * srvcomment, as the Server service keeps it, where XP's calls
+ * NetServerSetInfo, which sets the Linux system's (patch dlls-computer-name-to-linux). In the
+ * session (WIN4WINE_SETTINGS), the registry starts with the Linux system's
+ * description; a new one written there goes to NetServerSetInfo, and back to
+ * the Linux system's when that fails (no password given). */
+#define SERVER_PARAMETERS L"System\\CurrentControlSet\\Services\\LanmanServer\\Parameters"
+
+static WCHAR *registry_comment(HKEY key)
+{
+    DWORD size = 0;
+    WCHAR *ret;
+
+    if (RegGetValueW(key, NULL, L"srvcomment", RRF_RT_REG_SZ, NULL, NULL, &size) ||
+        !(ret = malloc(size)))
+        return NULL;
+    if (RegGetValueW(key, NULL, L"srvcomment", RRF_RT_REG_SZ, NULL, ret, &size))
+    {
+        free(ret);
+        return NULL;
+    }
+    return ret;
+}
+
+/* Make the registry's description the system's, unless it is already. */
+static void sync_comment(HKEY key)
+{
+    SERVER_INFO_101 *info = NULL;
+    const WCHAR *system = L"";
+    WCHAR *registry = registry_comment(key);
+
+    if (!NetServerGetInfo(NULL, 101, (BYTE **)&info) && info->sv101_comment) system = info->sv101_comment;
+    if (!registry || wcscmp(registry, system))
+        RegSetValueExW(key, L"srvcomment", 0, REG_SZ, (const BYTE *)system, (lstrlenW(system) + 1) * sizeof(WCHAR));
+    NetApiBufferFree(info);
+    free(registry);
+}
+
+static DWORD WINAPI comment_thread(void *arg)
+{
+    HANDLE changed = CreateEventW(NULL, FALSE, FALSE, NULL);
+    SERVER_INFO_1005 set;
+    HKEY key;
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, SERVER_PARAMETERS, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, NULL))
+        return 0;
+    sync_comment(key);
+    for (;;)
+    {
+        WCHAR *registry;
+        SERVER_INFO_101 *info = NULL;
+        BOOL same;
+
+        if (RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, changed, TRUE)) break;
+        WaitForSingleObject(changed, INFINITE);
+        if (!(registry = registry_comment(key))) continue;
+        same = !NetServerGetInfo(NULL, 101, (BYTE **)&info) &&
+               !wcscmp(registry, info->sv101_comment ? info->sv101_comment : L"");
+        NetApiBufferFree(info);
+        if (!same)
+        {
+            TRACE("description %s\n", debugstr_w(registry));
+            set.sv1005_comment = registry;
+            if (NetServerSetInfo(NULL, 1005, (BYTE *)&set, NULL)) sync_comment(key);
+        }
+        free(registry);
+    }
+    RegCloseKey(key);
+    CloseHandle(changed);
+    return 0;
+}
+
+static void watch_comment(void)
+{
+    static LONG started;
+    HANDLE thread;
+
+    if (!GetEnvironmentVariableW(L"WIN4WINE_SETTINGS", NULL, 0) || InterlockedExchange(&started, 1)) return;
+    if ((thread = CreateThread(NULL, 0, comment_thread, NULL, 0, NULL))) CloseHandle(thread);
+}
+
 void WINAPI ServiceMain(DWORD argc, LPWSTR *argv)
 {
     struct service *service = &services[0];
@@ -95,6 +181,7 @@ void WINAPI ServiceMain(DWORD argc, LPWSTR *argv)
     service->done_event = CreateEventW(NULL, TRUE, FALSE, NULL);
 
     svc_update_status(service, SERVICE_RUNNING);
+    watch_comment();
     WaitForSingleObject(service->done_event, INFINITE);
     CloseHandle(service->done_event);
 

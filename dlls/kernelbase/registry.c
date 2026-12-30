@@ -3479,6 +3479,10 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetComputerNameExW( COMPUTER_NAME_FORMAT type, con
         if (ret) break;
         ret = RegSetValueExW( key, L"Hostname", 0, REG_SZ,
                               (BYTE *)name, (lstrlenW(name) + 1) * sizeof(WCHAR) );
+        /* win4wine: and the name for the next start, which Windows keeps
+         * beside it and its System Properties read (ReactOS's netid.dll). */
+        if (!ret) ret = RegSetValueExW( key, L"NV Hostname", 0, REG_SZ,
+                                        (BYTE *)name, (lstrlenW(name) + 1) * sizeof(WCHAR) );
         RegCloseKey( key );
         /* fall through */
 
@@ -3515,6 +3519,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetComputerNameExW( COMPUTER_NAME_FORMAT type, con
         if (ret) break;
         ret = RegSetValueExW( key, L"Domain", 0, REG_SZ,
                               (BYTE *)name, (lstrlenW(name) + 1) * sizeof(WCHAR) );
+        if (!ret) ret = RegSetValueExW( key, L"NV Domain", 0, REG_SZ,
+                                        (BYTE *)name, (lstrlenW(name) + 1) * sizeof(WCHAR) );
         RegCloseKey( key );
         break;
     default:
