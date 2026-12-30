@@ -2536,6 +2536,23 @@ static void draw_popup_arrow( HDC hdc, RECT rect, UINT arrow_width, UINT arrow_h
     NtGdiDeleteObjectApp( mem_hdc );
 }
 
+/* Windows 7's menus blend a bitmap that has an alpha channel (a premultiplied
+ * 32-bit DIB section, as its shell gives the desktop menu's items), also for
+ * the selected item, where other bitmaps are inverted. */
+static BOOL menu_bitmap_has_alpha( HBITMAP bmp )
+{
+    const DWORD *bits;
+    DIBSECTION dib;
+    int i, count;
+
+    if (win4wine_shell() != WIN4WINE_SHELL_WIN7) return FALSE;
+    if (NtGdiExtGetObjectW( bmp, sizeof(dib), &dib ) != sizeof(dib)) return FALSE;
+    if (dib.dsBm.bmBitsPixel != 32 || !(bits = dib.dsBm.bmBits)) return FALSE;
+    count = dib.dsBm.bmWidth * abs( dib.dsBm.bmHeight );
+    for (i = 0; i < count; i++) if (bits[i] >> 24) return TRUE;
+    return FALSE;
+}
+
 static void draw_bitmap_item( HWND hwnd, HDC hdc, struct menu_item *item, const RECT *rect,
                               struct menu *menu, HWND owner, UINT odaction )
 {
@@ -2666,6 +2683,14 @@ got_bitmap:
     /* handle fontsize > bitmap_height */
     top = (h>bm.bmHeight) ? rect->top + (h - bm.bmHeight) / 2 : rect->top;
     left=rect->left;
+    if (!IS_MAGIC_BITMAP(bmp_to_draw) && menu_bitmap_has_alpha( bmp ))
+    {
+        int width = min( w, bm.bmWidth ), height = min( h, bm.bmHeight );
+        NtGdiAlphaBlend( hdc, left, top, width, height, mem_hdc, 0, 0, width, height,
+                         MAKEFOURCC( AC_SRC_OVER, 0, 255, AC_SRC_ALPHA ), 0 );
+        NtGdiDeleteObjectApp( mem_hdc );
+        return;
+    }
     rop= ((item->fState & MF_HILITE) && !IS_MAGIC_BITMAP(bmp_to_draw)) ? NOTSRCCOPY : SRCCOPY;
     if ((item->fState & MF_HILITE) && item->hbmpItem)
         NtGdiGetAndSetDCDword( hdc, NtGdiSetBkColor, get_sys_color( COLOR_HIGHLIGHT ), NULL );
