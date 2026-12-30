@@ -1038,8 +1038,10 @@ done:
         if (action & SA_SSI_SHOW && show_scroll_bar( hwnd, bar, TRUE, TRUE ))
             return ret; /* NtUserSetWindowPos() already did the painting */
 
+        /* like Windows, draw the track and the thumb even when nothing changed,
+         * but the arrows only when they get enabled or disabled */
         if (redraw)
-            refresh_scroll_bar( hwnd, bar, TRUE, TRUE );
+            refresh_scroll_bar( hwnd, bar, !!(action & SA_SSI_REPAINT_ARROWS), TRUE );
         else if (action & SA_SSI_REPAINT_ARROWS)
             refresh_scroll_bar( hwnd, bar, TRUE, FALSE );
 

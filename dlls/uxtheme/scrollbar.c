@@ -156,11 +156,11 @@ void WINAPI UXTHEME_ScrollBarDraw(HWND hwnd, HDC dc, INT bar, enum SCROLL_HITTES
 
             partrect = *rect;
             partrect.bottom = partrect.top + arrowsize;
-            DrawThemeBackground(theme, dc, SBP_ARROWBTN, uparrowstate, &partrect, NULL);
+            if (draw_arrows) DrawThemeBackground(theme, dc, SBP_ARROWBTN, uparrowstate, &partrect, NULL);
 
             partrect.bottom = rect->bottom;
             partrect.top = partrect.bottom - arrowsize;
-            DrawThemeBackground(theme, dc, SBP_ARROWBTN, downarrowstate, &partrect, NULL);
+            if (draw_arrows) DrawThemeBackground(theme, dc, SBP_ARROWBTN, downarrowstate, &partrect, NULL);
 
             if (thumbpos > 0) {
                 partrect.top = rect->top + arrowsize;
@@ -232,11 +232,11 @@ void WINAPI UXTHEME_ScrollBarDraw(HWND hwnd, HDC dc, INT bar, enum SCROLL_HITTES
 
             partrect = *rect;
             partrect.right = partrect.left + arrowsize;
-            DrawThemeBackground(theme, dc, SBP_ARROWBTN, leftarrowstate, &partrect, NULL);
+            if (draw_arrows) DrawThemeBackground(theme, dc, SBP_ARROWBTN, leftarrowstate, &partrect, NULL);
 
             partrect.right = rect->right;
             partrect.left = partrect.right - arrowsize;
-            DrawThemeBackground(theme, dc, SBP_ARROWBTN, rightarrowstate, &partrect, NULL);
+            if (draw_arrows) DrawThemeBackground(theme, dc, SBP_ARROWBTN, rightarrowstate, &partrect, NULL);
 
             if (thumbpos > 0) {
                 partrect.left = rect->left + arrowsize;
