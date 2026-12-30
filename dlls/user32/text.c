@@ -698,6 +698,14 @@ static const WCHAR *TEXT_NextLineW( HDC hdc, const WCHAR *str, int *count,
                (str[i] != TAB || !(format & DT_EXPANDTABS)) &&
                ((str[i] != CR && str[i] != LF) || (format & DT_SINGLELINE)))
         {
+            /* Windows 7 neither shows nor measures a carriage return or line
+             * feed in one-line text (tests/text-line-feed.c). */
+            if ((format & DT_SINGLELINE) && (str[i] == CR || str[i] == LF) &&
+                win4wine_shell() == WIN4WINE_SHELL_WIN7)
+            {
+                (*count)--, i++;
+                continue;
+            }
             /* XP drops a lone prefix at the end of the text (tests/text-underline.c). */
             if (!(format & DT_NOPREFIX) && *count == 1 && str[i] == PREFIX && win4wine_external_shell())
             {
