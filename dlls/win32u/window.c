@@ -3491,6 +3491,32 @@ static void blend_tray_background( struct window_surface *surface, const RECT *r
     }
 }
 
+/* win4wine: another window with per-pixel alpha, on an X server without a compositor.
+ * Its shadow would be a black band: leave out the mostly transparent pixels, and the
+ * translucent black ones. An image that is mostly translucent itself, such as a dragged
+ * one, stays as it is. */
+static void leave_out_translucent_edge( struct window_surface *surface, const RECT *rect )
+{
+    char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+    BITMAPINFO *info = (BITMAPINFO *)buffer;
+    UINT i, count, translucent = 0, solid = 0;
+    static const SIZE no_size;
+    static const POINT no_offset;
+    DWORD *color;
+
+    if (!(color = window_surface_get_color( surface, info ))) return;
+    if (info->bmiHeader.biBitCount != 32) return;
+    count = info->bmiHeader.biWidth * abs( info->bmiHeader.biHeight );
+    for (i = 0; i < count; i++)
+    {
+        if (color[i] >> 24 >= 0x80) solid++;
+        else if (color[i] >> 24) translucent++;
+    }
+    if (translucent >= solid) return;
+    for (i = 0; i < count; i++) if (!(color[i] & 0xffffff) && color[i] >> 24 != 0xff) color[i] = 0;
+    blend_tray_background( surface, rect, rect, no_offset, no_size, NULL );
+}
+
 /* The premultiplied images of those windows, to blend them again when their owner
  * shows new pixels: the Start menu's user picture is made before the menu draws. */
 struct shell_overlay
@@ -3731,6 +3757,9 @@ BOOL WINAPI NtUserUpdateLayeredWindow( HWND hwnd, HDC hdc_dst, const POINT *pts_
             blend_tray_background( surface, &rect, &new_rects.window, background_offset, background_size,
                                    background );
         }
+        else if (ret && (flags & ULW_ALPHA) && blend && (blend->AlphaFormat & AC_SRC_ALPHA) &&
+                 win4wine_external_shell() && !getenv( "WIN4WINE_COMPOSITED" ))
+            leave_out_translucent_edge( surface, &rect );
         window_surface_unlock( surface );
         if (overlay_bits) save_shell_overlay( tray, surface, &rect, &new_rects.window, overlay_bits );
         free( background );
