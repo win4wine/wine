@@ -38,6 +38,35 @@ static BOOL fTileWallPaper;
 static int scaled_wallpaper;
 static WCHAR loaded_wallpaper[MAX_PATH];
 static LONG loaded_wallpaper_serial;
+static LONG loaded_pattern_serial = -1;
+
+/* The desktop's pattern brush from its "b1 b2 ... b8" text. */
+static void set_pattern( const WCHAR *pattern )
+{
+    int pat[8];
+
+    if (hbrushPattern) DeleteObject( hbrushPattern );
+    hbrushPattern = 0;
+    memset( pat, 0, sizeof(pat) );
+    if (pattern)
+    {
+        char buffer[64];
+        WideCharToMultiByte( CP_ACP, 0, pattern, -1, buffer, sizeof(buffer), NULL, NULL );
+        if (sscanf( buffer, " %d %d %d %d %d %d %d %d",
+                    &pat[0], &pat[1], &pat[2], &pat[3],
+                    &pat[4], &pat[5], &pat[6], &pat[7] ))
+        {
+            WORD ptrn[8];
+            HBITMAP hbitmap;
+            int i;
+
+            for (i = 0; i < 8; i++) ptrn[i] = pat[i] & 0xffff;
+            hbitmap = CreateBitmap( 8, 8, 1, 1, ptrn );
+            hbrushPattern = CreatePatternBrush( hbitmap );
+            DeleteObject( hbitmap );
+        }
+    }
+}
 
 
 /***********************************************************************
@@ -211,11 +240,18 @@ BOOL paint_desktop_area( HDC hdc, const RECT *area )
             /* A new WallpaperStyle comes with the same picture: win32u's serial
              * says that the wallpaper was set again. */
             LONG serial = NtUserCallNoParam( NtUserCallNoParam_GetDeskWallpaperSerial );
+            WCHAR pattern[256];
             if (SystemParametersInfoW( SPI_GETDESKWALLPAPER, MAX_PATH, wallpaper, 0 ) &&
                 (wcscmp( wallpaper, loaded_wallpaper ) || serial != loaded_wallpaper_serial))
             {
                 init_wallpaper( wallpaper );
                 loaded_wallpaper_serial = serial;
+            }
+            /* The pattern too, which Windows 2000's Display Properties sets */
+            if (serial != loaded_pattern_serial)
+            {
+                set_pattern( NtUserCallOneParam( (ULONG_PTR)pattern, NtUserGetDeskPattern ) ? pattern : NULL );
+                loaded_pattern_serial = serial;
             }
         }
 
@@ -325,29 +361,7 @@ BOOL WINAPI SetDeskWallpaper( const char *filename )
  */
 BOOL update_wallpaper( const WCHAR *wallpaper, const WCHAR *pattern )
 {
-    int pat[8];
-
-    if (hbrushPattern) DeleteObject( hbrushPattern );
-    hbrushPattern = 0;
-    memset( pat, 0, sizeof(pat) );
-    if (pattern)
-    {
-        char buffer[64];
-        WideCharToMultiByte( CP_ACP, 0, pattern, -1, buffer, sizeof(buffer), NULL, NULL );
-        if (sscanf( buffer, " %d %d %d %d %d %d %d %d",
-                    &pat[0], &pat[1], &pat[2], &pat[3],
-                    &pat[4], &pat[5], &pat[6], &pat[7] ))
-        {
-            WORD ptrn[8];
-            HBITMAP hbitmap;
-            int i;
-
-            for (i = 0; i < 8; i++) ptrn[i] = pat[i] & 0xffff;
-            hbitmap = CreateBitmap( 8, 8, 1, 1, ptrn );
-            hbrushPattern = CreatePatternBrush( hbitmap );
-            DeleteObject( hbitmap );
-        }
-    }
+    set_pattern( pattern );
     init_wallpaper( wallpaper );
     NtUserRedrawWindow( GetDesktopWindow(), 0, 0, RDW_INVALIDATE | RDW_ERASE | RDW_NOCHILDREN );
     return TRUE;
