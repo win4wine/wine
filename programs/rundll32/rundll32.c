@@ -275,6 +275,14 @@ static void reexec_shell_dlls( WCHAR *args, const WCHAR *dll )
     ExitProcess( exit_code );
 }
 
+/* Entry points that Wine's shell32 only has as stubs: "Open with", which the
+ * shells run for a file that no program is registered for. */
+static BOOL is_shell32_stub( const WCHAR *entry )
+{
+    return !wcsicmp( entry, L"OpenAs_RunDLL" ) || !wcsicmp( entry, L"OpenAs_RunDLLA" ) ||
+           !wcsicmp( entry, L"OpenAs_RunDLLW" );
+}
+
 static void reexec_self( WCHAR *args, WORD machine )
 {
     SYSTEM_SUPPORTED_PROCESSOR_ARCHITECTURES_INFORMATION machines[8];
@@ -587,7 +595,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE hOldInstance, LPWSTR szCmdLine
 #endif
     }
 
-    if ((!entry_point || win4wine_shell() == WIN4WINE_SHELL_WIN2K) && hDll)
+    if ((!entry_point || win4wine_shell() == WIN4WINE_SHELL_WIN2K || is_shell32_stub( szEntryPoint )) && hDll)
         reexec_shell_dlls( szCmdLine, szDllName );
 
     if (!entry_point)
