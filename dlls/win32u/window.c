@@ -768,6 +768,44 @@ DWORD get_window_thread( HWND hwnd, DWORD *process )
     return entry.tid;
 }
 
+/* win4wine: GetWindowThreadProcessId for Windows' own Task Manager (ntdll knows
+ * it, and lists the Linux processes for it). The frames of all Linux windows
+ * are windows of one process, the bridge's proxy.exe (class Win4WineProxy),
+ * which keeps the Linux process of each in the property Win4WineUnixPid. Task
+ * Manager gets that process, by the id that it has in its list, so that "Go To
+ * Process" selects it; and an id that no process has when it is not known or
+ * not in the list, so that nothing Task Manager does with the id of such a
+ * window selects or ends the proxy, which every Linux window's frame would
+ * go with. */
+#define NO_PROCESS_ID 0x7ffffffc
+
+static DWORD get_task_manager_window_thread( HWND hwnd, DWORD *process )
+{
+    static const WCHAR proxyW[] = {'W','i','n','4','W','i','n','e','P','r','o','x','y',0};
+    static const WCHAR pidW[] = {'W','i','n','4','W','i','n','e','U','n','i','x','P','i','d',0};
+    static LONG task_manager = -1;
+    WCHAR buffer[ARRAY_SIZE(proxyW) + 1];
+    UNICODE_STRING name = { 0, sizeof(buffer), buffer };
+    DWORD tid = get_window_thread( hwnd, process );
+    ULONG id = 0;
+
+    if (!tid || !process || !task_manager) return tid;
+    if (task_manager < 0)
+    {
+        task_manager = NtQuerySystemInformation( SystemWineUnixProcessIdInformation, &id, sizeof(id),
+                                                 NULL ) != STATUS_INVALID_INFO_CLASS;
+        if (!task_manager) return tid;
+    }
+    if (*process == GetCurrentProcessId()) return tid;
+    if (NtUserGetClassName( hwnd, FALSE, &name ) != ARRAY_SIZE(proxyW) - 1 ||
+        memcmp( buffer, proxyW, sizeof(proxyW) )) return tid;
+    id = HandleToULong( NtUserGetProp( hwnd, pidW ));
+    if (!id || NtQuerySystemInformation( SystemWineUnixProcessIdInformation, &id, sizeof(id), NULL ))
+        id = NO_PROCESS_ID;
+    *process = id;
+    return tid;
+}
+
 /* see GetParent */
 HWND get_parent( HWND hwnd )
 {
@@ -7547,7 +7585,7 @@ ULONG_PTR WINAPI NtUserCallHwndParam( HWND hwnd, DWORD_PTR param, DWORD code )
         return HandleToUlong( get_window_relative( hwnd, param ));
 
     case NtUserCallHwndParam_GetWindowThread:
-        return get_window_thread( hwnd, (DWORD *)param );
+        return get_task_manager_window_thread( hwnd, (DWORD *)param );
 
     case NtUserCallHwndParam_GetWindowWord:
         return get_window_word( hwnd, param );

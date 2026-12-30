@@ -803,9 +803,12 @@ void ApplicationPage_OnGotoProcess(void)
          * Switch to the process tab
          */
         SendMessageW(hTabWnd, TCM_SETCURFOCUS, 1, 0);
-        /* The bridge's window of a Linux application is not a process to end */
+        /* The bridge's window of a Linux application is not a process to end:
+         * the Linux process is, which the bridge tells in a property when it knows */
         if (!GetClassNameW(pAPLI->hWnd, wszClass, ARRAY_SIZE(wszClass)) || wcscmp(wszClass, L"Win4WineProxy"))
             ProcessPage_Select(dwProcessId, FALSE);
+        else if ((dwProcessId = HandleToULong(GetPropW(pAPLI->hWnd, L"Win4WineUnixPid"))))
+            ProcessPage_Select(dwProcessId, TRUE);
     }
 }
 

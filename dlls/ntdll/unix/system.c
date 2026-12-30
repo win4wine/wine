@@ -3908,6 +3908,22 @@ static unsigned int add_unix_processes( SYSTEM_INFORMATION_CLASS class, void *in
     return STATUS_SUCCESS;
 }
 
+/* SystemWineUnixProcessIdInformation: the id that the Linux process *INFO was listed with. */
+static NTSTATUS get_listed_unix_process_id( ULONG *info, ULONG size, ULONG *len )
+{
+    ULONG id;
+
+    if (!is_windows_task_manager()) return STATUS_INVALID_INFO_CLASS;
+    *len = sizeof(*info);
+    if (size != sizeof(*info)) return STATUS_INFO_LENGTH_MISMATCH;
+    mutex_lock( &unix_process_mutex );
+    id = find_listed_id( listed_processes, listed_count, *info );
+    mutex_unlock( &unix_process_mutex );
+    if (!id) return STATUS_NOT_FOUND;
+    *info = id;
+    return STATUS_SUCCESS;
+}
+
 /* NtOpenProcess: STATUS_NOT_FOUND if ID is no Linux process that was listed. */
 NTSTATUS open_unix_process( HANDLE *handle, ACCESS_MASK access, ULONG id )
 {
@@ -4054,6 +4070,11 @@ static NTSTATUS get_unix_processes( SYSTEM_WINE_UNIX_PROCESS *info, ULONG size, 
 }
 
 static NTSTATUS end_unix_process( const SYSTEM_WINE_UNIX_PROCESS *info, ULONG size )
+{
+    return STATUS_INVALID_INFO_CLASS;
+}
+
+static NTSTATUS get_listed_unix_process_id( ULONG *info, ULONG size, ULONG *len )
 {
     return STATUS_INVALID_INFO_CLASS;
 }
@@ -4841,6 +4862,10 @@ NTSTATUS WINAPI NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class,
 
     case SystemWineUnixProcessInformation:  /* 1001 */
         ret = get_unix_processes( info, size, &len );
+        break;
+
+    case SystemWineUnixProcessIdInformation:  /* 1002 */
+        ret = get_listed_unix_process_id( info, size, &len );
         break;
 
     default:

@@ -2315,12 +2315,17 @@ typedef enum _SYSTEM_INFORMATION_CLASS {
 #ifdef __WINESRC__
     SystemWineVersionInformation = 1000,
     SystemWineUnixProcessInformation = 1001, /* win4wine */
+    SystemWineUnixProcessIdInformation = 1002, /* win4wine */
 #endif
 } SYSTEM_INFORMATION_CLASS, *PSYSTEM_INFORMATION_CLASS;
 
 /* win4wine: SystemWineUnixProcessInformation. The query gives an array with the
  * Unix processes that are no Wine processes of this session (nothing without
  * WIN4WINE_EXTERNAL_SHELL); setting it with one of them ends that process. */
+/* win4wine: SystemWineUnixProcessIdInformation. The query takes a Unix process
+ * id in a ULONG and gives the id under which that process is in the list of
+ * processes of the caller, Windows' own Task Manager (STATUS_NOT_FOUND when it
+ * is not in the list; STATUS_INVALID_INFO_CLASS for every other caller). */
 typedef struct _SYSTEM_WINE_UNIX_PROCESS
 {
     ULONGLONG StartTime;            /* since boot; with the id, names one process */
