@@ -41,6 +41,7 @@ struct caption_region
     WNDPROC original;
     HRGN managed;
     BOOL updating, abandoned;
+    BOOL replaced;      /* abandoned, and the application has had a region of its own */
     BOOL painting;      /* draw_non_client paints the whole frame once the region is set */
     int shape_part;     /* what managed was made for: the caption's part (0: make it anew), */
     RECT shape_caption; /* its rectangle and the window's size */
@@ -148,10 +149,19 @@ static void caption_region_update(HWND hwnd, HTHEME theme, const RECT *caption, 
     GetWindowThreadProcessId(hwnd, &process);
     if (process != GetCurrentProcessId()) return;
     region = find_region(hwnd);
-    if (region && (region->updating || region->abandoned)) return;
+    if (region && region->updating) return;
     if (!theme && (!region || !region->managed)) return;
     if (!(current = CreateRectRgn(0, 0, 0, 0))) return;
     kind = GetWindowRgn(hwnd, current);
+
+    if (region && region->abandoned)
+    {
+        /* Windows Media Player 9 has a region while it hides its title bar and
+         * removes it to show the bar, whose corners are round again. */
+        if (kind != ERROR) region->replaced = TRUE;
+        if (kind != ERROR || !region->replaced) goto done;
+        region->abandoned = region->replaced = FALSE;
+    }
 
     /* An application region always wins, including one installed after ours. */
     if (region && region->managed && (kind == ERROR || !EqualRgn(current, region->managed)))
@@ -159,6 +169,7 @@ static void caption_region_update(HWND hwnd, HTHEME theme, const RECT *caption, 
         DeleteObject(region->managed);
         region->managed = NULL;
         region->abandoned = TRUE;
+        region->replaced = kind != ERROR;
         goto done;
     }
     if (!region && kind != ERROR) goto done;
