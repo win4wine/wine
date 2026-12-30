@@ -2162,6 +2162,10 @@ BOOL WINAPI PathIsValidCharA(char c, DWORD class)
     if ((unsigned)c > 0x7e)
         return class & PATH_CHAR_CLASS_OTHER_VALID;
 
+    /* Letters are valid in every class, and give TRUE. */
+    if (path_charclass[(unsigned)c] == PATH_CHAR_CLASS_ANY)
+        return TRUE;
+
     return class & path_charclass[(unsigned)c];
 }
 
@@ -2169,6 +2173,10 @@ BOOL WINAPI PathIsValidCharW(WCHAR c, DWORD class)
 {
     if (c > 0x7e)
         return class & PATH_CHAR_CLASS_OTHER_VALID;
+
+    /* Letters are valid in every class, and give TRUE. */
+    if (path_charclass[c] == PATH_CHAR_CLASS_ANY)
+        return TRUE;
 
     return class & path_charclass[c];
 }
