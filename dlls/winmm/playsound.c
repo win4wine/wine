@@ -53,23 +53,37 @@ static BOOL bPlaySoundStop;
 static HMMIO	get_mmioFromFile(LPCWSTR lpszName)
 {
     HMMIO       ret;
-    WCHAR       buf[256];
+    WCHAR       buf[256], expanded[MAX_PATH];
     LPWSTR      dummy;
 
     ret = mmioOpenW((LPWSTR)lpszName, NULL,
                     MMIO_ALLOCBUF | MMIO_READ | MMIO_DENYWRITE);
     if (ret != 0) return ret;
+    /* As Windows: a path with environment variables, as XP's sound scheme has
+     * them ("%SystemRoot%\media\Windows XP Start.wav"). */
+    if (wcschr(lpszName, '%') && ExpandEnvironmentStringsW(lpszName, expanded, ARRAY_SIZE(expanded)) &&
+        (ret = mmioOpenW(expanded, NULL, MMIO_ALLOCBUF | MMIO_READ | MMIO_DENYWRITE)))
+        return ret;
     if (SearchPathW(NULL, lpszName, L".wav", ARRAY_SIZE(buf), buf, &dummy))
     {
         return mmioOpenW(buf, NULL,
                          MMIO_ALLOCBUF | MMIO_READ | MMIO_DENYWRITE);
+    }
+    /* As Windows: a bare file name, as Windows 2000's sound scheme has them
+     * ("chord.wav"), is looked for in the windows directory's Media folder. */
+    if (!wcspbrk(lpszName, L"\\/:") && GetWindowsDirectoryW(expanded, ARRAY_SIZE(expanded)) &&
+        wcslen(expanded) + wcslen(lpszName) + 8 < ARRAY_SIZE(expanded))
+    {
+        wcscat(expanded, L"\\Media\\");
+        wcscat(expanded, lpszName);
+        return mmioOpenW(expanded, NULL, MMIO_ALLOCBUF | MMIO_READ | MMIO_DENYWRITE);
     }
     return 0;
 }
 
 static HMMIO	get_mmioFromProfile(UINT uFlags, LPCWSTR lpszName)
 {
-    WCHAR	str[128];
+    WCHAR	str[MAX_PATH];
     LPWSTR	ptr;
     HMMIO  	hmmio;
     HKEY        hRegSnd, hRegApp, hScheme, hSnd;
@@ -134,7 +148,7 @@ static HMMIO	get_mmioFromProfile(UINT uFlags, LPCWSTR lpszName)
     err = RegQueryValueExW(hSnd, NULL, 0, &type, (LPBYTE)str, &count);
     RegCloseKey(hSnd);
     if (err != 0 || !*str) goto none;
-    hmmio = mmioOpenW(str, NULL, MMIO_ALLOCBUF | MMIO_READ | MMIO_DENYWRITE);
+    hmmio = get_mmioFromFile(str);
     if (hmmio) return hmmio;
  none:
     WARN("can't find SystemSound=%s !\n", debugstr_w(lpszName));
