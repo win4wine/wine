@@ -1388,6 +1388,7 @@ enable_ndfapi
 enable_ndis_sys
 enable_netapi32
 enable_netcfgx
+enable_netman
 enable_netio_sys
 enable_netprofm
 enable_netutils
@@ -22647,6 +22648,7 @@ wine_fn_config_makefile dlls/ndis.sys/tests enable_tests
 wine_fn_config_makefile dlls/netapi32 enable_netapi32
 wine_fn_config_makefile dlls/netapi32/tests enable_tests
 wine_fn_config_makefile dlls/netcfgx enable_netcfgx
+wine_fn_config_makefile dlls/netman enable_netman
 wine_fn_config_makefile dlls/netcfgx/tests enable_tests
 wine_fn_config_makefile dlls/netio.sys enable_netio_sys
 wine_fn_config_makefile dlls/netprofm enable_netprofm
