@@ -208,7 +208,10 @@ BOOL WINAPI Win4WineRegisterControl(const WCHAR *class)
     WCHAR alias[32];
     WNDCLASSW wc;
 
-    if (!COMCTL32_IsExternalAlias()) return FALSE;
+    /* In a program that has Wine's Common Controls 6 already, the loader gives
+     * that module for win4wine-controls.dll, as both are the same file. The
+     * Windows 7 shell's DLLs need the controls there too (ShellAbout). */
+    if (!COMCTL32_IsExternalAlias() && !COMCTL32_IsWin7Shell()) return FALSE;
     lstrcpyW(alias, L"Win4Wine");
     lstrcatW(alias, class);
     if (GetClassInfoW(COMCTL32_hModule, alias, &wc)) return TRUE;
