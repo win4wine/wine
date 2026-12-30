@@ -2219,10 +2219,7 @@ static void test_sequence(void)
     ok(!strcmp(config->lpLoadOrderGroup, empty), "Expected an empty string, got '%s'\n", config->lpLoadOrderGroup);
     ok(config->dwTagId == 0, "Expected 0, got %ld\n", config->dwTagId);
     /* TODO: Show the double 0 terminated string */
-    todo_wine
-    {
     ok(!memcmp(config->lpDependencies, dependencies, sizeof(dependencies)), "Wrong string\n");
-    }
     ok(!strcmp(config->lpServiceStartName, localsystem), "Expected 'LocalSystem', got '%s'\n", config->lpServiceStartName);
     ok(!strcmp(config->lpDisplayName, displayname), "Expected '%s', got '%s'\n", displayname, config->lpDisplayName);
 

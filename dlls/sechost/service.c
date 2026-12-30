@@ -643,11 +643,11 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryServiceConfigA( SC_HANDLE service, QUERY_SERV
     n = size - sizeof(*config);
     ret = FALSE;
 
-#define MAP_STR(str) \
+#define MAP_STR_LEN(str, len) \
     do { \
         if (configW->str) \
         { \
-            DWORD sz = WideCharToMultiByte( CP_ACP, 0, configW->str, -1, p, n, NULL, NULL ); \
+            DWORD sz = WideCharToMultiByte( CP_ACP, 0, configW->str, len, p, n, NULL, NULL ); \
             if (!sz) goto done; \
             config->str = p; \
             p += sz; \
@@ -655,12 +655,15 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryServiceConfigA( SC_HANDLE service, QUERY_SERV
         } \
     } while (0)
 
+#define MAP_STR(str) MAP_STR_LEN(str, -1)
+
     MAP_STR( lpBinaryPathName );
     MAP_STR( lpLoadOrderGroup );
-    MAP_STR( lpDependencies );
+    MAP_STR_LEN( lpDependencies, multisz_size( configW->lpDependencies ) / sizeof(WCHAR) );
     MAP_STR( lpServiceStartName );
     MAP_STR( lpDisplayName );
 #undef MAP_STR
+#undef MAP_STR_LEN
 
     *ret_size = p - (char *)config;
     ret = TRUE;
@@ -707,6 +710,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryServiceConfigW( SC_HANDLE service, QUERY_SERV
     DWORD total;
     DWORD err;
     BYTE *bufpos;
+    WCHAR *p;
 
     TRACE( "%p %p %ld %p\n", service, ret_config, size, ret_size );
 
@@ -729,6 +733,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryServiceConfigW( SC_HANDLE service, QUERY_SERV
     total += size_string( config.lpBinaryPathName );
     total += size_string( config.lpLoadOrderGroup );
     total += size_string( config.lpDependencies );
+    if (config.lpDependencies) total += sizeof(WCHAR); /* a list of strings */
     total += size_string( config.lpServiceStartName );
     total += size_string( config.lpDisplayName );
 
@@ -751,6 +756,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryServiceConfigW( SC_HANDLE service, QUERY_SERV
     move_string_to_buffer( &bufpos, &ret_config->lpBinaryPathName );
     move_string_to_buffer( &bufpos, &ret_config->lpLoadOrderGroup );
     move_string_to_buffer( &bufpos, &ret_config->lpDependencies );
+    if (config.lpDependencies)
+    {
+        for (p = ret_config->lpDependencies; *p; p++) if (*p == '/') *p = 0;
+        *(WCHAR *)bufpos = 0;
+        bufpos += sizeof(WCHAR);
+    }
     move_string_to_buffer( &bufpos, &ret_config->lpServiceStartName );
     move_string_to_buffer( &bufpos, &ret_config->lpDisplayName );
 

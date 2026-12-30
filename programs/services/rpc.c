@@ -710,6 +710,31 @@ DWORD __cdecl svcctl_DeleteService(
     return err;
 }
 
+/* The names of services and groups ('+' in front) in one string, with '/'
+ * between them as the protocol has it. */
+static WCHAR *get_dependencies(const struct service_entry *entry)
+{
+    const WCHAR *lists[] = {entry->dependOnServices, entry->dependOnGroups}, *ptr;
+    WCHAR *ret, *s;
+    size_t len = 0;
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(lists); i++)
+        for (ptr = lists[i]; ptr && *ptr; ptr += lstrlenW(ptr) + 1) len += lstrlenW(ptr) + 2;
+    if (!len || !(ret = malloc(len * sizeof(WCHAR)))) return NULL;
+
+    s = ret;
+    for (i = 0; i < ARRAY_SIZE(lists); i++)
+        for (ptr = lists[i]; ptr && *ptr; ptr += lstrlenW(ptr) + 1)
+        {
+            if (s != ret) *s++ = '/';
+            if (i) *s++ = '+';
+            lstrcpyW(s, ptr);
+            s += lstrlenW(s);
+        }
+    return ret;
+}
+
 DWORD __cdecl svcctl_QueryServiceConfigW(
         SC_RPC_HANDLE hService,
         QUERY_SERVICE_CONFIGW *config,
@@ -731,7 +756,7 @@ DWORD __cdecl svcctl_QueryServiceConfigW(
     config->lpBinaryPathName = wcsdup(service->service_entry->config.lpBinaryPathName);
     config->lpLoadOrderGroup = wcsdup(service->service_entry->config.lpLoadOrderGroup);
     config->dwTagId = service->service_entry->config.dwTagId;
-    config->lpDependencies = NULL; /* TODO */
+    config->lpDependencies = get_dependencies(service->service_entry);
     config->lpServiceStartName = wcsdup(service->service_entry->config.lpServiceStartName);
     config->lpDisplayName = wcsdup(service->service_entry->config.lpDisplayName);
     service_unlock(service->service_entry);
