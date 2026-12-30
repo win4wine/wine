@@ -2783,6 +2783,22 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
             HANDLE module;
             HICON res;
 
+            /* win4wine: with LR_COPYRETURNORG an icon that has the wanted size is
+             * returned itself, also with LR_COPYFROMRESOURCE or LR_COPYDELETEORG
+             * (the reference Windows XP). XP's shell asks so for each icon of its
+             * image lists. */
+            if ((flags & LR_COPYRETURNORG) && !(flags & LR_MONOCHROME) && win4wine_external_shell() &&
+                NtUserGetIconSize( hnd, 0, &width, &height ))
+            {
+                INT want_x = desiredx, want_y = desiredy;
+
+                if (!want_x) want_x = (flags & LR_DEFAULTSIZE) ?
+                    GetSystemMetrics( type == IMAGE_ICON ? SM_CXICON : SM_CXCURSOR ) : width;
+                if (!want_y) want_y = (flags & LR_DEFAULTSIZE) ?
+                    GetSystemMetrics( type == IMAGE_ICON ? SM_CYICON : SM_CYCURSOR ) : height / 2;
+                if (want_x == width && want_y == height / 2) return hnd;
+            }
+
             icon_info.cbSize = sizeof(icon_info);
             if (!GetIconInfoExW( hnd, &icon_info )) return 0;
 
