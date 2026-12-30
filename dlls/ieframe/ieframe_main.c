@@ -25,6 +25,7 @@
 #include "ieautomation.h"
 
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(ieframe);
 
@@ -178,6 +179,16 @@ static const IClassFactoryVtbl CUrlHistoryFactoryVtbl = {
 
 static IClassFactory CUrlHistoryFactory = { &CUrlHistoryFactoryVtbl };
 
+static const IClassFactoryVtbl InternetFolderFactoryVtbl = {
+    ClassFactory_QueryInterface,
+    ClassFactory_AddRef,
+    ClassFactory_Release,
+    InternetFolder_Create,
+    ClassFactory_LockServer
+};
+
+static IClassFactory InternetFolderFactory = { &InternetFolderFactoryVtbl };
+
 /******************************************************************
  *              DllMain (ieframe.@)
  */
@@ -226,6 +237,11 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv)
         return IClassFactory_QueryInterface(&CUrlHistoryFactory, riid, ppv);
     }
 
+    if(IsEqualGUID(&CLSID_Internet, rclsid) && win4wine_shell() == WIN4WINE_SHELL_WIN7) {
+        TRACE("(CLSID_Internet %s %p)\n", debugstr_guid(riid), ppv);
+        return IClassFactory_QueryInterface(&InternetFolderFactory, riid, ppv);
+    }
+
     FIXME("%s %s %p\n", debugstr_guid(rclsid), debugstr_guid(riid), ppv);
     return CLASS_E_CLASSNOTAVAILABLE;
 }
@@ -266,6 +282,26 @@ HRESULT WINAPI IEGetWriteableHKCU(HKEY *pkey)
 {
     FIXME("(%p) stub\n", pkey);
     return E_NOTIMPL;
+}
+
+/***********************************************************************
+ *          SHRestricted2W (ieframe.159)
+ *
+ * Windows 7's shdocvw forwards its SHRestricted2W here.
+ */
+DWORD WINAPI SHRestricted2W(DWORD restriction, const WCHAR *url, DWORD reserved)
+{
+    FIXME("(%ld %s %ld) stub\n", restriction, debugstr_w(url), reserved);
+    return 0;
+}
+
+/***********************************************************************
+ *          SHRestricted2A (ieframe.158)
+ */
+DWORD WINAPI SHRestricted2A(DWORD restriction, const char *url, DWORD reserved)
+{
+    FIXME("(%ld %s %ld) stub\n", restriction, debugstr_a(url), reserved);
+    return 0;
 }
 
 /***********************************************************************
