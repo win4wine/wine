@@ -2072,6 +2072,7 @@ BOOL WINAPI NtUserDrawCaptionTemp( HWND hwnd, HDC hdc, const RECT *rect, HFONT f
                                    HICON icon, const WCHAR *str, UINT flags )
 {
     RECT rc = *rect;
+    BOOL ret = TRUE;
 
     TRACE( "(%p,%p,%p,%p,%p,%s,%08x)\n", hwnd, hdc, rect, font, icon, debugstr_w(str), flags );
 
@@ -2124,6 +2125,7 @@ BOOL WINAPI NtUserDrawCaptionTemp( HWND hwnd, HDC hdc, const RECT *rect, HFONT f
         HFONT prev_font;
         WCHAR text[128];
         DWORD color;
+        RECT needed;
 
         if (flags & DC_INBUTTON)
             color = COLOR_BTNTEXT;
@@ -2154,6 +2156,11 @@ BOOL WINAPI NtUserDrawCaptionTemp( HWND hwnd, HDC hdc, const RECT *rect, HFONT f
             str = text;
         }
         rc.left += 2;
+        /* FALSE tells that the text does not fit. The room for the icon counts
+         * with and without DC_ICON (tests/drawcaptiontemp-return.c on Windows 2000). */
+        SetRectEmpty( &needed );
+        DrawTextW( hdc, str, -1, &needed, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT );
+        ret = needed.right + get_system_metrics( SM_CXSMICON ) + 6 <= rect->right - rect->left;
         DrawTextW( hdc, str, -1, &rc, ((flags & 0x4000) ? DT_CENTER : DT_LEFT) |
                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS );
 
@@ -2164,7 +2171,7 @@ BOOL WINAPI NtUserDrawCaptionTemp( HWND hwnd, HDC hdc, const RECT *rect, HFONT f
     }
 
     if (flags & 0x2000) FIXME( "undocumented flag (0x2000)!\n" );
-    return FALSE;
+    return ret;
 }
 
 /* Paint the non-client area for windows */
