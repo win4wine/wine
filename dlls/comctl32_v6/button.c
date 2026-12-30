@@ -1501,6 +1501,16 @@ static BOOL CB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
     return TRUE;
 }
 
+/* Windows 7's unthemed push and split buttons (Windows Classic) ask for 5
+ * pixels more than their text and its 1 pixel margins across and 7 down; a
+ * split button adds its dropdown part also when cx is given, and a default
+ * one 2 more each way for its frame (ideal.exe on the reference Windows 7 SP1
+ * machine; the Start menu's Shut down button). */
+static BOOL win7_classic_button(const BUTTON_INFO *infoPtr)
+{
+    return win4wine_shell() == WIN4WINE_SHELL_WIN7 && !GetWindowTheme(infoPtr->hwnd);
+}
+
 static BOOL PB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
 {
     SIZE labelSize;
@@ -1525,6 +1535,11 @@ static BOOL PB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
             size->cx += MulDiv(5, dpi, 96);
             size->cy = max(size->cy, textSize.cy + MulDiv(7, dpi, 96));
         }
+        else if (win7_classic_button(infoPtr))
+        {
+            size->cx += 5;
+            size->cy += 7;
+        }
     }
     return TRUE;
 }
@@ -1542,6 +1557,13 @@ static BOOL SB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
     else
     {
         BUTTON_GetLabelIdealSize(infoPtr, size->cx, &label_size);
+        if (win7_classic_button(infoPtr))
+        {
+            LONG frame = get_button_type(GetWindowLongW(infoPtr->hwnd, GWL_STYLE)) == BS_DEFSPLITBUTTON ? 2 : 0;
+            size->cx = label_size.cx + 5 + extra_width + frame;
+            size->cy = label_size.cy + 7 + frame;
+            return TRUE;
+        }
         size->cx = label_size.cx + ((size->cx == 0) ? extra_width : 0);
         size->cy = label_size.cy;
     }
@@ -2538,7 +2560,8 @@ static void SB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
             {
                 push_rect.right++;
                 DrawFrameControl(hDC, &push_rect, DFC_BUTTON, flags);
-                push_rect.right--;
+                /* Windows 7 centers the label in the push part's whole frame */
+                if (!win7_classic_button(infoPtr)) push_rect.right--;
                 DrawFrameControl(hDC, &dropdown_rect, DFC_BUTTON, dropdown_flags);
             }
         }
@@ -2595,17 +2618,20 @@ cleanup:
 static inline void get_split_button_rects(const BUTTON_INFO *infoPtr, const RECT *button_rect,
                                           RECT *push_rect, RECT *dropdown_rect)
 {
+    /* Windows 7's unthemed dropdown is a pixel wider than the glyph size */
+    LONG width = infoPtr->glyph_size.cx + (win7_classic_button(infoPtr) ? 1 : 0);
+
     *push_rect = *dropdown_rect = *button_rect;
 
     /* The dropdown takes priority if the client rect is too small, it will only have a dropdown */
     if (infoPtr->split_style & BCSS_ALIGNLEFT)
     {
-        dropdown_rect->right = min(button_rect->left + infoPtr->glyph_size.cx, button_rect->right);
+        dropdown_rect->right = min(button_rect->left + width, button_rect->right);
         push_rect->left = dropdown_rect->right;
     }
     else
     {
-        dropdown_rect->left = max(button_rect->right - infoPtr->glyph_size.cx, button_rect->left);
+        dropdown_rect->left = max(button_rect->right - width, button_rect->left);
         push_rect->right = dropdown_rect->left;
     }
 }
@@ -2674,6 +2700,10 @@ static void draw_split_button_dropdown_glyph(const BUTTON_INFO *infoPtr, HDC hdc
                 logfont.lfHeight = infoPtr->glyph_size.cy;
             }
         }
+        /* Windows 7's unthemed dropdown draws its Marlett arrow as tall as the
+           dropdown is wide (the Start menu's Shut down button on the reference
+           Windows 7 SP1 machine) */
+        else if (win7_classic_button(infoPtr)) logfont.lfHeight = rect->right - rect->left;
         else logfont.lfHeight = infoPtr->glyph_size.cx;
 
         if ((font = CreateFontIndirectW(&logfont)))
