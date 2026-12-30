@@ -150,6 +150,22 @@ static BOOL is_classes_wow6432node( HKEY key )
     return ret;
 }
 
+/* Software of a user, \Registry\User\SID\Software: both views share it, and a
+ * Wow6432Node in it is an ordinary key (server/registry.c does the same) */
+static BOOL is_user_software( HANDLE key )
+{
+    static const WCHAR user[] = L"\\Registry\\User\\", software[] = L"\\Software";
+    char buffer[512];
+    KEY_NAME_INFORMATION *info = (KEY_NAME_INFORMATION *)buffer;
+    DWORD len, i, user_len = ARRAY_SIZE(user) - 1, software_len = ARRAY_SIZE(software) - 1;
+
+    if (NtQueryKey( key, KeyNameInformation, info, sizeof(buffer), &len )) return FALSE;
+    len = info->NameLength / sizeof(WCHAR);
+    if (len <= user_len + software_len || wcsnicmp( info->Name, user, user_len )) return FALSE;
+    for (i = user_len; i < len && info->Name[i] != '\\'; i++) /* the SID */;
+    return len - i == software_len && !wcsnicmp( info->Name + i, software, software_len );
+}
+
 /* Open the Wow6432Node subkey of the specified key */
 static HANDLE open_wow6432node( HANDLE key )
 {
@@ -159,6 +175,11 @@ static HANDLE open_wow6432node( HANDLE key )
 
     InitializeObjectAttributes( &attr, &nameW, 0, key, NULL );
     if (NtOpenKeyEx( &ret, MAXIMUM_ALLOWED | KEY_WOW64_64KEY, &attr, 0 )) return key;
+    if (is_user_software( key ))
+    {
+        NtClose( ret );
+        return key;
+    }
     return ret;
 }
 
