@@ -1943,6 +1943,24 @@ static void win4wine_quote_run_keys(void)
     win4wine_quote_run_key( HKEY_CURRENT_USER, run_once, 0 );
 }
 
+/* win4wine: the key of this session below Explorer's settings. Windows 7's
+ * explorer marks there that it has run the Run keys and the StartUp folders,
+ * and leaves them out when it cannot. The key is volatile, as the marks are for
+ * one login. */
+static void win4wine_create_session_info(void)
+{
+    static const WCHAR info[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo";
+    WCHAR path[ARRAY_SIZE(info) + 12];
+    DWORD session = 1;
+    HKEY key;
+
+    ProcessIdToSessionId( GetCurrentProcessId(), &session );
+    swprintf( path, ARRAY_SIZE(path), L"%s\\%u", info, session );
+    RegDeleteTreeW( HKEY_CURRENT_USER, path );
+    if (!RegCreateKeyExW( HKEY_CURRENT_USER, path, 0, NULL, REG_OPTION_VOLATILE, KEY_WRITE, NULL, &key, NULL ))
+        RegCloseKey( key );
+}
+
 /* Process items in the StartUp group of the user's Programs under the Start Menu. Some installers put
  * shell links here to restart themselves after boot. */
 static BOOL ProcessStartupItems(void)
@@ -2169,6 +2187,7 @@ int __cdecl main( int argc, char *argv[] )
         ProcessStartupItems();
     }
     if (init && win4wine_external_shell()) win4wine_quote_run_keys();
+    if (init && win4wine_shell() == WIN4WINE_SHELL_WIN7) win4wine_create_session_info();
 
     WINE_TRACE("Operation done\n");
 
