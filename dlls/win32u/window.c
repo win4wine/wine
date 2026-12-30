@@ -5619,7 +5619,10 @@ MINMAXINFO get_min_max_info( HWND hwnd )
         adjusted_style = style;
 
     get_client_rect( NtUserGetAncestor( hwnd, GA_PARENT ), &rc, get_thread_dpi() );
-    adjust_window_rect( &rc, adjusted_style, (style & WS_POPUP) && get_menu( hwnd ), exstyle, get_system_dpi() );
+    /* win4wine: a menu does not move a maximized window on Windows, whatever its
+     * style; with it, the title bar of a WS_POPUP one was above the screen */
+    adjust_window_rect( &rc, adjusted_style, !win4wine_external_shell() && (style & WS_POPUP) && get_menu( hwnd ),
+                        exstyle, get_system_dpi() );
 
     xinc = -rc.left;
     yinc = -rc.top;
