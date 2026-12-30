@@ -4459,6 +4459,337 @@ HRESULT WINAPI SHPropertyBag_ReadLONG(IPropertyBag *ppb, LPCWSTR pszPropName, LP
     return hr;
 }
 
+/* The other SHPropertyBag_ functions (documented in the Windows SDK's shlobj
+ * headers): they read a property as a variant of the wanted type, changing its
+ * type when the bag gives another, and write one of that type. Windows 7's
+ * Personalization and its window colour dialog (themeui.dll) use them. */
+static HRESULT propbag_read(IPropertyBag *bag, const WCHAR *name, VARIANT *var, VARTYPE vt)
+{
+    HRESULT hr;
+
+    if (!bag || !name) return E_INVALIDARG;
+    VariantInit(var);
+    V_VT(var) = vt;
+    hr = IPropertyBag_Read(bag, name, var, NULL);
+    if (SUCCEEDED(hr) && V_VT(var) != vt)
+    {
+        hr = VariantChangeType(var, var, 0, vt);
+        if (FAILED(hr)) VariantClear(var);
+    }
+    return hr;
+}
+
+static HRESULT propbag_write(IPropertyBag *bag, const WCHAR *name, VARIANT *var)
+{
+    if (!bag || !name) return E_INVALIDARG;
+    return IPropertyBag_Write(bag, name, var);
+}
+
+static WCHAR *propbag_subname(const WCHAR *name, const WCHAR *suffix, WCHAR *buffer, size_t len)
+{
+    if (wcslen(name) + wcslen(suffix) + 1 > len) return NULL;
+    wcscpy(buffer, name);
+    wcscat(buffer, suffix);
+    return buffer;
+}
+
+HRESULT WINAPI SHPropertyBag_ReadType(IPropertyBag *bag, const WCHAR *name, VARIANT *var, VARTYPE vt)
+{
+    TRACE("%p %s %p %u\n", bag, debugstr_w(name), var, vt);
+    if (!var) return E_INVALIDARG;
+    return propbag_read(bag, name, var, vt);
+}
+
+HRESULT WINAPI SHPropertyBag_ReadStr(IPropertyBag *bag, const WCHAR *name, WCHAR *value, int len)
+{
+    VARIANT var;
+    HRESULT hr;
+
+    TRACE("%p %s %p %d\n", bag, debugstr_w(name), value, len);
+    if (!value || len <= 0) return E_INVALIDARG;
+    if (SUCCEEDED(hr = propbag_read(bag, name, &var, VT_BSTR)))
+    {
+        lstrcpynW(value, V_BSTR(&var) ? V_BSTR(&var) : L"", len);
+        VariantClear(&var);
+    }
+    return hr;
+}
+
+HRESULT WINAPI SHPropertyBag_ReadBSTR(IPropertyBag *bag, const WCHAR *name, BSTR *value)
+{
+    VARIANT var;
+    HRESULT hr;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), value);
+    if (!value) return E_INVALIDARG;
+    *value = NULL;
+    if (SUCCEEDED(hr = propbag_read(bag, name, &var, VT_BSTR)))
+        *value = V_BSTR(&var);
+    return hr;
+}
+
+HRESULT WINAPI SHPropertyBag_WriteStr(IPropertyBag *bag, const WCHAR *name, const WCHAR *value)
+{
+    VARIANT var;
+    HRESULT hr;
+
+    TRACE("%p %s %s\n", bag, debugstr_w(name), debugstr_w(value));
+    V_VT(&var) = VT_BSTR;
+    if (!(V_BSTR(&var) = SysAllocString(value ? value : L""))) return E_OUTOFMEMORY;
+    hr = propbag_write(bag, name, &var);
+    VariantClear(&var);
+    return hr;
+}
+
+HRESULT WINAPI SHPropertyBag_WriteLONG(IPropertyBag *bag, const WCHAR *name, LONG value)
+{
+    VARIANT var;
+
+    TRACE("%p %s %ld\n", bag, debugstr_w(name), value);
+    V_VT(&var) = VT_I4;
+    V_I4(&var) = value;
+    return propbag_write(bag, name, &var);
+}
+
+HRESULT WINAPI SHPropertyBag_ReadDWORD(IPropertyBag *bag, const WCHAR *name, DWORD *value)
+{
+    VARIANT var;
+    HRESULT hr;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), value);
+    if (!value) return E_INVALIDARG;
+    if (SUCCEEDED(hr = propbag_read(bag, name, &var, VT_UI4))) *value = V_UI4(&var);
+    return hr;
+}
+
+HRESULT WINAPI SHPropertyBag_WriteDWORD(IPropertyBag *bag, const WCHAR *name, DWORD value)
+{
+    VARIANT var;
+
+    TRACE("%p %s %lu\n", bag, debugstr_w(name), value);
+    V_VT(&var) = VT_UI4;
+    V_UI4(&var) = value;
+    return propbag_write(bag, name, &var);
+}
+
+HRESULT WINAPI SHPropertyBag_ReadInt(IPropertyBag *bag, const WCHAR *name, INT *value)
+{
+    VARIANT var;
+    HRESULT hr;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), value);
+    if (!value) return E_INVALIDARG;
+    if (SUCCEEDED(hr = propbag_read(bag, name, &var, VT_INT))) *value = V_INT(&var);
+    return hr;
+}
+
+HRESULT WINAPI SHPropertyBag_WriteInt(IPropertyBag *bag, const WCHAR *name, INT value)
+{
+    VARIANT var;
+
+    TRACE("%p %s %d\n", bag, debugstr_w(name), value);
+    V_VT(&var) = VT_INT;
+    V_INT(&var) = value;
+    return propbag_write(bag, name, &var);
+}
+
+HRESULT WINAPI SHPropertyBag_ReadSHORT(IPropertyBag *bag, const WCHAR *name, SHORT *value)
+{
+    VARIANT var;
+    HRESULT hr;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), value);
+    if (!value) return E_INVALIDARG;
+    if (SUCCEEDED(hr = propbag_read(bag, name, &var, VT_I2))) *value = V_I2(&var);
+    return hr;
+}
+
+HRESULT WINAPI SHPropertyBag_WriteSHORT(IPropertyBag *bag, const WCHAR *name, SHORT value)
+{
+    VARIANT var;
+
+    TRACE("%p %s %d\n", bag, debugstr_w(name), value);
+    V_VT(&var) = VT_I2;
+    V_I2(&var) = value;
+    return propbag_write(bag, name, &var);
+}
+
+HRESULT WINAPI SHPropertyBag_ReadBOOL(IPropertyBag *bag, const WCHAR *name, BOOL *value)
+{
+    VARIANT var;
+    HRESULT hr;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), value);
+    if (!value) return E_INVALIDARG;
+    if (SUCCEEDED(hr = propbag_read(bag, name, &var, VT_BOOL))) *value = V_BOOL(&var) != VARIANT_FALSE;
+    return hr;
+}
+
+BOOL WINAPI SHPropertyBag_ReadBOOLOld(IPropertyBag *bag, const WCHAR *name, BOOL def)
+{
+    BOOL value;
+
+    TRACE("%p %s %d\n", bag, debugstr_w(name), def);
+    return SUCCEEDED(SHPropertyBag_ReadBOOL(bag, name, &value)) ? value : def;
+}
+
+HRESULT WINAPI SHPropertyBag_WriteBOOL(IPropertyBag *bag, const WCHAR *name, BOOL value)
+{
+    VARIANT var;
+
+    TRACE("%p %s %d\n", bag, debugstr_w(name), value);
+    V_VT(&var) = VT_BOOL;
+    V_BOOL(&var) = value ? VARIANT_TRUE : VARIANT_FALSE;
+    return propbag_write(bag, name, &var);
+}
+
+HRESULT WINAPI SHPropertyBag_ReadGUID(IPropertyBag *bag, const WCHAR *name, GUID *value)
+{
+    VARIANT var;
+    HRESULT hr;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), value);
+    if (!value) return E_INVALIDARG;
+    if (SUCCEEDED(hr = propbag_read(bag, name, &var, VT_BSTR)))
+    {
+        if (FAILED(CLSIDFromString(V_BSTR(&var), value))) hr = E_INVALIDARG;
+        VariantClear(&var);
+    }
+    return hr;
+}
+
+HRESULT WINAPI SHPropertyBag_WriteGUID(IPropertyBag *bag, const WCHAR *name, const GUID *value)
+{
+    WCHAR text[39];
+
+    TRACE("%p %s %s\n", bag, debugstr_w(name), debugstr_guid(value));
+    if (!value) return E_INVALIDARG;
+    StringFromGUID2(value, text, ARRAY_SIZE(text));
+    return SHPropertyBag_WriteStr(bag, name, text);
+}
+
+HRESULT WINAPI SHPropertyBag_ReadPOINTL(IPropertyBag *bag, const WCHAR *name, POINTL *value)
+{
+    WCHAR buffer[MAX_PATH], *sub;
+    HRESULT hr;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), value);
+    if (!bag || !name || !value) return E_INVALIDARG;
+    if (!(sub = propbag_subname(name, L".x", buffer, ARRAY_SIZE(buffer)))) return E_INVALIDARG;
+    if (FAILED(hr = SHPropertyBag_ReadLONG(bag, sub, &value->x))) return hr;
+    propbag_subname(name, L".y", buffer, ARRAY_SIZE(buffer));
+    return SHPropertyBag_ReadLONG(bag, buffer, &value->y);
+}
+
+HRESULT WINAPI SHPropertyBag_WritePOINTL(IPropertyBag *bag, const WCHAR *name, const POINTL *value)
+{
+    WCHAR buffer[MAX_PATH], *sub;
+    HRESULT hr;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), value);
+    if (!bag || !name || !value) return E_INVALIDARG;
+    if (!(sub = propbag_subname(name, L".x", buffer, ARRAY_SIZE(buffer)))) return E_INVALIDARG;
+    if (FAILED(hr = SHPropertyBag_WriteLONG(bag, sub, value->x))) return hr;
+    propbag_subname(name, L".y", buffer, ARRAY_SIZE(buffer));
+    return SHPropertyBag_WriteLONG(bag, buffer, value->y);
+}
+
+HRESULT WINAPI SHPropertyBag_ReadPOINTS(IPropertyBag *bag, const WCHAR *name, POINTS *value)
+{
+    POINTL point;
+    HRESULT hr;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), value);
+    if (!value) return E_INVALIDARG;
+    if (SUCCEEDED(hr = SHPropertyBag_ReadPOINTL(bag, name, &point)))
+    {
+        value->x = point.x;
+        value->y = point.y;
+    }
+    return hr;
+}
+
+HRESULT WINAPI SHPropertyBag_WritePOINTS(IPropertyBag *bag, const WCHAR *name, const POINTS *value)
+{
+    POINTL point;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), value);
+    if (!value) return E_INVALIDARG;
+    point.x = value->x;
+    point.y = value->y;
+    return SHPropertyBag_WritePOINTL(bag, name, &point);
+}
+
+static const WCHAR *const rect_names[] = { L".left", L".top", L".right", L".bottom" };
+
+HRESULT WINAPI SHPropertyBag_ReadRECTL(IPropertyBag *bag, const WCHAR *name, RECTL *value)
+{
+    LONG *fields = (LONG *)value;
+    WCHAR buffer[MAX_PATH];
+    HRESULT hr = S_OK;
+    int i;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), value);
+    if (!bag || !name || !value) return E_INVALIDARG;
+    for (i = 0; i < 4 && SUCCEEDED(hr); i++)
+    {
+        if (!propbag_subname(name, rect_names[i], buffer, ARRAY_SIZE(buffer))) return E_INVALIDARG;
+        hr = SHPropertyBag_ReadLONG(bag, buffer, &fields[i]);
+    }
+    return hr;
+}
+
+HRESULT WINAPI SHPropertyBag_WriteRECTL(IPropertyBag *bag, const WCHAR *name, const RECTL *value)
+{
+    const LONG *fields = (const LONG *)value;
+    WCHAR buffer[MAX_PATH];
+    HRESULT hr = S_OK;
+    int i;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), value);
+    if (!bag || !name || !value) return E_INVALIDARG;
+    for (i = 0; i < 4 && SUCCEEDED(hr); i++)
+    {
+        if (!propbag_subname(name, rect_names[i], buffer, ARRAY_SIZE(buffer))) return E_INVALIDARG;
+        hr = SHPropertyBag_WriteLONG(bag, buffer, fields[i]);
+    }
+    return hr;
+}
+
+HRESULT WINAPI SHPropertyBag_ReadStream(IPropertyBag *bag, const WCHAR *name, IStream **stream)
+{
+    VARIANT var;
+    HRESULT hr;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), stream);
+    if (!stream) return E_INVALIDARG;
+    *stream = NULL;
+    if (FAILED(hr = propbag_read(bag, name, &var, VT_UNKNOWN))) return hr;
+    hr = V_UNKNOWN(&var) ? IUnknown_QueryInterface(V_UNKNOWN(&var), &IID_IStream, (void **)stream) : E_FAIL;
+    VariantClear(&var);
+    return hr;
+}
+
+HRESULT WINAPI SHPropertyBag_WriteStream(IPropertyBag *bag, const WCHAR *name, IStream *stream)
+{
+    VARIANT var;
+
+    TRACE("%p %s %p\n", bag, debugstr_w(name), stream);
+    if (!stream) return E_INVALIDARG;
+    V_VT(&var) = VT_UNKNOWN;
+    V_UNKNOWN(&var) = (IUnknown *)stream;
+    return propbag_write(bag, name, &var);
+}
+
+HRESULT WINAPI SHPropertyBag_Delete(IPropertyBag *bag, const WCHAR *name)
+{
+    VARIANT var;
+
+    TRACE("%p %s\n", bag, debugstr_w(name));
+    V_VT(&var) = VT_EMPTY;
+    return propbag_write(bag, name, &var);
+}
+
 /* return flags for SHGetObjectCompatFlags, names derived from registry value names */
 #define OBJCOMPAT_OTNEEDSSFCACHE           0x00000001
 #define OBJCOMPAT_NO_WEBVIEW               0x00000002

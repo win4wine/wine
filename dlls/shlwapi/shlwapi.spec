@@ -490,18 +490,18 @@
 490 stdcall -noname GlobalFindAtomWrapW(wstr) kernel32.GlobalFindAtomW
 491 stdcall -noname SHGetShellKey(long wstr long)
 492 stub -noname PrettifyFileDescriptionW
-493 stub -noname SHPropertyBag_ReadType
-494 stub -noname SHPropertyBag_ReadStr
-495 stub -noname SHPropertyBag_WriteStr
+493 stdcall -noname SHPropertyBag_ReadType(ptr wstr ptr long)
+494 stdcall -noname SHPropertyBag_ReadStr(ptr wstr ptr long)
+495 stdcall -noname SHPropertyBag_WriteStr(ptr wstr wstr)
 496 stdcall -noname SHPropertyBag_ReadLONG(ptr wstr ptr)
-497 stub -noname SHPropertyBag_WriteLONG
-498 stub -noname SHPropertyBag_ReadBOOLOld
-499 stub -noname SHPropertyBag_WriteBOOL
+497 stdcall -noname SHPropertyBag_WriteLONG(ptr wstr long)
+498 stdcall -noname SHPropertyBag_ReadBOOLOld(ptr wstr long)
+499 stdcall -noname SHPropertyBag_WriteBOOL(ptr wstr long)
 
-505 stub -noname SHPropertyBag_ReadGUID
-506 stub -noname SHPropertyBag_WriteGUID
-507 stub -noname SHPropertyBag_ReadDWORD
-508 stub -noname SHPropertyBag_WriteDWORD
+505 stdcall -noname SHPropertyBag_ReadGUID(ptr wstr ptr)
+506 stdcall -noname SHPropertyBag_WriteGUID(ptr wstr ptr)
+507 stdcall -noname SHPropertyBag_ReadDWORD(ptr wstr ptr)
+508 stdcall -noname SHPropertyBag_WriteDWORD(ptr wstr long)
 509 stdcall -noname IUnknown_OnFocusChangeIS(ptr ptr long)
 510 stub -noname SHLockSharedEx
 511 stub -noname PathFileExistsDefExtAndAttributesW
@@ -513,22 +513,22 @@
 517 stdcall -noname SKSetValueW(long wstr wstr long ptr long)
 518 stdcall -noname SKDeleteValueW(long wstr wstr)
 519 stdcall -noname SKAllocValueW(long wstr wstr ptr ptr ptr)
-520 stub -noname SHPropertyBag_ReadBSTR
-521 stub -noname SHPropertyBag_ReadPOINTL
-522 stub -noname SHPropertyBag_WritePOINTL
-523 stub -noname SHPropertyBag_ReadRECTL
-524 stub -noname SHPropertyBag_WriteRECTL
-525 stub -noname SHPropertyBag_ReadPOINTS
-526 stub -noname SHPropertyBag_WritePOINTS
-527 stub -noname SHPropertyBag_ReadSHORT
-528 stub -noname SHPropertyBag_WriteSHORT
-529 stub -noname SHPropertyBag_ReadInt
-530 stub -noname SHPropertyBag_WriteInt
-531 stub -noname SHPropertyBag_ReadStream
-532 stub -noname SHPropertyBag_WriteStream
+520 stdcall -noname SHPropertyBag_ReadBSTR(ptr wstr ptr)
+521 stdcall -noname SHPropertyBag_ReadPOINTL(ptr wstr ptr)
+522 stdcall -noname SHPropertyBag_WritePOINTL(ptr wstr ptr)
+523 stdcall -noname SHPropertyBag_ReadRECTL(ptr wstr ptr)
+524 stdcall -noname SHPropertyBag_WriteRECTL(ptr wstr ptr)
+525 stdcall -noname SHPropertyBag_ReadPOINTS(ptr wstr ptr)
+526 stdcall -noname SHPropertyBag_WritePOINTS(ptr wstr ptr)
+527 stdcall -noname SHPropertyBag_ReadSHORT(ptr wstr ptr)
+528 stdcall -noname SHPropertyBag_WriteSHORT(ptr wstr long)
+529 stdcall -noname SHPropertyBag_ReadInt(ptr wstr ptr)
+530 stdcall -noname SHPropertyBag_WriteInt(ptr wstr long)
+531 stdcall -noname SHPropertyBag_ReadStream(ptr wstr ptr)
+532 stdcall -noname SHPropertyBag_WriteStream(ptr wstr ptr)
 533 stub -noname SHGetPerScreenResName
-534 stub -noname SHPropertyBag_ReadBOOL
-535 stub -noname SHPropertyBag_Delete
+534 stdcall -noname SHPropertyBag_ReadBOOL(ptr wstr ptr)
+535 stdcall -noname SHPropertyBag_Delete(ptr wstr)
 536 stub -noname IUnknown_QueryServicePropertyBag
 537 stub -noname SHBoolSystemParametersInfo
 538 stdcall -noname IUnknown_QueryServiceForWebBrowserApp(ptr ptr ptr)
