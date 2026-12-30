@@ -33,6 +33,7 @@
 #include "wine/asm.h"
 #include "wine/debug.h"
 #include "wine/exception.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(module);
 
@@ -323,6 +324,15 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetModuleFileNameW( HMODULE module, LPWSTR filena
         if (status == STATUS_BUFFER_TOO_SMALL && size > 0)
             filename[size - 1] = 0;
     }
+    /* Windows 7's shell runs its Start menu's list of most used programs only
+     * in EXPLORER.EXE: name the renamed shell after its copy explorer\explorer.exe. */
+    if (!module && !status && len >= 16 && len + 6 < size
+        && !wcsnicmp( filename + len - 16, L"\\w7-explorer.exe", 16 )
+        && win4wine_external_shell())
+    {
+        wcscpy( filename + len - 15, L"explorer\\explorer.exe" );
+        len += 6;
+    }
     SetLastError( RtlNtStatusToDosError( status ));
 done:
     TRACE( "%s\n", debugstr_wn(filename, len) );
@@ -403,6 +413,19 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetModuleHandleExW( DWORD flags, LPCWSTR name, HMO
         *module = NULL;
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
+    }
+
+    /* The opt-in XP shell is renamed to isolate its native DLL overrides. */
+    if (name && !(flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS)
+        && !wcsicmp( name, L"explorer.exe" )
+        && win4wine_external_shell())
+    {
+        WCHAR path[MAX_PATH], *basename;
+
+        if (GetModuleFileNameW( NULL, path, ARRAY_SIZE(path) )
+            && (basename = wcsrchr( path, '\\' ))
+            && !wcsicmp( basename + 1, L"xp-explorer.exe" ))
+            name = NULL;
     }
 
     if (name && !(flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS))
