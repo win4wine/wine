@@ -425,7 +425,9 @@ HCURSOR WINAPI NtUserSetCursor( HCURSOR cursor )
      * needs no request to the server */
     if (win4wine_external_shell() && cursor && is_current_cursor( cursor ))
     {
-        check_for_events( QS_INPUT );
+        /* the message often comes while a window resized under the pointer
+         * is painted: not to be shown half painted */
+        check_for_input_events();
         return cursor;
     }
 

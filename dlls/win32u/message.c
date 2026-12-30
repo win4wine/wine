@@ -3681,6 +3681,12 @@ void check_for_events( UINT flags )
     if (!process_driver_events( flags, 0, 0 ) && !(flags & QS_PAINT)) flush_window_surfaces( TRUE );
 }
 
+/* win4wine: the same for input, but windows that still have to paint are not shown yet */
+void check_for_input_events(void)
+{
+    if (!process_driver_events( QS_INPUT, 0, 0 )) flush_painted_window_surfaces();
+}
+
 /* monotonic timer tick for throttling driver event checks */
 static inline LONGLONG get_driver_check_time(void)
 {

@@ -50,6 +50,7 @@ extern void create_window_surface( HWND hwnd, BOOL create_layered, const RECT *s
 extern struct window_surface *get_driver_window_surface( struct window_surface *surface, struct ratio scale );
 extern void erase_now( HWND hwnd, UINT rdw_flags );
 extern void flush_window_surfaces( BOOL idle );
+extern void flush_painted_window_surfaces(void);
 extern void hold_window_surface( struct window_surface *surface, HWND hwnd );
 extern void hold_window_frame( HWND hwnd, BOOL hold );
 extern void flush_window_surface( HWND hwnd );

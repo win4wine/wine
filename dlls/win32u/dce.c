@@ -1026,6 +1026,25 @@ done:
     pthread_mutex_unlock( &surfaces_lock );
 }
 
+/*******************************************************************
+ *           flush_painted_window_surfaces
+ *
+ * win4wine: flush the surfaces as before a wait, except those of windows that
+ * still have to paint, which would be shown half painted.
+ */
+void flush_painted_window_surfaces(void)
+{
+    struct window_surface *surface;
+
+    pthread_mutex_lock( &surfaces_lock );
+    LIST_FOR_EACH_ENTRY( surface, &window_surfaces, struct window_surface, entry )
+    {
+        if (IsRectEmpty( &surface->bounds )) continue;
+        if (!has_paint_pending( surface->hwnd )) window_surface_flush( surface );
+    }
+    pthread_mutex_unlock( &surfaces_lock );
+}
+
 /***********************************************************************
  *           dump_rdw_flags
  */

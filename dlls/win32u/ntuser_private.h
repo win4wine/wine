@@ -216,6 +216,7 @@ extern BOOL is_cache_dc( HDC hdc );
 /* message.c */
 extern void check_for_events( UINT flags );
 extern UINT get_send_message_flags(void);
+extern void check_for_input_events(void);
 
 /* systray.c */
 extern LRESULT system_tray_call( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, void *data );
