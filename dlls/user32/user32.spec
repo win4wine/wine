@@ -9,7 +9,7 @@
 
 2000 stdcall -noname User32Ordinal2000()
 2001 stdcall -noname User32Ordinal2001(ptr)
-2002 stub @
+2002 stdcall -noname User32Ordinal2002(ptr)
 
 2005 stub -noname SetChildWindowNoActivate  # NtUserSetChildWindowNoActivate
 

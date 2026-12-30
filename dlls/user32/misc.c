@@ -827,3 +827,17 @@ BOOL WINAPI User32Ordinal2001(void *transform)
     FIXME("(%p), stub!\n", transform);
     return TRUE;
 }
+
+/***********************************************************************
+ *		User32Ordinal2002 (USER32.2002)
+ *
+ * win4wine: an unnamed export of Windows 7's user32, which its pen service
+ * (wisptis.exe) calls once at its start, with a 40-byte block: its size and
+ * zeros. It returns FALSE on the reference Windows 7, which has no pen or
+ * touch device (recorded at the call).
+ */
+BOOL WINAPI User32Ordinal2002(void *device)
+{
+    TRACE("(%p)\n", device);
+    return FALSE;
+}
