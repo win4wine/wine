@@ -149,3 +149,12 @@ done:
     CloseHandle( mgr );
     return err;
 }
+
+/* win4wine: Windows 7's TCP/IP configuration (tcpipcfg.dll) tells DHCP of an
+ * adapter's changed settings; the adapters' settings go to NetworkManager
+ * (setupapi's netadapters.c), which takes the addresses again itself. */
+DWORD WINAPI DhcpHandlePnPEvent( DWORD flags, DWORD caller, WCHAR *adapter, void *change, void *reserved )
+{
+    FIXME( "(%#lx, %lu, %s, %p, %p) stub\n", flags, caller, debugstr_w(adapter), change, reserved );
+    return ERROR_SUCCESS;
+}

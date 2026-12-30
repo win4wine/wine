@@ -166,3 +166,16 @@ INT WINAPI WSARecvEx(
     
     return SOCKET_ERROR;
 }
+
+/***********************************************************************
+ *		MigrateWinsockConfiguration  (MSWSOCK.@)
+ *
+ * win4wine: Windows 7's TCP/IP configuration (tcpipcfg.dll) calls it when an
+ * adapter's settings are applied; Wine's Winsock has no providers'
+ * configuration to migrate.
+ */
+DWORD WINAPI MigrateWinsockConfiguration( DWORD arg1, void *arg2, void *arg3 )
+{
+    FIXME( "(%#lx, %p, %p) stub\n", arg1, arg2, arg3 );
+    return 0;
+}

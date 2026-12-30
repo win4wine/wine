@@ -11,7 +11,7 @@
 @ stub DhcpFreeMem
 @ stub DhcpGetDhcpServicedConnctions
 @ stub DhcpGetNotificationStatus
-@ stub DhcpHandlePnPEvent
+@ stdcall DhcpHandlePnPEvent(long long wstr ptr ptr)
 @ stub DhcpLeaseIpAddress
 @ stub DhcpLeaseIpAddressEx
 @ stub DhcpNotifyConfigChange

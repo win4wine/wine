@@ -389,6 +389,27 @@ DNS_STATUS WINAPI DnsStartMulticastQuery( MDNS_QUERY_REQUEST *request, MDNS_QUER
     return ERROR_SUCCESS;
 }
 
+/* win4wine: what Windows 7's TCP/IP configuration (tcpipcfg.dll) imports for
+ * its DNS page. */
+
+/******************************************************************************
+ * DnsQueryConfigDword                     [DNSAPI.@]
+ */
+DWORD WINAPI DnsQueryConfigDword( DNS_CONFIG_TYPE config, const WCHAR *adapter )
+{
+    FIXME( "(%d, %s) stub\n", config, debugstr_w(adapter) );
+    return 0;
+}
+
+/******************************************************************************
+ * DnsSetConfigDword                       [DNSAPI.@]
+ */
+DNS_STATUS WINAPI DnsSetConfigDword( DNS_CONFIG_TYPE config, const WCHAR *adapter, DWORD value )
+{
+    FIXME( "(%d, %s, %lu) stub\n", config, debugstr_w(adapter), value );
+    return ERROR_SUCCESS;
+}
+
 /******************************************************************************
  * DnsStopMulticastQuery                   [DNSAPI.@]
  *
@@ -396,5 +417,14 @@ DNS_STATUS WINAPI DnsStartMulticastQuery( MDNS_QUERY_REQUEST *request, MDNS_QUER
 DNS_STATUS WINAPI DnsStopMulticastQuery( MDNS_QUERY_HANDLE *handle )
 {
     FIXME( "(%p) stub\n", handle );
+    return ERROR_SUCCESS;
+}
+
+/******************************************************************************
+ * DnsResolverOp                           [DNSAPI.@]
+ */
+DNS_STATUS WINAPI DnsResolverOp( DWORD op, void *arg1, void *arg2 )
+{
+    FIXME( "(%lu, %p, %p) stub\n", op, arg1, arg2 );
     return ERROR_SUCCESS;
 }

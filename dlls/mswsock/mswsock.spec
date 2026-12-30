@@ -10,7 +10,7 @@
 @ stub GetServiceW
 @ stub GetTypeByNameA
 @ stub GetTypeByNameW
-@ stub MigrateWinsockConfiguration
+@ stdcall MigrateWinsockConfiguration(long ptr ptr)
 @ stub NPLoadNameSpaces
 @ stub NSPStartup
 @ stub ServiceMain
