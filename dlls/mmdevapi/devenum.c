@@ -1132,9 +1132,12 @@ static HRESULT WINAPI MMDevEnum_EnumAudioEndpoints(IMMDeviceEnumerator *iface, E
     *devices = NULL;
     if (flow >= EDataFlow_enum_count)
         return E_INVALIDARG;
-    if (mask & ~DEVICE_STATEMASK_ALL)
+    /* win4wine: as Windows 7 (measured): a mask with none of the states and
+     * none of bits 28 to 30 is invalid, and other bits are ignored. Windows 7's
+     * Sound (mmsys.cpl) asks for 0x1000000f. */
+    if (!(mask & (DEVICE_STATEMASK_ALL | 0x70000000)))
         return E_INVALIDARG;
-    return MMDevCol_Create(devices, flow, mask);
+    return MMDevCol_Create(devices, flow, mask & DEVICE_STATEMASK_ALL);
 }
 
 static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *iface, EDataFlow flow, ERole role, IMMDevice **device)

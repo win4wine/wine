@@ -507,6 +507,16 @@ START_TEST(mmdevenum)
     hr = IMMDeviceEnumerator_EnumAudioEndpoints(mme, eAll, DEVICE_STATEMASK_ALL+1, &col);
     ok(hr == E_INVALIDARG, "Setting invalid mask returned 0x%08lx\n", hr);
 
+    hr = IMMDeviceEnumerator_EnumAudioEndpoints(mme, eAll, 0, &col);
+    ok(hr == E_INVALIDARG, "Mask 0 returned 0x%08lx\n", hr);
+    hr = IMMDeviceEnumerator_EnumAudioEndpoints(mme, eAll, 0x80000000, &col);
+    ok(hr == E_INVALIDARG, "Mask 0x80000000 returned 0x%08lx\n", hr);
+    hr = IMMDeviceEnumerator_EnumAudioEndpoints(mme, eAll, DEVICE_STATEMASK_ALL | 0x10000000, &col);
+    ok(hr == S_OK, "Mask 0x1000000f returned 0x%08lx\n", hr);
+    if (hr == S_OK) IMMDeviceCollection_Release(col);
+    hr = IMMDeviceEnumerator_EnumAudioEndpoints(mme, eAll, 0x40000000, &col);
+    ok(hr == S_OK, "Mask 0x40000000 returned 0x%08lx\n", hr);
+    if (hr == S_OK) IMMDeviceCollection_Release(col);
     hr = IMMDeviceEnumerator_EnumAudioEndpoints(mme, eAll, DEVICE_STATEMASK_ALL, NULL);
     ok(hr == E_POINTER, "Invalid pointer returned: 0x%08lx\n", hr);
 
