@@ -108,6 +108,7 @@ struct dispatch_params
     IUnknown          *iface; /* interface being called */
     HANDLE             handle; /* handle that will become signaled when call finishes */
     BOOL               bypass_rpcrt; /* bypass RPC runtime? */
+    BOOL               remote; /* the caller is another process */
     RPC_STATUS         status; /* status (out) */
     HRESULT            hr; /* hresult (out) */
 };
@@ -646,6 +647,17 @@ static HRESULT create_surrogate_server(REFCLSID rclsid, DWORD clscontext, HANDLE
     return S_OK;
 }
 
+static void end_server_start(struct server_start *start)
+{
+    struct tlsdata *tlsdata;
+
+    if (!start->mutex) return;
+    if (SUCCEEDED(com_get_tlsdata(&tlsdata))) tlsdata->server_start = start->next;
+    ReleaseMutex(start->mutex);
+    CloseHandle(start->mutex);
+    start->mutex = NULL;
+}
+
 HRESULT rpc_get_local_class_object(REFCLSID rclsid, DWORD clscontext, REFIID riid, void **obj)
 {
     PMInterfacePointer objref = NULL;
@@ -656,23 +668,54 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, DWORD clscontext, REFIID rii
     int tries = 0;
     ULONG length;
     HRESULT hr;
+    struct server_start start = { .mutex = NULL }, *cur;
+    struct tlsdata *tlsdata;
     static const int MAXTRIES = 30; /* 30 seconds */
 
     TRACE("clsid %s, riid %s\n", debugstr_guid(rclsid), debugstr_guid(riid));
+
+    if (FAILED(hr = com_get_tlsdata(&tlsdata)))
+        return hr;
 
     while (tries++ < MAXTRIES)
     {
         DWORD index, start_ticks;
         HANDLE process = 0;
+        BOOL nested = FALSE;
 
         if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, &objref)))
             break;
 
+        /* A call that arrives on this thread while it waits for the server it
+         * started (its messages are dispatched) waits for that server too. */
         if (tries == 1)
+            for (cur = tlsdata->server_start; cur; cur = cur->next)
+                if (IsEqualCLSID(&cur->clsid, rclsid)) nested = TRUE;
+
+        if (tries == 1 && !nested)
         {
+            /* One server for the class: activations made at the same time (the
+             * thumbnails of a folder, each asking for the surrogate) wait for
+             * the server the first of them starts, instead of starting one each
+             * that stays. */
+            WCHAR name[64] = L"Local\\com-server-start-";
+
+            StringFromGUID2(rclsid, name + wcslen(name), CHARS_IN_GUID);
+            if ((start.mutex = CreateMutexW(NULL, FALSE, name)))
+            {
+                CoWaitForMultipleHandles(0, MAXTRIES * 1000, 1, &start.mutex, &index);
+                start.clsid = *rclsid;
+                start.next = tlsdata->server_start;
+                tlsdata->server_start = &start;
+                if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, &objref)))
+                    break;
+            }
             if ((hr = create_local_service(rclsid)) && (hr = create_server(rclsid, &process)) &&
                 (hr = create_surrogate_server(rclsid, clscontext, &process)) )
+            {
+                end_server_start(&start);
                 return hr;
+            }
         }
 
         /* Wait for one second, even if messages arrive. */
@@ -683,12 +726,15 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, DWORD clscontext, REFIID rii
             {
                 WARN("Server for %s failed to start.\n", debugstr_guid(rclsid));
                 CloseHandle(process);
+                end_server_start(&start);
                 return E_NOINTERFACE;
             }
         } while (GetTickCount() - start_ticks < 1000);
 
         if (process) CloseHandle(process);
     }
+
+    end_server_start(&start);
 
     if (!objref || tries >= MAXTRIES)
         return E_NOINTERFACE;
@@ -1263,6 +1309,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface,
         else
         {
             message_state->params.bypass_rpcrt = TRUE;
+            message_state->params.remote = FALSE;
             message_state->target_hwnd = apartment_getwindow(apt);
             message_state->target_tid = apt->tid;
             /* we assume later on that this being non-NULL is the indicator that
@@ -1619,10 +1666,17 @@ static HRESULT WINAPI ClientRpcChannelBuffer_GetDestCtx(LPRPCCHANNELBUFFER iface
 static HRESULT WINAPI ServerRpcChannelBuffer_GetDestCtx(LPRPCCHANNELBUFFER iface, DWORD* dest_context, void** dest_context_data)
 {
     RpcChannelBuffer *This = (RpcChannelBuffer *)iface;
+    struct tlsdata *tlsdata;
 
     TRACE("(%p,%p)\n", dest_context, dest_context_data);
 
     *dest_context = This->dest_context;
+    /* The stub's channel keeps the context of the object's first marshaling,
+     * but a reference to it passed on by another apartment of the process
+     * reaches it from other processes too: what is returned to them, such as
+     * a bitmap, has to be marshaled for another process. */
+    if (*dest_context == MSHCTX_INPROC && SUCCEEDED(com_get_tlsdata(&tlsdata)) && tlsdata->remote_call)
+        *dest_context = MSHCTX_LOCAL;
     *dest_context_data = This->dest_context_data;
     return S_OK;
 }
@@ -1900,6 +1954,7 @@ void rpc_execute_call(struct dispatch_params *params)
     ORPC_EXTENT_ARRAY orpc_ext_array;
     WIRE_ORPC_EXTENT *first_wire_orpc_extent;
     GUID old_causality_id;
+    BOOL old_remote_call;
     struct tlsdata *tlsdata;
     struct apartment *apt;
 
@@ -1995,7 +2050,10 @@ void rpc_execute_call(struct dispatch_params *params)
     old_causality_id = tlsdata->causality_id;
     tlsdata->causality_id = orpcthis.cid;
     tlsdata->pending_call_count_server++;
+    old_remote_call = tlsdata->remote_call;
+    tlsdata->remote_call = params->remote;
     params->hr = IRpcStubBuffer_Invoke(params->stub, params->msg, params->chan);
+    tlsdata->remote_call = old_remote_call;
     tlsdata->pending_call_count_server--;
     tlsdata->causality_id = old_causality_id;
 
@@ -2048,6 +2106,12 @@ static void __RPC_STUB dispatch_rpc(RPC_MESSAGE *msg)
     params->hr = S_OK;
     params->handle = NULL;
     params->bypass_rpcrt = FALSE;
+    params->remote = FALSE;
+    {
+        ULONG pid;
+        if (I_RpcBindingInqLocalClientPID(msg->Handle, &pid) == RPC_S_OK && pid != GetCurrentProcessId())
+            params->remote = TRUE;
+    }
 
     /* Note: this is the important difference between STAs and MTAs - we
      * always execute RPCs to STAs in the thread that originally created the

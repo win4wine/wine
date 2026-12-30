@@ -70,6 +70,14 @@ enum tlsdata_flags
     OLETLS_MULTITHREADED = 0x100,
 };
 
+/* A class whose server a thread is starting (rpc_get_local_class_object) */
+struct server_start
+{
+    CLSID clsid;
+    HANDLE mutex;
+    struct server_start *next;
+};
+
 /* this is what is stored in TEB->ReservedForOle */
 struct tlsdata
 {
@@ -93,6 +101,8 @@ struct tlsdata
     DWORD             spies_lock;
     DWORD             cancelcount;
     CO_MTA_USAGE_COOKIE implicit_mta_cookie; /* mta referenced by roapi from sta thread */
+    BOOL              remote_call;   /* the call being executed came from another process */
+    struct server_start *server_start; /* the classes whose servers this thread is starting */
 };
 
 extern HRESULT WINAPI InternalTlsAllocData(struct tlsdata **data);
