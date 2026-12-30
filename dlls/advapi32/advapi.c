@@ -36,6 +36,7 @@
 #include "appmgmt.h"
 
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 
 #include "advapi32_misc.h"
 
@@ -334,6 +335,10 @@ static void init_privilege( LUID_AND_ATTRIBUTES *luid_attr, DWORD luid_low, DWOR
 BOOL WINAPI LogonUserW( LPCWSTR lpszUsername, LPCWSTR lpszDomain, LPCWSTR lpszPassword,
                         DWORD dwLogonType, DWORD dwLogonProvider, PHANDLE phToken )
 {
+    DWORD (WINAPI *logon)( const WCHAR *, const WCHAR * );
+    WCHAR computer[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD size = ARRAY_SIZE(computer), err;
+
     if (dwLogonType == LOGON32_LOGON_SERVICE)
     {
         struct max_sid system = {SID_REVISION, 1, {SECURITY_NT_AUTHORITY}, {SECURITY_LOCAL_SYSTEM_RID}};
@@ -476,6 +481,26 @@ BOOL WINAPI LogonUserW( LPCWSTR lpszUsername, LPCWSTR lpszDomain, LPCWSTR lpszPa
                                 &user, groups, privileges, &owner, &primary_group, NULL, &source );
         RtlSetLastWin32Error( RtlNtStatusToDosError( status ) );
         return !status;
+    }
+
+    /* win4wine: in the Windows 7 shell, with an account provider
+     * (linuxaccounts.dll), a local account's password is checked with it:
+     * Windows 7's User Accounts tells by a blank password's refusal whether an
+     * account has one. The token is the process's own, as the stub's always
+     * was a stand-in. */
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7 && (!lpszDomain || !wcscmp( lpszDomain, L"." ) ||
+         (GetComputerNameW( computer, &size ) && !wcsicmp( lpszDomain, computer ))) &&
+        (logon = get_account_provider_proc( "AccountProviderLogonUser" )))
+    {
+        TRACE("%s %s %lu %lu\n", debugstr_w(lpszUsername), debugstr_w(lpszDomain), dwLogonType, dwLogonProvider);
+        if ((err = logon( lpszUsername, lpszPassword )))
+        {
+            SetLastError( err );
+            return FALSE;
+        }
+        if (!OpenProcessToken( GetCurrentProcess(), TOKEN_ALL_ACCESS, phToken )) return FALSE;
+        SetLastError( ERROR_SUCCESS );
+        return TRUE;
     }
 
     FIXME("%s %s %p 0x%08lx 0x%08lx %p - stub\n", debugstr_w( lpszUsername ),

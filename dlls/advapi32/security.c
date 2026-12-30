@@ -45,7 +45,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(advapi);
 
-static void *get_account_provider_proc( const char *name );
 
 static DWORD trustee_to_sid(DWORD nDestinationSidLength, PSID pDestinationSid, PTRUSTEEW pTrustee);
 
@@ -1191,7 +1190,7 @@ LookupAccountNameA(
  * netapi32-local-accounts). Only asked for the accounts that nothing else names: in the XP
  * shell's processes, the DLL that AccountProvider of HKLM\Software\win4wine
  * names. */
-static void *get_account_provider_proc( const char *name )
+void *get_account_provider_proc( const char *name )
 {
     static HMODULE provider;
     WCHAR path[MAX_PATH];

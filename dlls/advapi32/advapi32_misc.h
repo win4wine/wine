@@ -45,4 +45,7 @@ static inline WCHAR *strdupAW( const char *src )
     return dst;
 }
 
+/* win4wine: a function of the account provider (security.c), or NULL. */
+void *get_account_provider_proc( const char *name );
+
 #endif /* __WINE_ADVAPI32MISC_H */
