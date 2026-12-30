@@ -4608,6 +4608,17 @@ static BOOL source_enum_display_settings( const struct source *source, UINT inde
         {
             memcpy( &devmode->dmFields, &source_mode->dmFields, offsetof(DEVMODEW, dmICMMethod) - FIELD_OFFSET(DEVMODEW, dmFields) );
             devmode->dmDisplayFlags &= ~WINE_DM_UNSUPPORTED;
+            /* Windows 2000 gives a listed mode's depth, size, flags and refresh
+             * rate, 1 (the adapter's default) where the rate is not known: its
+             * Display Properties needs the rate to list the modes. */
+            if (win4wine_shell() == WIN4WINE_SHELL_WIN2K)
+            {
+                devmode->dmFields &= DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFLAGS |
+                                     DM_DISPLAYFREQUENCY;
+                if (!(devmode->dmFields & DM_DISPLAYFREQUENCY) || !devmode->dmDisplayFrequency)
+                    devmode->dmDisplayFrequency = 1;
+                devmode->dmFields |= DM_DISPLAYFREQUENCY;
+            }
             return TRUE;
         }
     }
