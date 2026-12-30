@@ -202,6 +202,31 @@ DWORD WINAPI DhcpStaticRefreshParams( WCHAR *adapter )
     return ERROR_SUCCESS;
 }
 
+/* win4wine: Windows XP's TCP/IP properties (netcfgx.dll) tell DHCP of an
+ * adapter's changed addresses, and of its alternate configuration, when they
+ * are applied. The adapters' settings go to NetworkManager (setupapi's
+ * netadapters.c), which takes the addresses again itself: there is nothing
+ * more to do. */
+DWORD WINAPI DhcpNotifyConfigChangeEx( WCHAR *server, WCHAR *adapter, BOOL new_address, DWORD index,
+                                       DWORD address, DWORD mask, int action, DWORD flags )
+{
+    TRACE( "(%s, %s, %d, %lu, %#lx, %#lx, %d, %#lx)\n", debugstr_w(server), debugstr_w(adapter), new_address,
+           index, address, mask, action, flags );
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI DhcpNotifyConfigChange( WCHAR *server, WCHAR *adapter, BOOL new_address, DWORD index,
+                                     DWORD address, DWORD mask, int action )
+{
+    return DhcpNotifyConfigChangeEx( server, adapter, new_address, index, address, mask, action, 0 );
+}
+
+DWORD WINAPI DhcpFallbackRefreshParams( WCHAR *adapter )
+{
+    TRACE( "(%s)\n", debugstr_w(adapter) );
+    return ERROR_SUCCESS;
+}
+
 /* win4wine: Windows 7's TCP/IP configuration (tcpipcfg.dll) tells DHCP of an
  * adapter's changed settings; the adapters' settings go to NetworkManager
  * (setupapi's netadapters.c), which takes the addresses again itself. */

@@ -7,15 +7,15 @@
 @ stub DhcpDeRegisterParamChange
 @ stub DhcpDelPersistentRequestParams
 @ stub DhcpEnumClasses
-@ stub DhcpFallbackRefreshParams
+@ stdcall DhcpFallbackRefreshParams(wstr)
 @ stub DhcpFreeMem
 @ stub DhcpGetDhcpServicedConnctions
 @ stub DhcpGetNotificationStatus
 @ stdcall DhcpHandlePnPEvent(long long wstr ptr ptr)
 @ stub DhcpLeaseIpAddress
 @ stub DhcpLeaseIpAddressEx
-@ stub DhcpNotifyConfigChange
-@ stub DhcpNotifyConfigChangeEx
+@ stdcall DhcpNotifyConfigChange(wstr wstr long long long long long)
+@ stdcall DhcpNotifyConfigChangeEx(wstr wstr long long long long long long)
 @ stub DhcpNotifyMediaReconnected
 @ stub DhcpOpenGlobalEvent
 @ stub DhcpPersistentRequestParams
