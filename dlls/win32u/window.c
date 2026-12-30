@@ -3299,8 +3299,25 @@ void set_window_normal_placement( HWND hwnd, RECT rect )
     }
 }
 
+/* win4wine: whether this process may give the foreground to the windows that it
+ * restores with SetWindowPlacement. XP's Show Desktop restores the windows it
+ * minimized from the bottom up, each activated, so that the one that was on top
+ * and active is again; Windows lets it, as the process that got the user's last
+ * input (Win+D), while Wine let only the foreground process, which explorer is
+ * no more after the first window: the others stayed inactive, and only the first
+ * was raised. The right lasts while the restores follow each other. */
+static BOOL placement_foreground_right(void)
+{
+    static DWORD right_until;
+    DWORD pid = 0, now = NtGetTickCount();
+
+    get_window_thread( NtUserGetForegroundWindow(), &pid );
+    if (pid == GetCurrentProcessId()) right_until = now + 2000;
+    return right_until && (int)(right_until - now) > 0;
+}
+
 /* Coordinates in WINDOWPLACEMENT should already be in screen coordinates instead of work area coordinates */
-static BOOL set_window_placement( HWND hwnd, const WINDOWPLACEMENT *wndpl, UINT flags )
+BOOL set_window_placement( HWND hwnd, const WINDOWPLACEMENT *wndpl, UINT flags )
 {
     WND *win = get_win_ptr( hwnd );
     WINDOWPLACEMENT wp = *wndpl;
@@ -3318,6 +3335,17 @@ static BOOL set_window_placement( HWND hwnd, const WINDOWPLACEMENT *wndpl, UINT 
            wp.ptMaxPosition.x, wp.ptMaxPosition.y,
            wine_dbgstr_rect(&wp.rcNormalPosition) );
 
+    /* win4wine: Windows sets the placement of another process's window too; the
+     * thread of the window sets it (XP's Show Desktop restores the windows that
+     * it minimized with their placements). */
+    if (win == WND_OTHER_PROCESS && win4wine_external_shell())
+    {
+        /* Windows activates a window that this restores with the caller's right to
+         * set the foreground window (Show Desktop's second press brings back the
+         * window that was active): pass it on when this process has it. */
+        if (placement_foreground_right()) flags |= PLACE_FOREGROUND;
+        return send_message( hwnd, WM_WINE_SETWINDOWPLACEMENT, flags, (LPARAM)wndpl );
+    }
     if (!win || win == WND_OTHER_PROCESS || win == WND_DESKTOP) return FALSE;
 
     if (flags & PLACE_MIN) win->min_pos = point_thread_to_win_dpi( hwnd, wp.ptMinPosition );
@@ -3353,6 +3381,13 @@ static BOOL set_window_placement( HWND hwnd, const WINDOWPLACEMENT *wndpl, UINT 
                             SWP_NOZORDER | SWP_NOACTIVATE );
 
     NtUserShowWindow( hwnd, wndpl->showCmd );
+
+    /* win4wine: a window of this process that Show Desktop restores is activated
+     * with the same right as those of the other processes (above) */
+    if (win4wine_external_shell() && (style & WS_MINIMIZE) && !is_iconic( hwnd ) &&
+        (wndpl->showCmd == SW_SHOWNORMAL || wndpl->showCmd == SW_RESTORE || wndpl->showCmd == SW_SHOW) &&
+        is_window_visible( hwnd ) && NtUserGetForegroundWindow() != hwnd && placement_foreground_right())
+        set_foreground_window( hwnd, FALSE, TRUE );
 
     if (is_iconic( hwnd ))
     {
