@@ -90,6 +90,38 @@ BOOLEAN WINAPI WinStationEnumerateW( HANDLE server, PSESSIONIDW *sessionids, ULO
     return FALSE;
 }
 
+/* TS_COUNTER, as System Informer's phnt (winsta.h) has it. */
+typedef struct
+{
+    DWORD id;
+    BOOLEAN result;
+    DWORD value;
+    LARGE_INTEGER start_time;
+} session_counter;
+
+/* win4wine: how many sessions there are. Windows 7's Programs and Features asks
+ * before it uninstalls a program, to warn if other users are logged on: there
+ * is the one session, active. */
+BOOLEAN WINAPI WinStationGetTermSrvCountersValue( HANDLE server, ULONG count, void *counters )
+{
+    session_counter *counter = counters;
+    ULONG i;
+
+    TRACE( "%p %lu %p\n", server, count, counters );
+    if (server || !counters)
+    {
+        SetLastError( server ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    for (i = 0; i < count; i++)
+    {
+        /* TERMSRV_TOTAL_SESSIONS 1, TERMSRV_CURRENT_ACTIVE_SESSIONS 4 */
+        counter[i].value = counter[i].id == 1 || counter[i].id == 4;
+        counter[i].result = TRUE;
+    }
+    return TRUE;
+}
+
 /* Windows 7's shell asks whether the session may be used remotely: it is local. */
 BOOLEAN WINAPI WinStationIsSessionRemoteable( HANDLE server, ULONG logon_id, BOOLEAN *remoteable )
 {

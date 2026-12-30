@@ -40,7 +40,7 @@
 @ stub WinStationGetLanAdapterNameW
 @ stub WinStationGetMachinePolicy
 @ stdcall WinStationGetProcessSid(ptr long int64 ptr ptr)
-@ stub WinStationGetTermSrvCountersValue
+@ stdcall WinStationGetTermSrvCountersValue(ptr long ptr)
 @ stub WinStationInstallLicense
 @ stub WinStationIsHelpAssistantSession
 @ stdcall WinStationIsSessionRemoteable(long long ptr)

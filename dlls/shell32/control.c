@@ -960,6 +960,17 @@ static BOOL win7_system_properties(const WCHAR *params)
     return TRUE;
 }
 
+/* win4wine: Programs and Features, which "appwiz.cpl" without a page opens on
+ * Windows 7: its appwiz.cpl has no applet, the page is a Control Panel item.
+ * FALSE if the item is not there: Wine's own list opens then. */
+static BOOL win7_programs_and_features(void)
+{
+    static const WCHAR item[] = L"CLSID\\{7B81BE6A-CE2B-4676-A29E-EB907A5126C5}\\InProcServer32";
+
+    if (RegGetValueW(HKEY_CLASSES_ROOT, item, NULL, RRF_RT_REG_SZ, NULL, NULL, NULL)) return FALSE;
+    return SUCCEEDED(win7_open_cp_item(L"Microsoft.ProgramsAndFeatures", NULL));
+}
+
 static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
    /* forms to parse:
     *	foo.cpl,@sp,str
@@ -1123,6 +1134,20 @@ static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
         free(win7_params);
         free(buffer);
         return;
+    }
+
+    if (positional && !wcsicmp(PathFindFileNameW(buffer), L"appwiz.cpl"))
+    {
+        /* what Wine's mshtml and mscoree run is for Wine's own appwiz.cpl:
+         * "appwiz.cpl install_gecko" */
+        if (win7_applet_name && !wcsncmp(win7_applet_name, L"install_", 8))
+            extraPmts = win7_applet_name;
+        else if (win7_programs_and_features())
+        {
+            free(win7_params);
+            free(buffer);
+            return;
+        }
     }
 
     applet = Control_LoadApplet(hWnd, buffer, panel);

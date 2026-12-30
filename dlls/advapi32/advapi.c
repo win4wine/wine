@@ -33,6 +33,7 @@
 #include "wct.h"
 #include "perflib.h"
 #include "lmcons.h"
+#include "appmgmt.h"
 
 #include "wine/debug.h"
 
@@ -575,5 +576,36 @@ ULONG WINAPI PerfQueryCounterData( HANDLE query, PERF_DATA_HEADER *data, DWORD d
     GetSystemTimeAsFileTime( (FILETIME *)&data->PerfTime100NSec );
     FileTimeToSystemTime( (FILETIME *)&data->PerfTime100NSec, &data->SystemTime );
 
+    return ERROR_SUCCESS;
+}
+
+/******************************************************************************
+ * GetLocalManagedApplicationData [ADVAPI32.@]
+ *
+ * win4wine: the name and the support address of an application that a
+ * domain's Group Policy installed. There is no Group Policy here.
+ */
+void WINAPI GetLocalManagedApplicationData( WCHAR *code, LPWSTR *name, LPWSTR *url )
+{
+    TRACE( "code %s, name %p, url %p\n", debugstr_w(code), name, url );
+
+    if (name) *name = NULL;
+    if (url) *url = NULL;
+}
+
+/******************************************************************************
+ * GetManagedApplications [ADVAPI32.@]
+ *
+ * win4wine: the applications that a domain's Group Policy offers: none.
+ */
+DWORD WINAPI GetManagedApplications( GUID *category, DWORD flags, DWORD level, DWORD *count,
+                                     PMANAGEDAPPLICATION *apps )
+{
+    TRACE( "category %s, flags %#lx, level %#lx, count %p, apps %p\n", debugstr_guid(category), flags, level,
+           count, apps );
+
+    if (!count || !apps) return ERROR_INVALID_PARAMETER;
+    *count = 0;
+    *apps = NULL;
     return ERROR_SUCCESS;
 }

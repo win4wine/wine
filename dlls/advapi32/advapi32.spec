@@ -333,10 +333,10 @@
 @ stdcall GetInheritanceSourceW(wstr long long long ptr long ptr ptr ptr ptr)
 @ stdcall -import GetKernelObjectSecurity(long long ptr long ptr)
 @ stdcall -import GetLengthSid(ptr)
-# @ stub GetLocalManagedApplicationData
+@ stdcall GetLocalManagedApplicationData(wstr ptr ptr)
 # @ stub GetLocalManagedApplications
 # @ stub GetManagedApplicationCategories
-# @ stub GetManagedApplications
+@ stdcall GetManagedApplications(ptr long long ptr ptr)
 @ stub GetMangledSiteSid
 # @ stub GetMultipleTrusteeA
 # @ stub GetMultipleTrusteeOperationA

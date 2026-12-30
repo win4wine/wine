@@ -45,6 +45,7 @@ extern "C" {
 #endif
 
 DWORD WINAPI CommandLineFromMsiDescriptor(WCHAR*,WCHAR*,DWORD*);
+void WINAPI GetLocalManagedApplicationData(WCHAR*,LPWSTR*,LPWSTR*);
 DWORD WINAPI GetManagedApplications(GUID*,DWORD,DWORD,LPDWORD,PMANAGEDAPPLICATION*);
 
 #ifdef __cplusplus
