@@ -49,6 +49,10 @@ struct console_window
     BOOL              in_selection;    /* an area is being selected */
     COORD             selection_start; /* selection coordinates */
     COORD             selection_end;
+    BOOL              marking;         /* the area is selected with Edit > Mark */
+    BOOL              scrolling;       /* the keys scroll: Edit > Scroll */
+    unsigned int      title_states;    /* what the window's title tells of these */
+    HWND              find_dialog;     /* Edit > Find */
     unsigned int      ui_charset;      /* default UI charset */
     WCHAR            *config_key;      /* config registry key name */
     LONG              ext_leading;     /* external leading for font */
@@ -1095,6 +1099,220 @@ static void move_selection( struct console *console, COORD c1, COORD c2 )
     }
 }
 
+/* Whether the menus have the words and keys of Windows' console: in the
+ * external shells, in the languages those are known for. */
+static BOOL windows_words(void)
+{
+    WORD language = PRIMARYLANGID( GetUserDefaultUILanguage() );
+    return win4wine_external_shell() && (language == LANG_ENGLISH || language == LANG_JAPANESE);
+}
+
+/* Show the screen buffer from column x and row y on, as far as it goes. */
+static void scroll_to( struct console *console, int x, int y )
+{
+    struct screen_buffer *buffer = console->active;
+    int width = buffer->win.right - buffer->win.left + 1, height = buffer->win.bottom - buffer->win.top + 1;
+
+    x = max( min( x, (int)buffer->width - width ), 0 );
+    y = max( min( y, (int)buffer->height - height ), 0 );
+    if (x == buffer->win.left && y == buffer->win.top) return;
+    SetRect( &buffer->win, x, y, x + width - 1, y + height - 1 );
+    update_window( console );
+}
+
+/* The keys of Edit > Scroll, as on Windows: the others do nothing. */
+static void handle_scroll_key( struct console *console, WPARAM key )
+{
+    const RECT *win = &console->active->win;
+    int page = win->bottom - win->top;
+    BOOL ctrl = GetKeyState( VK_CONTROL ) < 0;
+
+    switch (key)
+    {
+    case VK_UP:     scroll_to( console, win->left, win->top - 1 ); break;
+    case VK_DOWN:   scroll_to( console, win->left, win->top + 1 ); break;
+    case VK_LEFT:   scroll_to( console, win->left - 1, win->top ); break;
+    case VK_RIGHT:  scroll_to( console, win->left + 1, win->top ); break;
+    case VK_PRIOR:  scroll_to( console, win->left, win->top - page ); break;
+    case VK_NEXT:   scroll_to( console, win->left, win->top + page ); break;
+    case VK_HOME:   scroll_to( console, ctrl ? win->left : 0, ctrl ? 0 : win->top ); break;
+    case VK_END:    scroll_to( console, ctrl ? win->left : console->active->width,
+                               ctrl ? console->active->cursor_y - page : win->top ); break;
+    case VK_RETURN:
+    case VK_ESCAPE: console->window->scrolling = FALSE; break;
+    case VK_SHIFT:
+    case VK_CONTROL:
+    case VK_MENU:   break;
+    default:        MessageBeep( 0 ); break;
+    }
+}
+
+/* the last row with something in it: Windows selects all to there */
+static unsigned int last_text_row( struct console *console )
+{
+    unsigned int i = console->active->width * console->active->height;
+
+    while (i && (console->active->data[i - 1].ch == ' ' || !console->active->data[i - 1].ch)) i--;
+    return i ? (i - 1) / console->active->width : 0;
+}
+
+/* the number of cells of text at column x of row y, 0 when it is not there */
+static unsigned int match_text( struct console *console, const WCHAR *text, BOOL match_case, unsigned int x, unsigned int y )
+{
+    const struct screen_buffer *buffer = console->active;
+    const char_info_t *row = buffer->data + y * buffer->width;
+    BOOL wide = wide_cells( console );
+    unsigned int pos = x;
+
+    if (wide && (row[x].attr & COMMON_LVB_TRAILING_BYTE)) return 0;
+    for (; *text; text++)
+    {
+        if (pos >= buffer->width) return 0;
+        if (row[pos].ch != *text && (match_case || towlower( row[pos].ch ) != towlower( *text ))) return 0;
+        pos++;
+        if (wide && pos < buffer->width && (row[pos].attr & COMMON_LVB_TRAILING_BYTE)) pos++;
+    }
+    return pos - x;
+}
+
+/* Select the next place of text, from the selection or an end of the buffer
+ * on and around it, as Windows does. */
+static BOOL find_text( struct console *console, const WCHAR *text, BOOL match_case, BOOL up )
+{
+    struct console_window *window = console->window;
+    unsigned int width = console->active->width, count = width * console->active->height, pos, i, cells;
+    const RECT *win = &console->active->win;
+    COORD c, end;
+    int x, y;
+
+    if (!*text || !count) return FALSE;
+    pos = window->in_selection ? window->selection_start.Y * width + window->selection_start.X : up ? 0 : count - 1;
+    for (i = 0; i < count; i++)
+    {
+        pos = (pos + (up ? count - 1 : 1)) % count;
+        if (!(cells = match_text( console, text, match_case, pos % width, pos / width ))) continue;
+
+        c.X = pos % width;
+        end.X = c.X + cells - 1;
+        end.Y = c.Y = pos / width;
+        TRACE( "%s at %d,%d-%d\n", debugstr_w( text ), c.X, c.Y, end.X );
+        if (window->in_selection) update_selection( console, 0 );
+        window->in_selection = window->marking = FALSE;
+        x = c.X < win->left ? c.X : end.X > win->right ? win->left + end.X - win->right : win->left;
+        y = c.Y < win->top ? c.Y : c.Y > win->bottom ? win->top + c.Y - win->bottom : win->top;
+        scroll_to( console, x, y );
+        UpdateWindow( console->win );
+        window->selection_start = c;
+        window->selection_end = end;
+        update_selection( console, 0 );
+        window->in_selection = TRUE;
+        update_window_title( console );
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* Windows' dialog has the classic controls under a visual style too. */
+static void set_classic_controls( HWND dialog )
+{
+    HRESULT (WINAPI *set)(HWND, const WCHAR *, const WCHAR *);
+    HMODULE theme = LoadLibraryW( L"uxtheme.dll" );
+    HWND child;
+
+    if (!theme || !(set = (void *)GetProcAddress( theme, "SetWindowTheme" ))) return;
+    for (child = GetWindow( dialog, GW_CHILD ); child; child = GetWindow( child, GW_HWNDNEXT )) set( child, L"", L"" );
+}
+
+static INT_PTR WINAPI find_dialog_proc( HWND dialog, UINT msg, WPARAM wparam, LPARAM lparam )
+{
+    static const struct { WORD control, string; } texts[] =
+    {
+        { IDC_FIND_WHAT, IDS_FIND_WHAT }, { IDC_FIND_CASE, IDS_FIND_CASE }, { IDC_FIND_DIRECTION, IDS_FIND_DIRECTION },
+        { IDC_FIND_UP, IDS_FIND_UP }, { IDC_FIND_DOWN, IDS_FIND_DOWN },
+    };
+    struct console *console = (struct console *)GetWindowLongPtrW( dialog, DWLP_USER );
+    WCHAR text[256];
+    unsigned int i;
+
+    switch (msg)
+    {
+    case WM_INITDIALOG:
+        SetWindowLongPtrW( dialog, DWLP_USER, lparam );
+        for (i = 0; windows_words() && i < ARRAY_SIZE(texts); i++)
+        {
+            LoadStringW( GetModuleHandleW( NULL ), texts[i].string, text, ARRAY_SIZE(text) );
+            SetDlgItemTextW( dialog, texts[i].control, text );
+        }
+        SendDlgItemMessageW( dialog, IDC_FIND_TEXT, EM_LIMITTEXT, ARRAY_SIZE(text) - 1, 0 );
+        CheckRadioButton( dialog, IDC_FIND_UP, IDC_FIND_DOWN, IDC_FIND_DOWN );
+        set_classic_controls( dialog );
+        return TRUE;
+
+    case WM_COMMAND:
+        switch (LOWORD(wparam))
+        {
+        case IDOK:
+            GetDlgItemTextW( dialog, IDC_FIND_TEXT, text, ARRAY_SIZE(text) );
+            if (!find_text( console, text, IsDlgButtonChecked( dialog, IDC_FIND_CASE ),
+                            IsDlgButtonChecked( dialog, IDC_FIND_UP )))
+                MessageBeep( 0 );
+            return TRUE;
+        case IDCANCEL:
+            EnableWindow( console->win, TRUE );
+            console->window->find_dialog = 0;
+            DestroyWindow( dialog );
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
+/* The dialog has no loop of its own: programs go on writing meanwhile. */
+static void open_find_dialog( struct console *console )
+{
+    if (console->window->find_dialog) return;
+    console->window->find_dialog = CreateDialogParamW( GetModuleHandleW( NULL ), MAKEINTRESOURCEW( IDD_FIND ),
+                                                       console->win, find_dialog_proc, (LPARAM)console );
+    if (console->window->find_dialog) EnableWindow( console->win, FALSE );
+}
+
+BOOL is_find_message( struct console *console, MSG *msg )
+{
+    return console->window && console->window->find_dialog && IsDialogMessageW( console->window->find_dialog, msg );
+}
+
+/* The window's title: Windows puts what is being done before the console's. */
+void update_window_title( struct console *console )
+{
+    static const WORD ids[] = { IDS_TITLE_MARK, IDS_TITLE_SELECT, IDS_TITLE_SCROLL };
+    struct console_window *window = console->window;
+    const WCHAR *title = console->title ? console->title : L"";
+    unsigned int i, len = 0, states = 0;
+    WCHAR *text;
+
+    if (window && windows_words())
+    {
+        if (window->in_selection) states |= window->marking ? 1 : 2;
+        if (window->scrolling) states |= 4;
+        window->title_states = states;
+    }
+    if (!states || !(text = malloc( (lstrlenW( title ) + 100) * sizeof(WCHAR) )))
+    {
+        SetWindowTextW( console->win, title );
+        return;
+    }
+    for (i = 0; i < ARRAY_SIZE(ids); i++)
+    {
+        if (!(states & (1 << i))) continue;
+        len += LoadStringW( GetModuleHandleW( NULL ), ids[i], text + len, 40 );
+        text[len++] = ' ';
+    }
+    lstrcpyW( text + len, title );
+    SetWindowTextW( console->win, text );
+    free( text );
+}
+
 /* copies the current selection into the clipboard */
 static void copy_selection( struct console *console )
 {
@@ -1108,7 +1326,7 @@ static void copy_selection( struct console *console )
     if (!OpenClipboard( console->win )) return;
     EmptyClipboard();
 
-    mem = GlobalAlloc( GMEM_MOVEABLE, (w + 1) * h * sizeof(WCHAR) );
+    mem = GlobalAlloc( GMEM_MOVEABLE, (w + 2) * h * sizeof(WCHAR) );
     if (mem && (p = buf = GlobalLock( mem )))
     {
         BOOL wide = wide_cells( console );
@@ -1134,12 +1352,13 @@ static void copy_selection( struct console *console )
             /* strip spaces from the end of the line */
             while (end > p && *(end - 1) == ' ')
                 end--;
+            if (y < c.Y + h - 1 && win4wine_external_shell()) *end++ = '\r';  /* as on Windows */
             *end = (y < c.Y + h - 1) ? '\n' : '\0';
             p = end + 1;
         }
 
         TRACE( "%s\n", debugstr_w( buf ));
-        if (p - buf != (w + 1) * h)
+        if (p - buf != (w + 2) * h)
         {
             HANDLE new_mem;
             new_mem = GlobalReAlloc( mem, (p - buf) * sizeof(WCHAR), GMEM_MOVEABLE );
@@ -1149,6 +1368,62 @@ static void copy_selection( struct console *console )
         SetClipboardData( CF_UNICODETEXT, mem );
     }
     CloseClipboard();
+}
+
+/* The key events of a pasted character on Windows: with Shift where its key
+ * needs it, and a line end is Enter once. */
+static unsigned int pasted_char_input( WCHAR ch, INPUT_RECORD *ir )
+{
+    SHORT key = VkKeyScanW( ch );
+    BYTE mods = HIBYTE( key );
+    unsigned int i, count = 0;
+    DWORD state = 0;
+    WORD mod = 0;
+
+    if (key == -1) key = mods = 0;
+    /* what Windows' layouts say, not all of Wine's */
+    if (ch == '\n') key = MAKEWORD( VK_RETURN, mods = 2 );
+    if (ch == 3) key = MAKEWORD( VK_CANCEL, mods = 0 );
+    if ((mods & 6) == 6)
+    {
+        mod = VK_MENU;
+        state = LEFT_CTRL_PRESSED | RIGHT_ALT_PRESSED;
+    }
+    else if (mods & 1) mod = VK_SHIFT;
+    else if (mods & 2) state = LEFT_CTRL_PRESSED;
+    if (mods & 1) state |= SHIFT_PRESSED;
+
+    memset( ir, 0, 4 * sizeof(*ir) );
+    for (i = 0; i < 4; i++)
+    {
+        BOOL modifier = i == 0 || i == 3;
+        KEY_EVENT_RECORD *event = &ir[count].Event.KeyEvent;
+
+        if (modifier && !mod) continue;
+        ir[count++].EventType = KEY_EVENT;
+        event->bKeyDown = i < 2;
+        event->wRepeatCount = 1;
+        event->wVirtualKeyCode = modifier ? mod : LOBYTE( key );
+        event->wVirtualScanCode = event->wVirtualKeyCode ? MapVirtualKeyW( event->wVirtualKeyCode, MAPVK_VK_TO_VSC ) : 0;
+        if (event->wVirtualKeyCode == VK_CANCEL) event->wVirtualScanCode = 0x46;
+        event->uChar.UnicodeChar = modifier ? 0 : ch;
+        event->dwControlKeyState = i < 3 ? state : 0;
+    }
+    return count;
+}
+
+static void paste_text( struct console *console, const WCHAR *text, unsigned int len )
+{
+    INPUT_RECORD ir[4];
+    unsigned int i;
+
+    len = wcsnlen( text, len );
+    if (len > 1 && text[len - 1] == '\n' && text[len - 2] == '\r') len--;
+    for (i = 0; i < len; i++)
+    {
+        if (text[i] == '\n' && i && text[i - 1] == '\r') continue;
+        write_console_input( console, ir, pasted_char_input( text[i], ir ), i == len - 1 );
+    }
 }
 
 static void paste_clipboard( struct console *console )
@@ -1163,6 +1438,12 @@ static void paste_clipboard( struct console *console )
         unsigned int i, len = GlobalSize(h) / sizeof(WCHAR);
         INPUT_RECORD ir[2];
         SHORT sh;
+
+        if (win4wine_external_shell())
+        {
+            paste_text( console, ptr, len );
+            len = 0;
+        }
 
         ir[0].EventType = KEY_EVENT;
         ir[0].Event.KeyEvent.wRepeatCount = 0;
@@ -1266,8 +1547,9 @@ static void handle_selection_key( struct console *console, BOOL down, WPARAM wpa
         break;
     }
 
-    if (wparam < VK_SPACE)  /* Shift, Alt, Ctrl, Num Lock etc. */
+    if (wparam < VK_SPACE && !(wparam == VK_ESCAPE && win4wine_external_shell()))  /* Shift, Alt, Ctrl, Num Lock etc. */
         return;
+    if (console->window->marking && wparam != VK_ESCAPE && win4wine_external_shell()) return;
 
     update_selection( console, 0 );
     console->window->in_selection = FALSE;
@@ -2101,16 +2383,8 @@ static void set_menu_details( struct console *console, HMENU menu )
     EnableMenuItem( menu, IDS_PASTE, MF_BYCOMMAND |
                     (win4wine_external_shell() /* as on Windows */ ||
                      IsClipboardFormatAvailable(CF_UNICODETEXT) ? MF_ENABLED : MF_GRAYED) );
-    EnableMenuItem( menu, IDS_SCROLL, MF_BYCOMMAND | MF_GRAYED );
-    EnableMenuItem( menu, IDS_SEARCH, MF_BYCOMMAND | MF_GRAYED );
-}
-
-/* Whether the menus have the words and keys of Windows' console: in the
- * external shells, in the languages those are known for. */
-static BOOL windows_words(void)
-{
-    WORD language = PRIMARYLANGID( GetUserDefaultUILanguage() );
-    return win4wine_external_shell() && (language == LANG_ENGLISH || language == LANG_JAPANESE);
+    EnableMenuItem( menu, IDS_SCROLL, MF_BYCOMMAND | (win4wine_external_shell() ? MF_ENABLED : MF_GRAYED) );
+    EnableMenuItem( menu, IDS_SEARCH, MF_BYCOMMAND | (win4wine_external_shell() ? MF_ENABLED : MF_GRAYED) );
 }
 
 static HMENU create_edit_menu(void)
@@ -2244,7 +2518,7 @@ static LRESULT window_create( HWND hwnd, const CREATESTRUCTW *create )
     return 0;
 }
 
-static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
+static LRESULT handle_message( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
 {
     struct console *console = (struct console *)GetWindowLongPtrW( hwnd, 0 );
 
@@ -2298,6 +2572,10 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     case WM_KEYUP:
         if (console->window && console->window->in_selection)
             handle_selection_key( console, msg == WM_KEYDOWN, wparam, lparam );
+        else if (console->window && console->window->scrolling)
+        {
+            if (msg == WM_KEYDOWN) handle_scroll_key( console, wparam );
+        }
         else
             record_key_input( console, msg == WM_KEYDOWN, wparam, lparam );
         break;
@@ -2316,6 +2594,8 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             if (msg == WM_SYSKEYDOWN) SendMessageW( hwnd, WM_SYSCOMMAND, SC_KEYMENU, ' ' );
             break;
         }
+        /* Alt+Enter is the full screen on Windows, and nothing where there is none */
+        if (win4wine_external_shell() && wparam == VK_RETURN && console->window) break;
         record_key_input( console, msg == WM_SYSKEYDOWN, wparam, lparam );
         break;
 
@@ -2551,6 +2831,7 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             console->window->selection_end.X = console->window->selection_end.Y = 0;
             update_selection( console, 0 );
             console->window->in_selection = TRUE;
+            console->window->marking = TRUE;
             break;
         case IDS_COPY:
             if (console->window->in_selection)
@@ -2566,13 +2847,16 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         case IDS_SELECTALL:
             console->window->selection_start.X = console->window->selection_start.Y = 0;
             console->window->selection_end.X = console->active->width - 1;
-            console->window->selection_end.Y = console->active->height - 1;
+            console->window->selection_end.Y = win4wine_external_shell() ? last_text_row( console )
+                                                                         : console->active->height - 1;
             update_selection( console, 0 );
             console->window->in_selection = TRUE;
             break;
         case IDS_SCROLL:
+            console->window->scrolling = TRUE;
+            break;
         case IDS_SEARCH:
-            FIXME( "Unhandled yet command: %Ix\n", wparam );
+            open_find_dialog( console );
             break;
         default:
             return DefWindowProcW( hwnd, msg, wparam, lparam );
@@ -2589,6 +2873,25 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     }
 
     return 0;
+}
+
+static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
+{
+    LRESULT ret = handle_message( hwnd, msg, wparam, lparam );
+    struct console *console = (struct console *)GetWindowLongPtrW( hwnd, 0 );
+    struct console_window *window = console ? console->window : NULL;
+
+    if (window && console->win && win4wine_external_shell())
+    {
+        unsigned int states = (!window->in_selection ? 0 : window->marking ? 1 : 2) | (window->scrolling ? 4 : 0);
+        if (!window->in_selection) window->marking = FALSE;
+        if (states != window->title_states)
+        {
+            window->title_states = states;
+            update_window_title( console );
+        }
+    }
+    return ret;
 }
 
 void update_window_config( struct console *console, BOOL delay )

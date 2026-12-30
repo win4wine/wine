@@ -15603,6 +15603,46 @@ msgctxt "Windows 7"
 msgid "&Defaults"
 msgstr "既定値(&T)"
 
+#: programs/conhost/conhost.rc:48
+msgctxt "console title"
+msgid "Mark"
+msgstr "範囲指定"
+
+#: programs/conhost/conhost.rc:49
+msgctxt "console title"
+msgid "Select"
+msgstr "選択"
+
+#: programs/conhost/conhost.rc:50
+msgctxt "console title"
+msgid "Scroll"
+msgstr "スクロール"
+
+#: programs/conhost/conhost.rc:51
+msgctxt "console find"
+msgid "Fi&nd what:"
+msgstr "検索する文字列(&N):"
+
+#: programs/conhost/conhost.rc:52
+msgctxt "console find"
+msgid "Match &case"
+msgstr "大文字と小文字を区別する(&C)"
+
+#: programs/conhost/conhost.rc:53
+msgctxt "console find"
+msgid "Direction"
+msgstr "検索する方向"
+
+#: programs/conhost/conhost.rc:54
+msgctxt "console find"
+msgid "&Up"
+msgstr "上へ(&U)"
+
+#: programs/conhost/conhost.rc:55
+msgctxt "console find"
+msgid "&Down"
+msgstr "下へ(&D)"
+
 #: programs/conhost/conhost.rc:43
 msgid "Setup - Default settings"
 msgstr "セットアップ - 既定の設定"

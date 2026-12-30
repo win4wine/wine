@@ -15437,6 +15437,75 @@ msgstr "Sc&roll"
 msgid "S&earch"
 msgstr "S&earch"
 
+#: programs/conhost/conhost.rc:41
+msgid "Mar&k"
+msgstr "Mar&k"
+
+#: programs/conhost/conhost.rc:42
+msgid "Cop&y\tEnter"
+msgstr "Cop&y\tEnter"
+
+#: programs/conhost/conhost.rc:43
+msgid "&Select All"
+msgstr "&Select All"
+
+#: programs/conhost/conhost.rc:44
+msgid "Scro&ll"
+msgstr "Scro&ll"
+
+#: programs/conhost/conhost.rc:45
+msgid "&Find..."
+msgstr "&Find..."
+
+#: programs/conhost/conhost.rc:46
+msgid "&Defaults"
+msgstr "&Defaults"
+
+#: programs/conhost/conhost.rc:47
+msgctxt "Windows 7"
+msgid "&Defaults"
+msgstr "&Defaults"
+
+#: programs/conhost/conhost.rc:48
+msgctxt "console title"
+msgid "Mark"
+msgstr "Mark"
+
+#: programs/conhost/conhost.rc:49
+msgctxt "console title"
+msgid "Select"
+msgstr "Select"
+
+#: programs/conhost/conhost.rc:50
+msgctxt "console title"
+msgid "Scroll"
+msgstr "Scroll"
+
+#: programs/conhost/conhost.rc:51
+msgctxt "console find"
+msgid "Fi&nd what:"
+msgstr "Fi&nd what:"
+
+#: programs/conhost/conhost.rc:52
+msgctxt "console find"
+msgid "Match &case"
+msgstr "Match &case"
+
+#: programs/conhost/conhost.rc:53
+msgctxt "console find"
+msgid "Direction"
+msgstr "Direction"
+
+#: programs/conhost/conhost.rc:54
+msgctxt "console find"
+msgid "&Up"
+msgstr "&Up"
+
+#: programs/conhost/conhost.rc:55
+msgctxt "console find"
+msgid "&Down"
+msgstr "&Down"
+
 #: programs/conhost/conhost.rc:43
 msgid "Setup - Default settings"
 msgstr "Setup - Default settings"

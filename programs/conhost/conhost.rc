@@ -45,6 +45,14 @@ BEGIN
     IDS_WIN_SEARCH,         "&Find..."
     IDS_WIN_DEFAULT,        "&Defaults"
     IDS_WIN7_DEFAULT,       "#msgctxt#Windows 7#&Defaults"
+    IDS_TITLE_MARK,         "#msgctxt#console title#Mark"
+    IDS_TITLE_SELECT,       "#msgctxt#console title#Select"
+    IDS_TITLE_SCROLL,       "#msgctxt#console title#Scroll"
+    IDS_FIND_WHAT,          "#msgctxt#console find#Fi&nd what:"
+    IDS_FIND_CASE,          "#msgctxt#console find#Match &case"
+    IDS_FIND_DIRECTION,     "#msgctxt#console find#Direction"
+    IDS_FIND_UP,            "#msgctxt#console find#&Up"
+    IDS_FIND_DOWN,          "#msgctxt#console find#&Down"
     IDS_FNT_DISPLAY,        "Each character is %1!u! pixels wide and %2!u! pixels high"
     IDS_FNT_PREVIEW,        "This is a test"
     IDS_DLG_TIT_DEFAULT,    "Setup - Default settings"
@@ -120,6 +128,21 @@ FONT 8, "MS Shell Dlg"
 
 	GROUPBOX "Edition", -1, 115, 55, 85, 42
 	COMBOBOX IDC_CNF_EDITION_MODE, 119, 69, 75, 60, CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP
+}
+
+IDD_FIND DIALOG 35, 93, 275, 69
+STYLE DS_MODALFRAME | DS_3DLOOK | WS_POPUP | WS_CAPTION | WS_VISIBLE
+CAPTION "Find"
+FONT 8, "MS Shell Dlg"
+{
+	LTEXT "Fi&nd What:", IDC_FIND_WHAT, 4, 9, 67, 9
+	EDITTEXT IDC_FIND_TEXT, 75, 7, 138, 12, ES_AUTOHSCROLL | WS_GROUP | WS_TABSTOP
+	AUTOCHECKBOX "Match &Case", IDC_FIND_CASE, 4, 46, 116, 12, WS_TABSTOP
+	GROUPBOX "Direction", IDC_FIND_DIRECTION, 125, 30, 88, 28, WS_GROUP
+	AUTORADIOBUTTON "&Up", IDC_FIND_UP, 129, 42, 39, 12, WS_GROUP
+	AUTORADIOBUTTON "&Down", IDC_FIND_DOWN, 171, 42, 39, 12, WS_TABSTOP
+	DEFPUSHBUTTON "&Find Next", IDOK, 220, 5, 50, 14, WS_GROUP
+	PUSHBUTTON "Cancel", IDCANCEL, 220, 23, 50, 14
 }
 
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL

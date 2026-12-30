@@ -152,6 +152,8 @@ void init_message_window( struct console *console );
 void update_window_region( struct console *console, const RECT *update );
 void update_window_config( struct console *console, BOOL delay );
 void teardown_window( struct console *console );
+void update_window_title( struct console *console );
+BOOL is_find_message( struct console *console, MSG *msg );
 
 static inline void empty_update_rect( struct screen_buffer *screen_buffer, RECT *rect )
 {
@@ -190,6 +192,16 @@ unsigned int char_cells( struct console *console, WCHAR ch );
 #define IDS_WIN_SEARCH          0x145
 #define IDS_WIN_DEFAULT         0x146
 #define IDS_WIN7_DEFAULT        0x147
+/* what goes before the title meanwhile */
+#define IDS_TITLE_MARK          0x148
+#define IDS_TITLE_SELECT        0x149
+#define IDS_TITLE_SCROLL        0x14a
+/* the find dialog in Windows' words */
+#define IDS_FIND_WHAT           0x150
+#define IDS_FIND_CASE           0x151
+#define IDS_FIND_DIRECTION      0x152
+#define IDS_FIND_UP             0x153
+#define IDS_FIND_DOWN           0x154
 
 #define IDS_DLG_TIT_DEFAULT     0x120
 #define IDS_DLG_TIT_CURRENT     0x121
@@ -204,6 +216,7 @@ unsigned int char_cells( struct console *console, WCHAR ch );
 #define IDD_OPTION              0x0100
 #define IDD_FONT                0x0200
 #define IDD_CONFIG              0x0300
+#define IDD_FIND                0x0400
 
 /* dialog boxes controls */
 #define IDC_OPT_CURSOR_SMALL    0x0101
@@ -234,3 +247,11 @@ unsigned int char_cells( struct console *console, WCHAR ch );
 #define IDC_CNF_WIN_HEIGHT_UD   0x0308
 #define IDC_CNF_CLOSE_EXIT      0x0309
 #define IDC_CNF_EDITION_MODE    0x030a
+
+/* as on Windows */
+#define IDC_FIND_TEXT           601
+#define IDC_FIND_CASE           602
+#define IDC_FIND_UP             603
+#define IDC_FIND_DOWN           604
+#define IDC_FIND_WHAT           605
+#define IDC_FIND_DIRECTION      606

@@ -1454,6 +1454,10 @@ static NTSTATUS process_console_input( struct console *console )
                             (ENABLE_INSERT_MODE | ENABLE_EXTENDED_FLAGS))
             ^ ctx->insert_key;
 
+        /* win4wine: Ctrl+Enter, and a pasted LF, are no part of a line */
+        if (!func && (console->mode & ENABLE_LINE_INPUT) && ir.Event.KeyEvent.uChar.UnicodeChar == '\n' &&
+            win4wine_external_shell()) continue;
+
         if (func) func( console );
         else if (ir.Event.KeyEvent.uChar.UnicodeChar)
             edit_line_insert( console, &ir.Event.KeyEvent.uChar.UnicodeChar, 1 );
@@ -1576,6 +1580,10 @@ static BOOL map_to_ctrlevent( struct console *console, const INPUT_RECORD *recor
 {
     if (record->EventType == KEY_EVENT)
     {
+        /* win4wine: a pasted character 3 is only a character (pasted_char_input) */
+        if (win4wine_external_shell() && record->Event.KeyEvent.uChar.UnicodeChar == 3 &&
+            record->Event.KeyEvent.wVirtualKeyCode == VK_CANCEL && !record->Event.KeyEvent.dwControlKeyState)
+            return FALSE;
         if ((console->mode & ENABLE_PROCESSED_INPUT) &&
             record->Event.KeyEvent.uChar.UnicodeChar == 'C' - 64 &&
             !(record->Event.KeyEvent.dwControlKeyState & ENHANCED_KEY))
@@ -2628,7 +2636,7 @@ static NTSTATUS set_console_title( struct console *console, const WCHAR *in_titl
         tty_sync( console );
     }
     if (console->win)
-        SetWindowTextW( console->win, console->title );
+        update_window_title( console );
     return STATUS_SUCCESS;
 }
 
@@ -3036,6 +3044,7 @@ static int main_loop( struct console *console, HANDLE signal )
             {
                 BOOL translated = FALSE;
                 if (msg.message == WM_QUIT) return 0;
+                if (is_find_message( console, &msg )) continue;
                 if (is_key_message( &msg ) && msg.wParam == VK_PROCESSKEY)
                     translated = TranslateMessage( &msg );
                 if (!translated || msg.hwnd != console->win)
