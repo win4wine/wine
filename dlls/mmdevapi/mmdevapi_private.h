@@ -102,6 +102,7 @@ extern DriverFuncs drvs;
 typedef struct MMDevice {
     IMMDevice IMMDevice_iface;
     IMMEndpoint IMMEndpoint_iface;
+    IUnknown win7_iface;
     LONG ref;
 
     EDataFlow flow;
