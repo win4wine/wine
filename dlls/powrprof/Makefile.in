@@ -1,6 +1,8 @@
 MODULE    = powrprof.dll
 IMPORTLIB = powrprof
-IMPORTS   = advapi32
+IMPORTS   = advapi32 rpcrt4
 
 SOURCES = \
-	powrprof.c
+	plans.c \
+	powrprof.c \
+	powrprof.rc
