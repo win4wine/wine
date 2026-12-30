@@ -3639,19 +3639,29 @@ static void set_mode_target_info( DISPLAYCONFIG_MODE_INFO *info, const LUID *gpu
                                   UINT32 flags, const DEVMODEW *devmode )
 {
     DISPLAYCONFIG_TARGET_MODE *mode = &info->targetMode;
+    DWORD width = devmode->dmPelsWidth, height = devmode->dmPelsHeight;
 
     info->infoType = DISPLAYCONFIG_MODE_INFO_TYPE_TARGET;
     info->adapterId = *gpu_luid;
     info->id = target_id;
 
+    /* The target is the monitor's signal, which a turned desktop does not
+     * turn: 1024x768 for a 768x1024 desktop at DMDO_90. */
+    if (win4wine_external_shell() && (devmode->dmFields & DM_DISPLAYORIENTATION) &&
+        (devmode->dmDisplayOrientation == DMDO_90 || devmode->dmDisplayOrientation == DMDO_270))
+    {
+        width = devmode->dmPelsHeight;
+        height = devmode->dmPelsWidth;
+    }
+
     /* FIXME: Populate pixelRate/hSyncFreq/totalSize with real data */
-    mode->targetVideoSignalInfo.pixelRate = devmode->dmDisplayFrequency * devmode->dmPelsWidth * devmode->dmPelsHeight;
-    mode->targetVideoSignalInfo.hSyncFreq.Numerator = devmode->dmDisplayFrequency * devmode->dmPelsWidth;
+    mode->targetVideoSignalInfo.pixelRate = devmode->dmDisplayFrequency * width * height;
+    mode->targetVideoSignalInfo.hSyncFreq.Numerator = devmode->dmDisplayFrequency * width;
     mode->targetVideoSignalInfo.hSyncFreq.Denominator = 1;
     mode->targetVideoSignalInfo.vSyncFreq.Numerator = devmode->dmDisplayFrequency;
     mode->targetVideoSignalInfo.vSyncFreq.Denominator = 1;
-    mode->targetVideoSignalInfo.activeSize.cx = devmode->dmPelsWidth;
-    mode->targetVideoSignalInfo.activeSize.cy = devmode->dmPelsHeight;
+    mode->targetVideoSignalInfo.activeSize.cx = width;
+    mode->targetVideoSignalInfo.activeSize.cy = height;
     if (flags & QDC_DATABASE_CURRENT)
     {
         mode->targetVideoSignalInfo.totalSize.cx = 0;
@@ -3659,8 +3669,8 @@ static void set_mode_target_info( DISPLAYCONFIG_MODE_INFO *info, const LUID *gpu
     }
     else
     {
-        mode->targetVideoSignalInfo.totalSize.cx = devmode->dmPelsWidth;
-        mode->targetVideoSignalInfo.totalSize.cy = devmode->dmPelsHeight;
+        mode->targetVideoSignalInfo.totalSize.cx = width;
+        mode->targetVideoSignalInfo.totalSize.cy = height;
     }
     mode->targetVideoSignalInfo.videoStandard = D3DKMDT_VSS_OTHER;
     mode->targetVideoSignalInfo.scanLineOrdering = get_dc_scanline_ordering( devmode );
@@ -3699,6 +3709,14 @@ static void set_mode_source_info( DISPLAYCONFIG_MODE_INFO *info, const LUID *gpu
 
     mode->width = devmode->dmPelsWidth;
     mode->height = devmode->dmPelsHeight;
+    /* Windows gives a turned source at its unturned size, with the turn in
+     * the path's rotation: Windows 7's Screen Resolution turns it back. */
+    if (win4wine_external_shell() && (devmode->dmFields & DM_DISPLAYORIENTATION) &&
+        (devmode->dmDisplayOrientation == DMDO_90 || devmode->dmDisplayOrientation == DMDO_270))
+    {
+        mode->width = devmode->dmPelsHeight;
+        mode->height = devmode->dmPelsWidth;
+    }
     mode->pixelFormat = get_dc_pixelformat( devmode->dmBitsPerPel );
     if (devmode->dmFields & DM_POSITION)
     {
@@ -4151,9 +4169,11 @@ static void trace_devmode( const DEVMODEW *devmode )
 static const DEVMODEW *find_display_mode( const DEVMODEW *modes, DEVMODEW *devmode )
 {
     const DEVMODEW *mode;
+    BOOL turned = FALSE;
 
     if (is_detached_mode( devmode )) return devmode;
 
+again:
     for (mode = modes; mode && mode->dmSize; mode = NEXT_DEVMODEW(mode))
     {
         if ((mode->dmFields & DM_DISPLAYFLAGS) && (mode->dmDisplayFlags & WINE_DM_UNSUPPORTED))
@@ -4177,6 +4197,26 @@ static const DEVMODEW *find_display_mode( const DEVMODEW *modes, DEVMODEW *devmo
             continue;
 
         return mode;
+    }
+
+    /* win4wine: Windows 7's Screen Resolution turns a monitor with the size
+     * it shows before: 1024x768 at DMDO_90 for portrait, 768x1024 at
+     * DMDO_DEFAULT back. Wine's modes have the size the rotation gives
+     * (768x1024 at DMDO_90); the other way round is the same mode. */
+    if (!turned && win4wine_external_shell() && (devmode->dmFields & DM_DISPLAYORIENTATION) &&
+        (devmode->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) == (DM_PELSWIDTH | DM_PELSHEIGHT))
+    {
+        DWORD width = devmode->dmPelsWidth;
+        devmode->dmPelsWidth = devmode->dmPelsHeight;
+        devmode->dmPelsHeight = width;
+        turned = TRUE;
+        goto again;
+    }
+    if (turned)
+    {
+        DWORD width = devmode->dmPelsWidth;
+        devmode->dmPelsWidth = devmode->dmPelsHeight;
+        devmode->dmPelsHeight = width;
     }
 
     return NULL;
@@ -4513,6 +4553,11 @@ static void display_mode_changed( BOOL broadcast )
                               SMTO_ABORTIFHUNG, 2000, FALSE );
         /* post clip_fullscreen_window request to the foreground window */
         NtUserPostMessage( NtUserGetForegroundWindow(), WM_WINE_CLIPCURSOR, SET_CURSOR_FSCLIP, 0 );
+        /* win4wine: the desktop is painted again whole, each monitor's
+         * wallpaper where the monitor is now: what the desktop kept where
+         * it was before (a turned monitor, one that moved) is not its place. */
+        if (win4wine_external_shell() && get_shell_window())
+            NtUserRedrawWindow( get_shell_window(), NULL, 0, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN );
     }
 }
 
@@ -4636,6 +4681,17 @@ static BOOL source_enum_display_settings( const struct source *source, UINT inde
         {
             memcpy( &devmode->dmFields, &source_mode->dmFields, offsetof(DEVMODEW, dmICMMethod) - FIELD_OFFSET(DEVMODEW, dmFields) );
             devmode->dmDisplayFlags &= ~WINE_DM_UNSUPPORTED;
+            /* With EDS_ROTATEDMODE, Windows lists a mode turned by 90 or 270
+             * degrees at the size of the unturned mode: 800x600 at DMDO_90,
+             * not 600x800. */
+            if (win4wine_external_shell() && (flags & EDS_ROTATEDMODE) &&
+                (devmode->dmFields & DM_DISPLAYORIENTATION) &&
+                (devmode->dmDisplayOrientation == DMDO_90 || devmode->dmDisplayOrientation == DMDO_270))
+            {
+                DWORD width = devmode->dmPelsWidth;
+                devmode->dmPelsWidth = devmode->dmPelsHeight;
+                devmode->dmPelsHeight = width;
+            }
             /* Windows 2000 gives a listed mode's depth, size, flags and refresh
              * rate, 1 (the adapter's default) where the rate is not known: its
              * Display Properties needs the rate to list the modes. */
