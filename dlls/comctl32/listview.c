@@ -5623,6 +5623,15 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
 
     if (prcErase) {
         LISTVIEW_FillBkgnd(infoPtr, hdc, prcErase);
+    } else if ((infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER) && COMCTL32_IsWin7Shell()) {
+        /* win4wine: as Windows 7, a double-buffered list view paints its
+         * background in the buffer whenever it paints (it does not erase on
+         * WM_ERASEBKGND): what custom draw blends over an item, such as the
+         * level meters of Windows 7's Sound dialog, is not blended again over
+         * what was there. */
+        RECT rcErase;
+        if (GetClipBox(hdcOrig, &rcErase) != ERROR)
+            LISTVIEW_FillBkgnd(infoPtr, hdc, &rcErase);
     } else if (infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER) {
         /* If no erasing was done (usually because RedrawWindow was called
          * with RDW_INVALIDATE only) we need to copy the old contents into
