@@ -397,9 +397,12 @@ static void console_properties_win7( APPLET_PROC applet, HWND window, HANDLE sec
 {
     struct console_state_win7 info = { .window = window, .defaults = !section };
     struct console_state *state = NULL;
+    STARTUPINFOW si;
 
     if (section)
     {
+        GetStartupInfoW( &si );
+        if (si.dwFlags & STARTF_TITLEISLINKNAME) info.link_title = si.lpTitle;
         if (!(state = MapViewOfFile( section, FILE_MAP_ALL_ACCESS, 0, 0, 0 ))) return;
         info.buffer_size     = state->buffer_size;
         info.window_size     = state->window_size;
