@@ -3161,6 +3161,26 @@ DECL_HANDLER(get_windows_offset)
 
 
 /* get the visible region of a window */
+static void get_visible_rects( struct window *win, unsigned int flags, struct window *top,
+                               struct rectangle *top_rect, struct rectangle *win_rect )
+{
+    *top_rect = top->surface_rect;
+
+    if (!is_desktop_window(win))
+    {
+        *win_rect = (flags & DCX_WINDOW) ? win->window_rect : win->client_rect;
+        client_to_screen_rect( top->parent, top_rect );
+        client_to_screen_rect( win->parent, win_rect );
+    }
+    else
+    {
+        win_rect->left   = 0;
+        win_rect->top    = 0;
+        win_rect->right  = win->client_rect.right - win->client_rect.left;
+        win_rect->bottom = win->client_rect.bottom - win->client_rect.top;
+    }
+}
+
 DECL_HANDLER(get_visible_region)
 {
     struct region *region;
@@ -3176,22 +3196,8 @@ DECL_HANDLER(get_visible_region)
         data = get_region_data_and_free( region, get_reply_max_size(), &reply->total_size );
         if (data) set_reply_data_ptr( data, reply->total_size );
     }
-    reply->top_win  = top->handle;
-    reply->top_rect = top->surface_rect;
-
-    if (!is_desktop_window(win))
-    {
-        reply->win_rect = (req->flags & DCX_WINDOW) ? win->window_rect : win->client_rect;
-        client_to_screen_rect( top->parent, &reply->top_rect );
-        client_to_screen_rect( win->parent, &reply->win_rect );
-    }
-    else
-    {
-        reply->win_rect.left   = 0;
-        reply->win_rect.top    = 0;
-        reply->win_rect.right  = win->client_rect.right - win->client_rect.left;
-        reply->win_rect.bottom = win->client_rect.bottom - win->client_rect.top;
-    }
+    reply->top_win = top->handle;
+    get_visible_rects( win, req->flags, top, &reply->top_rect, &reply->win_rect );
     reply->paint_flags = win->paint_flags & PAINT_CLIENT_FLAGS;
 }
 
@@ -3258,6 +3264,55 @@ DECL_HANDLER(set_window_region)
 
 
 /* get a window update region */
+/* the flags that the client's GetDCEx gives get_visible_region for DCX_USESTYLE */
+static unsigned int get_paint_dc_flags( struct window *win )
+{
+    unsigned int flags = 0;
+
+    if (win->shared->info.style.ws & WS_CLIPSIBLINGS) flags |= DCX_CLIPSIBLINGS;
+    if (get_class_style( win->class ) & CS_PARENTDC) flags |= DCX_PARENTCLIP;
+    if ((win->shared->info.style.ws & WS_CLIPCHILDREN) && !(win->shared->info.style.ws & WS_MINIMIZE)) flags |= DCX_CLIPCHILDREN;
+    if (is_desktop_window( win->parent )) flags = (flags & ~DCX_PARENTCLIP) | DCX_CLIPSIBLINGS;
+    if (flags & (DCX_CLIPSIBLINGS | DCX_CLIPCHILDREN)) flags &= ~DCX_PARENTCLIP;
+    return flags;
+}
+
+/* add the visible region of a window to the update region in the reply */
+static void add_visible_region( struct window *win, struct rectangle *data, struct get_update_region_reply *reply )
+{
+    data_size_t size = reply->total_size, visible_size;
+    struct rectangle *visible, *both;
+    struct region *region;
+    unsigned int flags;
+    struct window *top;
+
+    /* the rare cases are left to get_visible_region */
+    if (is_desktop_window( win ) || !win->class || (win->shared->info.style.ws & WS_MINIMIZE)) return;
+    if (win->paint_flags & PAINT_CLIENT_FLAGS) return;
+
+    flags = get_paint_dc_flags( win );
+    if (!(region = get_visible_region( win, flags ))) return;
+    map_win_region_to_screen( win, region );
+    if (!(visible = get_region_data_and_free( region, get_reply_max_size() - size, &visible_size )))
+    {
+        clear_error();
+        return;
+    }
+    if ((both = mem_alloc( size + visible_size )))
+    {
+        memcpy( both, data, size );
+        memcpy( (char *)both + size, visible, visible_size );
+        set_reply_data_ptr( both, size + visible_size );
+        free( data );
+        top = get_top_clipping_window( win );
+        reply->vis_flags = flags;
+        reply->top_win   = top->handle;
+        get_visible_rects( win, flags, top, &reply->top_rect, &reply->win_rect );
+    }
+    else clear_error();
+    free( visible );
+}
+
 DECL_HANDLER(get_update_region)
 {
     struct rectangle *data;
@@ -3313,6 +3368,8 @@ DECL_HANDLER(get_update_region)
         if (!(data = get_region_data_and_free( region, get_reply_max_size(),
                                                &reply->total_size ))) return;
         set_reply_data_ptr( data, reply->total_size );
+        if ((flags & UPDATE_VISIBLE) && (reply->flags & (UPDATE_ERASE | UPDATE_PAINT | UPDATE_INTERNALPAINT)))
+            add_visible_region( win, data, reply );
     }
 
     if (reply->flags & (UPDATE_PAINT|UPDATE_INTERNALPAINT)) /* validate everything */

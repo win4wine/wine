@@ -1985,7 +1985,12 @@ static void dump_get_update_region_reply( const struct get_update_region_reply *
     fprintf( stderr, " child=%08x", req->child );
     fprintf( stderr, ", flags=%08x", req->flags );
     fprintf( stderr, ", total_size=%u", req->total_size );
-    dump_varargs_rectangles( ", region=", cur_size );
+    fprintf( stderr, ", vis_flags=%08x", req->vis_flags );
+    fprintf( stderr, ", top_win=%08x", req->top_win );
+    dump_rectangle( ", top_rect=", &req->top_rect );
+    dump_rectangle( ", win_rect=", &req->win_rect );
+    dump_varargs_rectangles( ", region=", min( cur_size, req->total_size ));
+    dump_varargs_rectangles( ", visible=", cur_size );
 }
 
 static void dump_update_window_zorder_request( const struct update_window_zorder_request *req )

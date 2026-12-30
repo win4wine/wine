@@ -61,6 +61,21 @@ struct dce
 /* changed when all kept visible regions are to be asked for again */
 static LONG vis_rgn_serial;
 
+/* win4wine: the visible region that came with the last update region, for the DC
+ * that is taken next to erase or paint that window; protected by the user lock */
+static struct
+{
+    HRGN rgn;                  /* 0 if there is none */
+    HWND hwnd;
+    HWND top;
+    UINT flags;
+    LONG serial;               /* vis_rgn_serial */
+    UINT child_serial;
+    RECT win_rect;
+    RECT top_rect;
+    UINT change;               /* changed when a DC is invalidated */
+} paint_visible;
+
 static struct list dce_list = LIST_INIT(dce_list);
 
 static BOOL get_update_flags( HWND hwnd, HWND *child, UINT *flags );
@@ -994,6 +1009,23 @@ void forget_visible_regions(void)
 }
 
 /***********************************************************************
+ *           take_paint_visible_region
+ *
+ * Get the visible region that came with the update region, if it is for this DC
+ * and nothing has changed since. Must be called with the user lock held.
+ */
+static HRGN take_paint_visible_region( HWND hwnd, UINT flags, HWND top, LONG serial, UINT child_serial )
+{
+    const UINT mask = DCX_WINDOW | DCX_PARENTCLIP | DCX_CLIPSIBLINGS | DCX_CLIPCHILDREN;
+    HRGN rgn = paint_visible.rgn;
+
+    if (!rgn || paint_visible.hwnd != hwnd || paint_visible.top != top || paint_visible.serial != serial ||
+        paint_visible.child_serial != child_serial || paint_visible.flags != (flags & mask)) return 0;
+    paint_visible.rgn = 0;
+    return rgn;
+}
+
+/***********************************************************************
  *           update_visible_region
  *
  * Set the visible region and X11 drawable for the DC associated to
@@ -1037,7 +1069,16 @@ static void update_visible_region( struct dce *dce )
                 top_rect = dce->vis_top_rect;
                 kept = TRUE;
             }
-            else forget_visible_region( dce );
+            else
+            {
+                forget_visible_region( dce );
+                if ((vis_rgn = take_paint_visible_region( dce->hwnd, flags, top, all_serial, child_serial )))
+                {
+                    top_win  = top;
+                    win_rect = paint_visible.win_rect;
+                    top_rect = paint_visible.top_rect;
+                }
+            }
             serial = dce->vis_change;
             user_unlock();
         }
@@ -1448,6 +1489,10 @@ void invalidate_dce( WND *win, const RECT *old_rect )
     UINT context;
     struct dce *dce;
 
+    if (paint_visible.rgn) NtGdiDeleteObjectApp( paint_visible.rgn );
+    paint_visible.rgn = 0;
+    paint_visible.change++;
+
     if (!win->parent) return;
 
     context = set_thread_dpi_awareness_context( get_window_dpi_awareness_context( win->handle ) );
@@ -1739,10 +1784,30 @@ HWND WINAPI NtUserWindowFromDC( HDC hdc )
  */
 static HRGN get_update_region( HWND hwnd, UINT *flags, HWND *child )
 {
-    HRGN hrgn = 0;
+    HRGN hrgn = 0, visible = 0;
     NTSTATUS status;
     RGNDATA *data;
     size_t size = 256;
+    HWND top = 0, top_win = 0, vis_hwnd = 0;
+    UINT req_flags = *flags, vis_flags = 0, child_serial = 0, change = 0;
+    RECT win_rect, top_rect;
+    LONG serial = 0;
+
+    /* win4wine: the window's DC is taken next, which needs its visible region */
+    if ((req_flags & UPDATE_ERASE) && win4wine_external_shell() && hwnd != get_desktop_window() &&
+        is_current_process_window( hwnd ))
+    {
+        top = NtUserGetAncestor( hwnd, GA_ROOT );
+        serial = ReadAcquire( &vis_rgn_serial );
+        if (get_foreign_child_serial( top, &child_serial ))
+        {
+            user_lock();
+            change = paint_visible.change;
+            user_unlock();
+            req_flags |= UPDATE_VISIBLE;
+            size = 512;
+        }
+    }
 
     do
     {
@@ -1756,24 +1821,60 @@ static HRGN get_update_region( HWND hwnd, UINT *flags, HWND *child )
         {
             req->window     = wine_server_user_handle( hwnd );
             req->from_child = wine_server_user_handle( child ? *child : 0 );
-            req->flags      = *flags;
+            req->flags      = req_flags;
             wine_server_set_reply( req, data->Buffer, size );
             if (!(status = wine_server_call( req )))
             {
-                size_t reply_size = wine_server_reply_size( reply );
+                size_t reply_size = wine_server_reply_size( reply ), update_size = reply_size;
+
+                if (reply->top_win) update_size = min( reply->total_size, reply_size );
                 data->rdh.dwSize   = sizeof(data->rdh);
                 data->rdh.iType    = RDH_RECTANGLES;
-                data->rdh.nCount   = reply_size / sizeof(RECT);
-                data->rdh.nRgnSize = reply_size;
+                data->rdh.nCount   = update_size / sizeof(RECT);
+                data->rdh.nRgnSize = update_size;
                 hrgn = NtGdiExtCreateRegion( NULL, data->rdh.dwSize + data->rdh.nRgnSize, data );
-                if (child) *child = wine_server_ptr_handle( reply->child );
+                vis_hwnd = wine_server_ptr_handle( reply->child );
+                if (reply->top_win)
+                {
+                    reply_size -= update_size;
+                    memmove( data->Buffer, data->Buffer + update_size, reply_size );
+                    data->rdh.nCount   = reply_size / sizeof(RECT);
+                    data->rdh.nRgnSize = reply_size;
+                    visible   = NtGdiExtCreateRegion( NULL, data->rdh.dwSize + data->rdh.nRgnSize, data );
+                    vis_flags = reply->vis_flags;
+                    top_win   = wine_server_ptr_handle( reply->top_win );
+                    win_rect  = wine_server_get_rect( reply->win_rect );
+                    top_rect  = wine_server_get_rect( reply->top_rect );
+                }
+                if (child) *child = vis_hwnd;
                 *flags = reply->flags;
             }
-            else size = reply->total_size;
+            else size = reply->total_size + (req_flags & UPDATE_VISIBLE ? 256 : 0);
         }
         SERVER_END_REQ;
         free( data );
     } while (status == STATUS_BUFFER_OVERFLOW);
+
+    if (visible)
+    {
+        user_lock();
+        if (top_win == top && paint_visible.change == change)
+        {
+            HRGN old = paint_visible.rgn;
+
+            paint_visible.rgn          = visible;
+            paint_visible.hwnd         = vis_hwnd;
+            paint_visible.top          = top;
+            paint_visible.flags        = vis_flags;
+            paint_visible.serial       = serial;
+            paint_visible.child_serial = child_serial;
+            paint_visible.win_rect     = win_rect;
+            paint_visible.top_rect     = top_rect;
+            visible = old;
+        }
+        user_unlock();
+        if (visible) NtGdiDeleteObjectApp( visible );
+    }
 
     if (status) RtlSetLastWin32Error( RtlNtStatusToDosError(status) );
     return hrgn;

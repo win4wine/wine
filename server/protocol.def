@@ -2966,7 +2966,12 @@ enum coords_relative
     user_handle_t  child;         /* child to repaint (or window itself) */
     unsigned int   flags;         /* resulting update flags (see below) */
     data_size_t    total_size;    /* total size of the resulting region */
-    VARARG(region,rectangles);    /* list of rectangles for the region (in screen coords) */
+    unsigned int   vis_flags;     /* DCX flags of the visible region */
+    user_handle_t  top_win;       /* top window to clip against, 0 if there is no visible region */
+    struct rectangle top_rect;    /* top window visible rect with screen coords */
+    struct rectangle win_rect;    /* client rect in screen coords */
+    VARARG(region,rectangles,total_size); /* list of rectangles for the region (in screen coords) */
+    VARARG(visible,rectangles);   /* the child's visible region for painting its client area */
 @END
 #define UPDATE_NONCLIENT       0x001  /* get region for repainting non-client area */
 #define UPDATE_ERASE           0x002  /* get region for erasing client area */
@@ -2977,6 +2982,7 @@ enum coords_relative
 #define UPDATE_NOREGION        0x040  /* don't return a region, only the flags */
 #define UPDATE_DELAYED_ERASE   0x080  /* still needs erase after BeginPaint */
 #define UPDATE_CLIPCHILDREN    0x100  /* remove clipped children from the update region */
+#define UPDATE_VISIBLE         0x200  /* return the visible region too if the client area is to be painted */
 
 
 /* Update the z order of a window so that a given rectangle is fully visible */

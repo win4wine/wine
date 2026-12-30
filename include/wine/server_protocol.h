@@ -3970,8 +3970,13 @@ struct get_update_region_reply
     user_handle_t  child;
     unsigned int   flags;
     data_size_t    total_size;
-    /* VARARG(region,rectangles); */
-    char __pad_20[4];
+    unsigned int   vis_flags;
+    user_handle_t  top_win;
+    struct rectangle top_rect;
+    struct rectangle win_rect;
+    /* VARARG(region,rectangles,total_size); */
+    /* VARARG(visible,rectangles); */
+    char __pad_60[4];
 };
 #define UPDATE_NONCLIENT       0x001
 #define UPDATE_ERASE           0x002
@@ -3982,6 +3987,7 @@ struct get_update_region_reply
 #define UPDATE_NOREGION        0x040
 #define UPDATE_DELAYED_ERASE   0x080
 #define UPDATE_CLIPCHILDREN    0x100
+#define UPDATE_VISIBLE         0x200
 
 
 
@@ -7271,6 +7277,6 @@ union generic_reply
     struct get_shared_icon_reply get_shared_icon_reply;
 };
 
-#define SERVER_PROTOCOL_VERSION 999
+#define SERVER_PROTOCOL_VERSION 1000
 
 #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
