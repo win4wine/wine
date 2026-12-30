@@ -175,12 +175,8 @@ static DWORD get_mountmgr_drive_type( LPCWSTR root )
 }
 
 
-/***********************************************************************
- *           GetVolumeInformationW   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH GetVolumeInformationW( LPCWSTR root, LPWSTR label, DWORD label_len,
-                                                     DWORD *serial, DWORD *filename_len, DWORD *flags,
-                                                     LPWSTR fsname, DWORD fsname_len )
+static BOOL get_volume_information( const WCHAR *root, WCHAR *label, DWORD label_len, DWORD *serial,
+                                    DWORD *filename_len, DWORD *flags, WCHAR *fsname, DWORD fsname_len )
 {
     HANDLE handle;
     NTSTATUS status;
@@ -232,6 +228,74 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetVolumeInformationW( LPCWSTR root, LPWSTR label,
 done:
     RtlFreeUnicodeString( &nt_name );
     return ret;
+}
+
+/* Opening an optical drive asks the drive for its state, which can take 50 ms.
+ * The server does it, so every program waits. A folder window asks twice; the
+ * answer is remembered for half a second, or until the drives change. */
+static BOOL get_optical_volume_information( WCHAR drive, WCHAR *label, DWORD label_len, DWORD *serial,
+                                            DWORD *filename_len, DWORD *flags, WCHAR *fsname, DWORD fsname_len )
+{
+    static struct
+    {
+        WCHAR drive;
+        BOOL  ret;
+        DWORD error, serial, filename_len, flags;
+        LONG  changes;
+        ULONGLONG time;
+        WCHAR label[MAX_PATH + 1], fsname[MAX_PATH + 1];
+    } last;
+    static RTL_SRWLOCK lock = RTL_SRWLOCK_INIT;
+    const LONG *drive_changes = get_drive_changes();
+    WCHAR root[] = {drive & ~0x20,':','\\',0};
+    LONG changes = drive_changes ? ReadAcquire( drive_changes ) : 0;
+    DWORD error;
+    BOOL ret;
+
+    RtlAcquireSRWLockExclusive( &lock );
+    if (last.drive != root[0] || last.changes != changes || GetTickCount64() - last.time > 500)
+    {
+        last.label[0] = last.fsname[0] = 0;
+        last.serial = last.filename_len = last.flags = 0;
+        last.ret = get_volume_information( root, last.label, ARRAY_SIZE(last.label), &last.serial,
+                                           &last.filename_len, &last.flags, last.fsname, ARRAY_SIZE(last.fsname) );
+        last.error = GetLastError();
+        last.drive = root[0];
+        last.changes = changes;
+        last.time = GetTickCount64();
+    }
+    ret = last.ret;
+    error = last.error;
+    if (ret && ((label && wcslen( last.label ) >= label_len) || (fsname && wcslen( last.fsname ) >= fsname_len)))
+    {
+        ret = FALSE;
+        error = ERROR_BAD_LENGTH;
+    }
+    if (ret)
+    {
+        if (label) wcscpy( label, last.label );
+        if (fsname) wcscpy( fsname, last.fsname );
+        if (serial) *serial = last.serial;
+        if (filename_len) *filename_len = last.filename_len;
+        if (flags) *flags = last.flags;
+    }
+    RtlReleaseSRWLockExclusive( &lock );
+    if (!ret) SetLastError( error );
+    return ret;
+}
+
+/***********************************************************************
+ *           GetVolumeInformationW   (kernelbase.@)
+ */
+BOOL WINAPI DECLSPEC_HOTPATCH GetVolumeInformationW( LPCWSTR root, LPWSTR label, DWORD label_len,
+                                                     DWORD *serial, DWORD *filename_len, DWORD *flags,
+                                                     LPWSTR fsname, DWORD fsname_len )
+{
+    if (root && ((root[0] | 0x20) >= 'a' && (root[0] | 0x20) <= 'z') && root[1] == ':' && root[2] == '\\' &&
+        !root[3] && win4wine_external_shell() && get_mountmgr_drive_type( root ) == DRIVE_CDROM)
+        return get_optical_volume_information( root[0], label, label_len, serial, filename_len, flags,
+                                               fsname, fsname_len );
+    return get_volume_information( root, label, label_len, serial, filename_len, flags, fsname, fsname_len );
 }
 
 
