@@ -1087,6 +1087,18 @@ DWORD __cdecl svcctl_QueryServiceConfig2W( SC_RPC_HANDLE hService, DWORD level,
         service_unlock(service->service_entry);
         break;
 
+    case SERVICE_CONFIG_FAILURE_ACTIONS:
+        /* they are not stored: every service has none */
+        *needed = 0;
+        break;
+
+    case SERVICE_CONFIG_FAILURE_ACTIONS_FLAG:
+        *needed = sizeof(SERVICE_FAILURE_ACTIONS_FLAG);
+        if (size >= *needed)
+            ((SERVICE_FAILURE_ACTIONS_FLAG *)buffer)->fFailureActionsOnNonCrashFailures = FALSE;
+        else err = ERROR_INSUFFICIENT_BUFFER;
+        break;
+
     default:
         WINE_FIXME("level %lu not implemented\n", level);
         err = ERROR_INVALID_LEVEL;
