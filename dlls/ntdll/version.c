@@ -445,14 +445,14 @@ static BOOL get_win9x_registry_version( RTL_OSVERSIONINFOEXW *version )
  *
  * Parse the contents of the Version key.
  */
-static BOOL parse_win_version( HANDLE hkey )
+static BOOL parse_win_version( HANDLE hkey, const WCHAR *value )
 {
     UNICODE_STRING valueW;
     WCHAR *name, tmp[64];
     KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)tmp;
     DWORD i, count;
 
-    RtlInitUnicodeString( &valueW, L"Version" );
+    RtlInitUnicodeString( &valueW, value );
     if (NtQueryValueKey( hkey, &valueW, KeyValuePartialInformation, tmp, sizeof(tmp) - sizeof(WCHAR), &count ))
         return FALSE;
 
@@ -472,6 +472,33 @@ static BOOL parse_win_version( HANDLE hkey )
 }
 
 
+/* win4wine: Version is the shell's Windows, which its own programs expect. With
+ * one prefix for several shells, the user's programs are to find the same
+ * Windows in each of them, ProgramVersion. ShellPaths has the folders of the
+ * shell's programs, each with a semicolon after it. */
+static BOOL is_shell_program( HANDLE hkey, const WCHAR *image )
+{
+    static const WCHAR msiexec[] = L"\\msiexec.exe";
+    char buffer[4096 + sizeof(KEY_VALUE_PARTIAL_INFORMATION)];
+    KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
+    UNICODE_STRING valueW;
+    const WCHAR *p, *end;
+    SIZE_T len = wcslen( image );
+    DWORD count;
+
+    RtlInitUnicodeString( &valueW, L"ShellPaths" );
+    if (NtQueryValueKey( hkey, &valueW, KeyValuePartialInformation, buffer, sizeof(buffer) - sizeof(WCHAR), &count ))
+        return TRUE;
+    /* It installs the user's programs, whose packages ask for the version. */
+    if (len >= ARRAY_SIZE(msiexec) - 1 && !wcsicmp( image + len - (ARRAY_SIZE(msiexec) - 1), msiexec )) return FALSE;
+    p = (const WCHAR *)info->Data;
+    ((WCHAR *)info->Data)[info->DataLength / sizeof(WCHAR)] = 0;
+    for ( ; (end = wcschr( p, ';' )); p = end + 1)
+        if (end > p && len > end - p && !wcsnicmp( image, p, end - p ) && image[end - p] == '\\') return TRUE;
+    return FALSE;
+}
+
+
 /**********************************************************************
  *         version_init
  */
@@ -481,7 +508,7 @@ void version_init(void)
     UNICODE_STRING nameW;
     HANDLE root, hkey, config_key;
     BOOL got_win_ver = FALSE;
-    const WCHAR *p, *appname = NtCurrentTeb()->Peb->ProcessParameters->ImagePathName.Buffer;
+    const WCHAR *p, *image = NtCurrentTeb()->Peb->ProcessParameters->ImagePathName.Buffer, *appname = image;
     WCHAR appversion[MAX_PATH+20];
 
     NtQuerySystemInformation( SystemWineVersionInformation, wine_version, sizeof(wine_version), NULL );
@@ -511,14 +538,16 @@ void version_init(void)
     if (!NtOpenKey( &hkey, KEY_ALL_ACCESS, &attr ))
     {
         TRACE( "getting version from %s\n", debugstr_w(appversion) );
-        got_win_ver = parse_win_version( hkey );
+        got_win_ver = parse_win_version( hkey, L"Version" );
         NtClose( hkey );
     }
 
     if (!got_win_ver)
     {
         TRACE( "getting default version\n" );
-        got_win_ver = parse_win_version( config_key );
+        if (win4wine_external_shell() && !is_shell_program( config_key, image ))
+            got_win_ver = parse_win_version( config_key, L"ProgramVersion" );
+        if (!got_win_ver) got_win_ver = parse_win_version( config_key, L"Version" );
     }
     NtClose( config_key );
 
