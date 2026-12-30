@@ -5792,6 +5792,7 @@ static BOOL_ENTRY( MOUSEBUTTONSWAP, FALSE, MOUSE_KEY, "SwapMouseButtons" );
 static BOOL_ENTRY( POWEROFFACTIVE, FALSE, DESKTOP_KEY, "PowerOffActive" );
 static BOOL_ENTRY( SCREENREADER, FALSE, SCREENREADER_KEY, "On" );
 static BOOL_ENTRY( SCREENSAVEACTIVE, TRUE, DESKTOP_KEY, "ScreenSaveActive" );
+static BOOL_ENTRY( SCREENSAVESECURE, FALSE, DESKTOP_KEY, "ScreenSaverIsSecure" );
 static BOOL_ENTRY( SCREENSAVERRUNNING, FALSE, DESKTOP_KEY, "WINE_ScreenSaverRunning" ); /* FIXME - real value */
 static BOOL_ENTRY( SHOWSOUNDS, FALSE, SHOWSOUNDS_KEY, "On" );
 static BOOL_ENTRY( SNAPTODEFBUTTON, FALSE, MOUSE_KEY, "SnapToDefaultButton" );
@@ -6878,6 +6879,14 @@ BOOL WINAPI NtUserSystemParametersInfo( UINT action, UINT val, void *ptr, UINT w
         break;
     case SPI_GETDESKWALLPAPER:
         ret = get_entry( &entry_DESKWALLPAPER, val, ptr );
+        break;
+    /* win4wine: "On resume, display logon screen", which Windows 7's screen
+     * saver settings read and write. */
+    case SPI_GETSCREENSAVESECURE:
+        ret = get_entry( &entry_SCREENSAVESECURE, val, ptr );
+        break;
+    case SPI_SETSCREENSAVESECURE:
+        ret = set_entry( &entry_SCREENSAVESECURE, val, ptr, winini );
         break;
     case SPI_GETACTIVEWINDOWTRACKING:
         ret = get_entry( &entry_ACTIVEWINDOWTRACKING, val, ptr );
