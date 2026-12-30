@@ -1224,6 +1224,22 @@ static unsigned HLPFILE_HalfPointsScale(HLPFILE_PAGE* page, unsigned pts)
     return pts * page->file->scale - page->file->rounderr;
 }
 
+/* The tables of a help file have no lines, which richedit draws in gray
+ * unless the cell has borders: give it some in the color of the background. */
+static BOOL HLPFILE_RtfAddCellBorders(HLPFILE_PAGE* page, struct RtfData* rd)
+{
+    static const char   sides[] = "tlbr";
+    char                tmp[64];
+    int                 i;
+
+    for (i = 0; i < 4; i++)
+    {
+        sprintf(tmp, "\\clbrdr%c\\brdrs\\brdrw15\\brdrcf%u", sides[i], page->file->numFonts + 2);
+        if (!HLPFILE_RtfAddControl(rd, tmp)) return FALSE;
+    }
+    return TRUE;
+}
+
 /***********************************************************************
  *
  *           HLPFILE_BrowseParagraph
@@ -1311,6 +1327,7 @@ static BOOL HLPFILE_BrowseParagraph(HLPFILE_PAGE* page, struct RtfData* rd,
                            nc, ncol, GET_SHORT(format, nc*4),
                            GET_SHORT(format, nc*4+2));
                 pos += GET_SHORT(format, nc * 4) + GET_SHORT(format, nc * 4 + 2);
+                if (!HLPFILE_RtfAddCellBorders(page, rd)) goto done;
                 sprintf(tmp, "\\cellx%d",
                         MulDiv(HLPFILE_HalfPointsScale(page, pos), table_width, 32767));
                 if (!HLPFILE_RtfAddControl(rd, tmp)) goto done;
@@ -1320,8 +1337,11 @@ static BOOL HLPFILE_BrowseParagraph(HLPFILE_PAGE* page, struct RtfData* rd,
         {
             WINE_TRACE("column(0/%d) gap=%d width=%d\n",
                        ncol, GET_SHORT(format, 0), GET_SHORT(format, 2));
-            sprintf(tmp, "\\trleft%d\\cellx%d ",
-                    MulDiv(HLPFILE_HalfPointsScale(page, GET_SHORT(format, 2)), table_width, 32767) - 1,
+            sprintf(tmp, "\\trleft%d",
+                    MulDiv(HLPFILE_HalfPointsScale(page, GET_SHORT(format, 2)), table_width, 32767) - 1);
+            if (!HLPFILE_RtfAddControl(rd, tmp)) goto done;
+            if (!HLPFILE_RtfAddCellBorders(page, rd)) goto done;
+            sprintf(tmp, "\\cellx%d ",
                     MulDiv(HLPFILE_HalfPointsScale(page, GET_SHORT(format, 0)), table_width, 32767));
             if (!HLPFILE_RtfAddControl(rd, tmp)) goto done;
         }
@@ -1794,6 +1814,10 @@ BOOL    HLPFILE_BrowsePage(HLPFILE_PAGE* page, struct RtfData* rd,
                 GetBValue(hlpfile->fonts[index].color));
         if (!HLPFILE_RtfAddControl(rd, tmp)) return FALSE;
     }
+    /* after the fonts' colors, for the borders of tables */
+    sprintf(tmp, "\\red%d\\green%d\\blue%d;", GetRValue(rd->background),
+            GetGValue(rd->background), GetBValue(rd->background));
+    if (!HLPFILE_RtfAddControl(rd, tmp)) return FALSE;
     if (!HLPFILE_RtfAddControl(rd, "}")) return FALSE;
 
     do
@@ -1948,6 +1972,15 @@ static BOOL HLPFILE_ReadFont(HLPFILE* hlpfile)
             WINE_FIXME("Too high face ref (%u/%u)\n", idx, face_num);
             strcpy(hlpfile->fonts[i].LogFont.lfFaceName, "Helv");
         }
+        if (idx < min(face_num, hlpfile->numCharsets))
+        {
+            const char *p = hlpfile->fonts[i].LogFont.lfFaceName;
+
+            while (*p > 0) p++;
+            /* a name that is not ASCII cannot be of a Latin font */
+            if (hlpfile->charsets[idx] != ANSI_CHARSET || !*p)
+                hlpfile->fonts[i].LogFont.lfCharSet = hlpfile->charsets[idx];
+        }
         hlpfile->fonts[i].hFont = 0;
         hlpfile->fonts[i].color = RGB(ref[dscr_offset + i * 11 + 5],
                                       ref[dscr_offset + i * 11 + 6],
@@ -2008,6 +2041,7 @@ static BOOL HLPFILE_SystemCommands(HLPFILE* hlpfile)
     HLPFILE_MACRO *macro, **m;
     LPSTR p;
     unsigned short magic, minor, major, flags;
+    unsigned i;
 
     hlpfile->lpszTitle = NULL;
 
@@ -2051,6 +2085,8 @@ static BOOL HLPFILE_SystemCommands(HLPFILE* hlpfile)
     hlpfile->version = minor;
     hlpfile->flags = flags;
     hlpfile->charset = DEFAULT_CHARSET;
+    hlpfile->charsets = NULL;
+    hlpfile->numCharsets = 0;
 
     if (hlpfile->version <= 16)
     {
@@ -2149,7 +2185,17 @@ static BOOL HLPFILE_SystemCommands(HLPFILE* hlpfile)
             WINE_WARN("Citation: %s\n", debugstr_a((char *)ptr + 4));
             break;
         case 11:
-            hlpfile->charset = ptr[4];
+            /* one for each face name of |FONT; the file's own is the first
+             * that is not of a Latin or a symbol font */
+            hlpfile->charsets = ptr + 4;
+            hlpfile->numCharsets = GET_USHORT(ptr, 2);
+            hlpfile->charset = hlpfile->numCharsets ? ptr[4] : DEFAULT_CHARSET;
+            for (i = 0; i < hlpfile->numCharsets; i++)
+            {
+                if (ptr[4 + i] == ANSI_CHARSET || ptr[4 + i] == SYMBOL_CHARSET) continue;
+                hlpfile->charset = ptr[4 + i];
+                break;
+            }
             WINE_TRACE("Charset: %d\n", hlpfile->charset);
             break;
 	default:

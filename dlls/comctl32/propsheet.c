@@ -3764,6 +3764,19 @@ static LRESULT PROPSHEET_Paint(HWND hwnd, HDC hdcParam)
     return 0;
 }
 
+/* The topics of the sheet's own buttons in windows.hlp. The one of the Apply
+ * button has no name in the SDK. */
+#define IDH_APPLY 28447
+
+static const DWORD button_topics[] =
+{
+    IDOK, IDH_OK,
+    IDCANCEL, IDH_CANCEL,
+    IDHELP, IDH_HELP,
+    IDC_APPLY_BUTTON, IDH_APPLY,
+    0, 0
+};
+
 /******************************************************************************
  *            PROPSHEET_DialogProc
  */
@@ -3916,6 +3929,14 @@ PROPSHEET_DialogProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     case WM_CLOSE:
       PROPSHEET_Cancel(hwnd, 1);
       return FALSE; /* let DefDlgProc post us WM_COMMAND/IDCANCEL */
+
+    case WM_HELP:
+      WinHelpW(((HELPINFO *)lParam)->hItemHandle, NULL, HELP_WM_HELP, (ULONG_PTR)button_topics);
+      return TRUE;
+
+    case WM_CONTEXTMENU:
+      WinHelpW((HWND)wParam, NULL, HELP_CONTEXTMENU, (ULONG_PTR)button_topics);
+      return TRUE;
 
     case WM_COMMAND:
       if (!PROPSHEET_DoCommand(hwnd, LOWORD(wParam)))

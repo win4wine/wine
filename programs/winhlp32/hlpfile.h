@@ -122,6 +122,8 @@ typedef struct tagHlpFileFile
     unsigned short              version;
     unsigned short              flags;
     unsigned short              charset;
+    const BYTE*                 charsets;       /* of the face names, while the file is read */
+    unsigned                    numCharsets;
     unsigned short              tbsize;     /* topic block size */
     unsigned short              dsize;      /* decompress size */
     BOOL                        compressed;
@@ -196,6 +198,7 @@ struct RtfData {
     HLPFILE_LINK*first_link;
     HLPFILE_LINK*current_link;
     BOOL        force_color;
+    COLORREF    background;     /* set by the caller of HLPFILE_BrowsePage */
     unsigned    relative;       /* offset within page to lookup for */
     unsigned    char_pos_rel;   /* char_pos correspondinf to relative */
 };

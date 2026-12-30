@@ -39,3 +39,4 @@
 #define IDS_STRING_HELP         808
 #define IDS_STRING_TRYAGAIN     809
 #define IDS_STRING_CONTINUE     810
+#define IDS_WHATS_THIS          811

@@ -116,6 +116,7 @@ static void WINHELP_SetupText(HWND hTextWnd, WINHELP_WINDOW* win, ULONG relative
         POINT           pt;
 
 
+        rd.background = win->info->sr_color;
         if (HLPFILE_BrowsePage(win->page, &rd, win->font_scale, relative))
         {
             rd.where = rd.data;
@@ -204,14 +205,18 @@ static INT WINHELP_MessageBoxIDS_s(UINT ids_text, LPCSTR str, UINT ids_title, WO
 
 /***********************************************************************
  *
- *           WINHELP_LookupHelpFile
+ *           WINHELP_FindHelpFile
  */
-HLPFILE* WINHELP_LookupHelpFile(LPCSTR lpszFile)
+static BOOL WINHELP_FindHelpFile(LPCSTR lpszFile, char szFullName[MAX_PATH])
 {
-    HLPFILE*        hlpfile;
-    char szFullName[MAX_PATH];
     char szAddPath[MAX_PATH];
     char *p;
+    UINT len;
+
+    /* The Windows help directory, without a window that shows a file */
+    len = GetWindowsDirectoryA(szAddPath, sizeof(szAddPath));
+    if (len && len < sizeof(szAddPath) - 5) strcat(szAddPath, "\\help");
+    else szAddPath[0] = 0;
 
     /*
      * NOTE: This is needed by popup windows only.
@@ -227,8 +232,36 @@ HLPFILE* WINHELP_LookupHelpFile(LPCSTR lpszFile)
     /*
      * FIXME: Should we swap conditions?
      */
-    if (!SearchPathA(NULL, lpszFile, ".hlp", MAX_PATH, szFullName, NULL) &&
-        !SearchPathA(szAddPath, lpszFile, ".hlp", MAX_PATH, szFullName, NULL))
+    return SearchPathA(NULL, lpszFile, ".hlp", MAX_PATH, szFullName, NULL) ||
+           SearchPathA(szAddPath, lpszFile, ".hlp", MAX_PATH, szFullName, NULL);
+}
+
+/***********************************************************************
+ *
+ *           WINHELP_LookupPopupFile
+ *
+ * Without the file, the pop-up of a control does not appear: the user asked
+ * for no file by name.
+ */
+HLPFILE* WINHELP_LookupPopupFile(LPCSTR lpszFile)
+{
+    char szFullName[MAX_PATH];
+
+    if (WINHELP_FindHelpFile(lpszFile, szFullName)) return HLPFILE_ReadHlpFile(szFullName);
+    WINE_WARN("%s not found\n", debugstr_a(lpszFile));
+    return NULL;
+}
+
+/***********************************************************************
+ *
+ *           WINHELP_LookupHelpFile
+ */
+HLPFILE* WINHELP_LookupHelpFile(LPCSTR lpszFile)
+{
+    HLPFILE*        hlpfile;
+    char szFullName[MAX_PATH];
+
+    if (!WINHELP_FindHelpFile(lpszFile, szFullName))
     {
         if (WINHELP_MessageBoxIDS_s(STID_FILE_NOT_FOUND_s, lpszFile, STID_WHERROR,
                                     MB_YESNO|MB_ICONQUESTION) != IDYES)
@@ -293,6 +326,8 @@ HLPFILE_WINDOWINFO*     WINHELP_GetWindowInfo(HLPFILE* hlpfile, LPCSTR name)
  *
  *
  */
+#define POPUP_COLOR RGB(255, 255, 238)
+
 HLPFILE_WINDOWINFO* WINHELP_GetPopupWindowInfo(HLPFILE* hlpfile, WINHELP_WINDOW* parent, LPARAM mouse)
 {
     static      HLPFILE_WINDOWINFO      wi;
@@ -314,13 +349,13 @@ HLPFILE_WINDOWINFO* WINHELP_GetPopupWindowInfo(HLPFILE* hlpfile, WINHELP_WINDOW*
     wi.origin.x  = max(wi.origin.x, 0);
 
     wi.style = SW_SHOW;
-    wi.win_style = WS_POPUP | WS_BORDER;
+    wi.win_style = WS_POPUP;
     if (hlpfile->has_popup_color)
         wi.sr_color = hlpfile->popup_color;
     else if (parent->page && parent->page->file->has_popup_color)
         wi.sr_color = parent->page->file->popup_color;
     else
-        wi.sr_color = parent->info->sr_color;
+        wi.sr_color = POPUP_COLOR;
     wi.nsr_color = 0xFFFFFF;
 
     return &wi;
@@ -341,6 +376,11 @@ static BOOL WINHELP_HasWorkingWindow(void)
     if (!Globals.active_win) return FALSE;
     if (Globals.active_win->next || Globals.win_list != Globals.active_win) return TRUE;
     return Globals.active_win->page != NULL && Globals.active_win->page->file != NULL;
+}
+
+static BOOL WINHELP_IsPopup(const WINHELP_WINDOW* win)
+{
+    return (win->info->win_style & WS_POPUP) && lstrcmpiA(win->info->name, "main");
 }
 
 /******************************************************************
@@ -402,6 +442,12 @@ static LRESULT  WINHELP_HandleCommand(HWND hSrcWnd, LPARAM lParam)
             {
                 MACRO_PopupContext(ptr, wh->data);
             }
+            if (!Globals.active_popup && !WINHELP_HasWorkingWindow()) MACRO_Exit();
+            break;
+        case HELP_SETPOPUP_POS:
+            Globals.popup_pos.x = (short)LOWORD(wh->data);
+            Globals.popup_pos.y = (short)HIWORD(wh->data);
+            Globals.has_popup_pos = TRUE;
             break;
         /* case HELP_FORCEFILE:*/
         /* case HELP_CONTEXTMENU: */
@@ -414,7 +460,6 @@ static LRESULT  WINHELP_HandleCommand(HWND hSrcWnd, LPARAM lParam)
             }
             break;
         /* case HELP_WM_HELP: */
-        /* case HELP_SETPOPUP_POS: */
         /* case HELP_KEY: */
         /* case HELP_COMMAND: */
         /* case HELP_PARTIALKEY: */
@@ -437,6 +482,20 @@ void            WINHELP_LayoutMainWindow(WINHELP_WINDOW* win)
     HWND        hTextWnd = GetDlgItem(win->hMainWnd, CTL_ID_TEXT);
 
     GetClientRect(win->hMainWnd, &rect);
+
+    if (WINHELP_IsPopup(win))
+    {
+        rect.left   += POPUP_FRAME + POPUP_TEXT_LEFT;
+        rect.top    += POPUP_FRAME + POPUP_TEXT_TOP;
+        rect.right  -= POPUP_FRAME + POPUP_TEXT_RIGHT + POPUP_SHADOW;
+        rect.bottom -= POPUP_FRAME + POPUP_TEXT_BOTTOM + POPUP_SHADOW;
+        SetWindowPos(hTextWnd, HWND_TOP, rect.left, rect.top - win->text_shift,
+                     max(rect.right - rect.left, 0),
+                     max(rect.bottom - rect.top, 0) + win->text_shift + win->text_end, 0);
+        SetWindowRgn(hTextWnd, CreateRectRgn(0, win->text_shift, rect.right + POPUP_TEXT_RIGHT - rect.left,
+                                             rect.bottom - rect.top + win->text_shift), TRUE);
+        return;
+    }
 
     /* Update button box and text Window */
     SetWindowPos(hButtonBoxWnd, HWND_TOP,
@@ -691,6 +750,222 @@ static LRESULT CALLBACK WINHELP_RicheditWndProc(HWND hWnd, UINT msg,
 
 /***********************************************************************
  *
+ *           WINHELP_GetEmptyEnd
+ *
+ * The height of the empty paragraph that follows a table at the end of the
+ * text, which is HEIGHT high.
+ */
+static int WINHELP_GetEmptyEnd(HWND hTextWnd, int height)
+{
+    int         start = SendMessageW(hTextWnd, EM_LINEINDEX, SendMessageW(hTextWnd, EM_GETLINECOUNT, 0, 0) - 1, 0);
+    POINTL      first, last;
+
+    if (start <= 0 || SendMessageW(hTextWnd, EM_LINELENGTH, start, 0)) return 0;
+    SendMessageW(hTextWnd, EM_POSFROMCHAR, (WPARAM)&first, 0);
+    SendMessageW(hTextWnd, EM_POSFROMCHAR, (WPARAM)&last, start);
+    return max(0, height - (last.y - min(first.y, 0)));
+}
+
+/* The pop-up of a control or a macro, which no help window has to be open for */
+static HLPFILE_WINDOWINFO context_popup;
+
+/***********************************************************************
+ *
+ *           WINHELP_GetTextWidth
+ *
+ * The end of the longest line of a pop-up's text, from the left of its window.
+ */
+static int WINHELP_GetTextWidth(HWND hTextWnd)
+{
+    int         line, count = SendMessageW(hTextWnd, EM_GETLINECOUNT, 0, 0), ret = 0;
+    CHARFORMATW font;
+    POINTL      pt;
+    HDC         hdc = GetDC(0);
+
+    font.cbSize = sizeof(font);
+    for (line = 0; line < count; line++)
+    {
+        int             start = SendMessageW(hTextWnd, EM_LINEINDEX, line, 0);
+        CHARRANGE       last;
+        WCHAR           ch[4];
+        int             width = 0;
+
+        last.cpMax = start + SendMessageW(hTextWnd, EM_LINELENGTH, start, 0);
+        last.cpMin = last.cpMax - 1;
+        if (last.cpMin < start) continue;
+        SendMessageW(hTextWnd, EM_EXSETSEL, 0, (LPARAM)&last);
+        SendMessageW(hTextWnd, EM_POSFROMCHAR, (WPARAM)&pt, last.cpMin);
+        ch[0] = 0;
+        SendMessageW(hTextWnd, EM_GETSELTEXT, 0, (LPARAM)ch);
+        if (ch[0] > ' ')
+        {
+            HFONT       hFont, old;
+
+            SendMessageW(hTextWnd, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)&font);
+            hFont = CreateFontW(-MulDiv(font.yHeight, GetDeviceCaps(hdc, LOGPIXELSY), 1440), 0, 0, 0,
+                                (font.dwEffects & CFE_BOLD) ? FW_BOLD : FW_NORMAL, 0, 0, 0, font.bCharSet,
+                                0, 0, 0, font.bPitchAndFamily, font.szFaceName);
+            old = SelectObject(hdc, hFont);
+            GetCharWidth32W(hdc, ch[0], ch[0], &width);
+            SelectObject(hdc, old);
+            DeleteObject(hFont);
+        }
+        ret = max(ret, pt.x + width);
+    }
+    ReleaseDC(0, hdc);
+    memset(&pt, 0, sizeof(pt));
+    MapWindowPoints(hTextWnd, GetParent(hTextWnd), (POINT *)&pt, 1);
+    SendMessageW(hTextWnd, EM_SETSEL, 0, 0);
+    return ret + pt.x;
+}
+
+/***********************************************************************
+ *
+ *           WINHELP_PlaceContextPopup
+ *
+ * Windows XP makes the pop-up wider when its text is long, but not wider than
+ * its longest line needs (measured at 96 DPI, the same at 800x600 and
+ * 1024x768). Its top is at the given point, two thirds of it at the point's
+ * left; without one, it is centered below the pointer. It stays on the screen.
+ */
+static void WINHELP_PlaceContextPopup(WINHELP_WINDOW* win, HWND hTextWnd)
+{
+    static const struct { int width, max_height; } sizes[] = {{283, 80}, {320, 220}, {430, 0}};
+    MONITORINFO info;
+    unsigned int i;
+    RECT rect;
+    POINT pt;
+    BOOL has_pos;
+    HDC hdc;
+    int dpi;
+
+    if (!(has_pos = Globals.has_popup_pos)) GetCursorPos(&pt);
+    else pt = Globals.popup_pos;
+    Globals.has_popup_pos = FALSE;
+
+    hdc = GetDC(0);
+    dpi = GetDeviceCaps(hdc, LOGPIXELSX);
+    ReleaseDC(0, hdc);
+
+    for (i = 0; i < ARRAY_SIZE(sizes); i++)
+    {
+        /* high enough for the text: a scroll bar would take some of the width */
+        SetWindowPos(win->hMainWnd, 0, 0, 0, MulDiv(sizes[i].width, dpi, 96) + POPUP_SHADOW, 10000,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(hTextWnd, EM_REQUESTRESIZE, 0, 0);
+        GetWindowRect(win->hMainWnd, &rect);
+        if (rect.bottom - rect.top - POPUP_SHADOW <= MulDiv(sizes[i].max_height, dpi, 96)) break;
+    }
+    OffsetRect(&rect, -rect.left, -rect.top);
+    if (i < ARRAY_SIZE(sizes) - 1)
+    {
+        /* what is at the right of the text in Windows, with the frame */
+        rect.right = min(rect.right, WINHELP_GetTextWidth(hTextWnd) + MulDiv(2, dpi, 96) + POPUP_SHADOW);
+        SetWindowPos(win->hMainWnd, 0, 0, 0, rect.right, rect.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    info.cbSize = sizeof(info);
+    GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &info);
+    if (has_pos) pt.x -= (rect.right - POPUP_SHADOW) * 2 / 3;
+    else
+    {
+        pt.x -= rect.right / 2;
+        pt.y += MulDiv(10, dpi, 96);
+    }
+    pt.x = max(min(pt.x, info.rcMonitor.right - rect.right - 2), info.rcMonitor.left + 2);
+    pt.y = max(min(pt.y, info.rcMonitor.bottom - rect.bottom - 2), info.rcMonitor.top + 2);
+    SetWindowPos(win->hMainWnd, 0, pt.x, pt.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+/***********************************************************************
+ *
+ *           WINHELP_ShiftPopupText
+ *
+ * Richedit leaves the space that the line spacing adds above a line, and
+ * Windows Help below it: move the first line up by as much, over the space
+ * before its paragraph.
+ */
+static void WINHELP_ShiftPopupText(WINHELP_WINDOW* win, HWND hTextWnd)
+{
+    CHARRANGE   start = {0, 0};
+    PARAFORMAT2 para;
+    CHARFORMATW font;
+    HDC         hdc;
+    int         twips;
+
+    SendMessageW(hTextWnd, EM_EXSETSEL, 0, (LPARAM)&start);
+    para.cbSize = sizeof(para);
+    font.cbSize = sizeof(font);
+    SendMessageW(hTextWnd, EM_GETPARAFORMAT, 0, (LPARAM)&para);
+    SendMessageW(hTextWnd, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)&font);
+    if (para.bLineSpacingRule != 3) return;
+    twips = max(0, min(para.dyLineSpacing - font.yHeight, para.dySpaceBefore));
+
+    hdc = GetDC(0);
+    win->text_shift = MulDiv(twips, GetDeviceCaps(hdc, LOGPIXELSY), 1440);
+    ReleaseDC(0, hdc);
+}
+
+/***********************************************************************
+ *
+ *           WINHELP_ShapePopup
+ *
+ * The shadow is a pattern of black dots, with what is below between them.
+ */
+static void WINHELP_ShapePopup(WINHELP_WINDOW* win)
+{
+    int         x, y, width, height, count = 0;
+    RGNDATA*    data;
+    RECT        rect, *dot;
+    HRGN        rgn;
+
+    GetClientRect(win->hMainWnd, &rect);
+    width = rect.right - POPUP_SHADOW;
+    height = rect.bottom - POPUP_SHADOW;
+    data = malloc(sizeof(data->rdh) + (rect.right + rect.bottom) * POPUP_SHADOW * sizeof(RECT));
+    if (!data) return;
+
+    dot = (RECT *)data->Buffer;
+    SetRect(&dot[count++], 0, 0, width, height);
+    for (y = POPUP_SHADOW; y < rect.bottom; y++)
+    {
+        x = y < height ? width : POPUP_SHADOW;
+        for (x += (x + y) & 1; x < rect.right; x += 2) SetRect(&dot[count++], x, y, x + 1, y + 1);
+    }
+
+    data->rdh.dwSize   = sizeof(data->rdh);
+    data->rdh.iType    = RDH_RECTANGLES;
+    data->rdh.nCount   = count;
+    data->rdh.nRgnSize = count * sizeof(RECT);
+    SetRect(&data->rdh.rcBound, 0, 0, rect.right, rect.bottom);
+    rgn = ExtCreateRegion(NULL, sizeof(data->rdh) + data->rdh.nRgnSize, data);
+    free(data);
+    if (rgn && !SetWindowRgn(win->hMainWnd, rgn, FALSE)) DeleteObject(rgn);
+}
+
+/***********************************************************************
+ *
+ *           WINHELP_ErasePopup
+ */
+static void WINHELP_ErasePopup(WINHELP_WINDOW* win, HDC hdc)
+{
+    RECT        rect;
+    HBRUSH      brush;
+
+    GetClientRect(win->hMainWnd, &rect);
+    FillRect(hdc, &rect, GetStockObject(BLACK_BRUSH));
+    rect.right -= POPUP_SHADOW;
+    rect.bottom -= POPUP_SHADOW;
+    InflateRect(&rect, -1, -1);
+    FillRect(hdc, &rect, GetStockObject(LTGRAY_BRUSH));
+    InflateRect(&rect, -1, -1);
+    brush = CreateSolidBrush(win->info->sr_color);
+    FillRect(hdc, &rect, brush);
+    DeleteObject(brush);
+}
+
+/***********************************************************************
+ *
  *           WINHELP_CreateHelpWindow
  */
 BOOL WINHELP_CreateHelpWindow(WINHELP_WNDPAGE* wpage, int nCmdShow, BOOL remember)
@@ -852,13 +1127,17 @@ BOOL WINHELP_CreateHelpWindow(WINHELP_WNDPAGE* wpage, int nCmdShow, BOOL remembe
         DWORD   mask = SendMessageW(hTextWnd, EM_GETEVENTMASK, 0, 0);
 
         win->font_scale = Globals.active_win->font_scale;
+        ShowScrollBar(hTextWnd, SB_BOTH, FALSE);
         WINHELP_SetupText(hTextWnd, win, wpage->relative);
+        WINHELP_ShiftPopupText(win, hTextWnd);
 
-        /* we need the window to be shown for richedit to compute the size */
-        ShowWindow(win->hMainWnd, nCmdShow);
         SendMessageW(hTextWnd, EM_SETEVENTMASK, 0, mask | ENM_REQUESTRESIZE);
         SendMessageW(hTextWnd, EM_REQUESTRESIZE, 0, 0);
+        if (wpage->wininfo == &context_popup) WINHELP_PlaceContextPopup(win, hTextWnd);
         SendMessageW(hTextWnd, EM_SETEVENTMASK, 0, mask);
+        WINHELP_ShapePopup(win);
+        ShowWindow(win->hMainWnd, nCmdShow);
+        SetForegroundWindow(win->hMainWnd);
     }
     else
     {
@@ -884,6 +1163,39 @@ BOOL WINHELP_OpenHelpWindow(HLPFILE_PAGE* (*lookup)(HLPFILE*, LONG, ULONG*),
     if (wpage.page) wpage.page->file->wRefCount++;
     wpage.wininfo = wi;
     return WINHELP_CreateHelpWindow(&wpage, nCmdShow, TRUE);
+}
+
+/******************************************************************
+ *             WINHELP_OpenContextPopup
+ * Shows a page in a pop-up, at the position of HELP_SETPOPUP_POS or else at
+ * the pointer.
+ */
+BOOL WINHELP_OpenContextPopup(HLPFILE_PAGE* (*lookup)(HLPFILE*, LONG, ULONG*),
+                              HLPFILE* hlpfile, LONG val)
+{
+    WINHELP_WNDPAGE     wpage;
+    WINHELP_WINDOW*     popup = Globals.active_popup;
+
+    if (!(wpage.page = lookup(hlpfile, val, &wpage.relative)))
+    {
+        Globals.has_popup_pos = FALSE;
+        return FALSE;
+    }
+    wpage.page->file->wRefCount++;
+
+    if (popup)
+    {
+        Globals.active_popup = NULL;
+        WINHELP_ReleaseWindow(popup);
+    }
+    context_popup.style = SW_SHOW;
+    context_popup.win_style = WS_POPUP;
+    context_popup.origin.x = context_popup.origin.y = 0;
+    context_popup.size.cx = context_popup.size.cy = 100;
+    context_popup.sr_color = hlpfile->has_popup_color ? hlpfile->popup_color : POPUP_COLOR;
+    context_popup.nsr_color = 0xFFFFFF;
+    wpage.wininfo = &context_popup;
+    return WINHELP_CreateHelpWindow(&wpage, SW_SHOWNORMAL, FALSE);
 }
 
 /******************************************************************
@@ -944,16 +1256,35 @@ static BOOL WINHELP_HandleTextMouse(WINHELP_WINDOW* win, UINT msg, LPARAM lParam
 
 /***********************************************************************
  *
+ *           WINHELP_ClosePopup
+ *
+ * Also ends the program when the pop-up was all that it showed. A link of
+ * the pop-up may have opened another one in its place.
+ */
+static void WINHELP_ClosePopup(WINHELP_WINDOW* popup)
+{
+    if (Globals.active_popup == popup) Globals.active_popup = NULL;
+    WINHELP_ReleaseWindow(popup);
+    if (!Globals.active_popup && !WINHELP_HasWorkingWindow()) MACRO_Exit();
+}
+
+/***********************************************************************
+ *
  *           WINHELP_CheckPopup
  */
 static BOOL WINHELP_CheckPopup(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* lret)
 {
     WINHELP_WINDOW*     popup;
 
-    if (!Globals.active_popup) return FALSE;
+    if (!(popup = Globals.active_popup)) return FALSE;
 
     switch (msg)
     {
+    case WM_KEYDOWN:
+        if (wParam != VK_ESCAPE) break;
+        WINHELP_ClosePopup(popup);
+        if (lret) *lret = 0;
+        return TRUE;
     case WM_NOTIFY:
         {
             MSGFILTER*  msgf = (MSGFILTER*)lParam;
@@ -981,9 +1312,7 @@ static BOOL WINHELP_CheckPopup(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam
     case WM_NCLBUTTONDOWN:
     case WM_NCMBUTTONDOWN:
     case WM_NCRBUTTONDOWN:
-        popup = Globals.active_popup;
-        Globals.active_popup = NULL;
-        WINHELP_ReleaseWindow(popup);
+        WINHELP_ClosePopup(popup);
         if (lret) *lret = 1;
         return TRUE;
     }
@@ -1333,6 +1662,12 @@ static LRESULT CALLBACK WINHELP_MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, 
         win->hMainWnd = hWnd;
         break;
 
+    case WM_ERASEBKGND:
+        win = (WINHELP_WINDOW*) GetWindowLongPtrW(hWnd, 0);
+        if (!WINHELP_IsPopup(win)) break;
+        WINHELP_ErasePopup(win, (HDC)wParam);
+        return 1;
+
     case WM_WINDOWPOSCHANGED:
         WINHELP_LayoutMainWindow((WINHELP_WINDOW*) GetWindowLongPtrW(hWnd, 0));
         break;
@@ -1447,7 +1782,7 @@ static LRESULT CALLBACK WINHELP_MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, 
     case WM_NOTIFY:
         if (wParam == CTL_ID_TEXT)
         {
-            RECT        rc;
+            RECT        rc, popup_rect;
 
             switch (((NMHDR*)lParam)->code)
             {
@@ -1503,8 +1838,18 @@ static LRESULT CALLBACK WINHELP_MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, 
             case EN_REQUESTRESIZE:
                 rc = ((REQRESIZE*)lParam)->rc;
                 win = (WINHELP_WINDOW*) GetWindowLongPtrW(hWnd, 0);
-                AdjustWindowRect(&rc, GetWindowLongW(win->hMainWnd, GWL_STYLE),
-                                 FALSE);
+                if (WINHELP_IsPopup(win))
+                {
+                    win->text_end = WINHELP_GetEmptyEnd(((NMHDR*)lParam)->hwndFrom, rc.bottom);
+                    rc.bottom -= win->text_end;
+
+                    /* keep the width: the text is wrapped to it */
+                    GetWindowRect(win->hMainWnd, &popup_rect);
+                    rc.right = rc.left + popup_rect.right - popup_rect.left;
+                    rc.bottom += 2 * POPUP_FRAME + POPUP_TEXT_TOP + POPUP_TEXT_BOTTOM + POPUP_SHADOW - win->text_shift;
+                }
+                else
+                    AdjustWindowRect(&rc, GetWindowLongW(win->hMainWnd, GWL_STYLE), FALSE);
                 SetWindowPos(win->hMainWnd, HWND_TOP, 0, 0,
                              rc.right - rc.left, rc.bottom - rc.top,
                              SWP_NOMOVE | SWP_NOZORDER);

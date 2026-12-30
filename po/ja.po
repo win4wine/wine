@@ -13066,6 +13066,10 @@ msgstr "無視(&I)"
 msgid "&Try Again"
 msgstr "再試行(&T)"
 
+#: dlls/user32/user32.rc:85
+msgid "&What's This?"
+msgstr "ヘルプ(&W)"
+
 #: dlls/user32/user32.rc:98 dlls/user32/user32.rc:83
 msgid "&Continue"
 msgstr "続ける(&C)"

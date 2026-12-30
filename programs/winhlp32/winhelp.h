@@ -25,8 +25,13 @@
 
 #define INTERNAL_BORDER_WIDTH   5
 #define POPUP_YDISTANCE         20
-#define SHADOW_DX               10
-#define SHADOW_DY               10
+/* A pop-up: its frame, the text in it and the shadow at its right and bottom */
+#define POPUP_FRAME             2
+#define POPUP_TEXT_LEFT         9
+#define POPUP_TEXT_TOP          0
+#define POPUP_TEXT_RIGHT        (-5)    /* the right indent of the text covers the frame */
+#define POPUP_TEXT_BOTTOM       11
+#define POPUP_SHADOW            6
 #define BUTTON_CX               6
 #define BUTTON_CY               6
 
@@ -90,6 +95,8 @@ typedef struct tagWinHelp
     HLPFILE_WINDOWINFO* info;
 
     WINHELP_PAGESET     back;
+    int                 text_shift; /* pixels of the first line that a pop-up hides */
+    int                 text_end;   /* pixels at the end of the text that a pop-up hides */
     unsigned            font_scale; /* 0 = small, 1 = normal, 2 = large */
 
     struct tagWinHelp*  next;
@@ -137,6 +144,8 @@ typedef struct
     WINHELP_DLL*        dlls;
     WINHELP_PAGESET     history;
     HFONT               hButtonFont;
+    POINT               popup_pos;
+    BOOL                has_popup_pos;
 } WINHELP_GLOBALS;
 
 extern const struct winhelp_callbacks
@@ -165,10 +174,12 @@ extern WINHELP_GLOBALS Globals;
 BOOL WINHELP_CreateHelpWindow(WINHELP_WNDPAGE*, int, BOOL);
 BOOL WINHELP_OpenHelpWindow(HLPFILE_PAGE* (*)(HLPFILE*, LONG, ULONG*),
                             HLPFILE*, LONG, HLPFILE_WINDOWINFO*, int);
+BOOL WINHELP_OpenContextPopup(HLPFILE_PAGE* (*)(HLPFILE*, LONG, ULONG*), HLPFILE*, LONG);
 BOOL WINHELP_GetOpenFileName(LPSTR, int);
 BOOL WINHELP_CreateIndexWindow(BOOL);
 void WINHELP_DeleteBackSet(WINHELP_WINDOW*);
 HLPFILE* WINHELP_LookupHelpFile(LPCSTR lpszFile);
+HLPFILE* WINHELP_LookupPopupFile(LPCSTR lpszFile);
 HLPFILE_WINDOWINFO* WINHELP_GetWindowInfo(HLPFILE* hlpfile, LPCSTR name);
 HLPFILE_WINDOWINFO* WINHELP_GetPopupWindowInfo(HLPFILE* hlpfile, WINHELP_WINDOW* parent, LPARAM mouse);
 void WINHELP_LayoutMainWindow(WINHELP_WINDOW* win);

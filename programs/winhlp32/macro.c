@@ -27,6 +27,7 @@
 #include "windows.h"
 #include "commdlg.h"
 #include "shellapi.h"
+#include <winuser.rh>
 #include "winhelp.h"
 
 #include "wine/debug.h"
@@ -669,33 +670,41 @@ static void CALLBACK MACRO_NoShow(void)
     WINE_FIXME("()\n");
 }
 
+/* The file of a pop-up: the current one without a name. */
+static HLPFILE* MACRO_PopupFile(LPCSTR str)
+{
+    WINHELP_WINDOW*     win;
+
+    if (str && str[0]) return WINHELP_LookupPopupFile(str);
+    win = MACRO_CurrentWindow();
+    return win && win->page ? win->page->file : NULL;
+}
+
 void CALLBACK MACRO_PopupContext(LPCSTR str, LONG u)
 {
-    HLPFILE_WINDOWINFO* wi;
-    HLPFILE *hlpfile;
-    POINT origin = { 0, 0 };
+    HLPFILE*    hlpfile;
 
     WINE_TRACE("(%s, %lu)\n", debugstr_a(str), u);
+    if (!(hlpfile = MACRO_PopupFile(str))) return;
+    if (WINHELP_OpenContextPopup(HLPFILE_PageByMap, hlpfile, u)) return;
 
-    if (!(hlpfile = WINHELP_LookupHelpFile(str)))
-    {
-        WINE_ERR("Failed to load .hlp file for %s\n", debugstr_a(str));
-        return;
-    }
-
-    GetCursorPos(&origin);
-    wi = WINHELP_GetPopupWindowInfo(hlpfile, MACRO_CurrentWindow(), MAKELPARAM(origin.x, origin.y));
-    WINHELP_OpenHelpWindow(HLPFILE_PageByMap, hlpfile, u, wi, SW_NORMAL);
+    /* as Windows does, say so at the pointer when the file lacks the topic */
+    if ((hlpfile = MACRO_PopupFile("windows.hlp")))
+        WINHELP_OpenContextPopup(HLPFILE_PageByMap, hlpfile, IDH_MISSING_CONTEXT);
 }
 
 static void CALLBACK MACRO_PopupHash(LPCSTR str, LONG u)
 {
-    WINE_FIXME("(%s, %lu)\n", debugstr_a(str), u);
+    HLPFILE*    hlpfile;
+
+    WINE_TRACE("(%s, %lu)\n", debugstr_a(str), u);
+    if ((hlpfile = MACRO_PopupFile(str)))
+        WINHELP_OpenContextPopup(HLPFILE_PageByHash, hlpfile, u);
 }
 
 static void CALLBACK MACRO_PopupId(LPCSTR str1, LPCSTR str2)
 {
-    WINE_FIXME("(%s, %s)\n", debugstr_a(str1), debugstr_a(str2));
+    MACRO_PopupHash(str1, HLPFILE_Hash(str2));
 }
 
 static void CALLBACK MACRO_PositionWindow(LONG i1, LONG i2, LONG u1, LONG u2, LONG u3, LPCSTR str)

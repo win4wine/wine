@@ -13012,6 +13012,10 @@ msgstr "&Ignore"
 msgid "&Try Again"
 msgstr "&Try Again"
 
+#: dlls/user32/user32.rc:85
+msgid "&What's This?"
+msgstr "&What's This?"
+
 #: dlls/user32/user32.rc:98 dlls/user32/user32.rc:83
 msgid "&Continue"
 msgstr "&Continue"

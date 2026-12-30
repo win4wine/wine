@@ -80,6 +80,7 @@ STRINGTABLE
     IDS_STRING_HELP, "Help"
     IDS_STRING_TRYAGAIN, "&Try Again"
     IDS_STRING_CONTINUE, "&Continue"
+    IDS_WHATS_THIS, "&What's This?"
 }
 
 MSGBOX DIALOG 100, 80, 216, 168

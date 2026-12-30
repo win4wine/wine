@@ -30,6 +30,8 @@
 #include "winuser.h"
 #include "winnls.h"
 #include "wine/debug.h"
+#include "resources.h"
+#include "user_private.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(win);
 
@@ -67,6 +69,111 @@ typedef struct
  */
 #define WINHELP_MAGIC   0xA1DE505
 
+#define HELP_NO_CONTROL ~0u
+
+/* The topic of a control in the array of HELP_WM_HELP and HELP_CONTEXTMENU:
+ * pairs of a control identifier and a topic, ended by a zero identifier. */
+static BOOL get_control_topic( HWND hwnd, const DWORD *ids, DWORD *topic )
+{
+    DWORD id = GetDlgCtrlID( hwnd );
+
+    for (; ids && ids[0]; ids += 2)
+    {
+        if (ids[0] != id) continue;
+        *topic = ids[1];
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* Find the control to show help for, and its topic: HELP_NO_CONTROL for none.
+ * The edit field and the list of a combo box stand for the combo box. What
+ * the array does not have gets a topic of windows.hlp, as on Windows XP. */
+static HWND find_help_control( HWND hwnd, const DWORD *ids, DWORD *topic, const char **file )
+{
+    WCHAR class[16];
+    HWND parent;
+
+    if (get_control_topic( hwnd, ids, topic )) return hwnd;
+    if ((GetWindowLongW( hwnd, GWL_STYLE ) & WS_CHILD) && (parent = GetParent( hwnd )) &&
+        RealGetWindowClassW( parent, class, ARRAY_SIZE(class) ) && !wcsicmp( class, L"ComboBox" ) &&
+        get_control_topic( parent, ids, topic ))
+        return parent;
+
+    *file = NULL;
+    switch (GetDlgCtrlID( hwnd ))
+    {
+    case IDOK:     *topic = IDH_OK; break;
+    case IDCANCEL: *topic = IDH_CANCEL; break;
+    case IDHELP:   *topic = IDH_HELP; break;
+    case 0:
+    case 0xffff:
+    case -1:       *topic = HELP_NO_CONTROL; break;
+    default:       *topic = IDH_MISSING_CONTEXT; break;
+    }
+    return hwnd;
+}
+
+/* The menu of HELP_CONTEXTMENU, with "What's This?" alone. */
+static BOOL track_help_menu( HWND hwnd, POINT pos )
+{
+    WCHAR text[64];
+    HMENU menu;
+    BOOL ret;
+
+    if (!LoadStringW( user32_module, IDS_WHATS_THIS, text, ARRAY_SIZE(text) )) return FALSE;
+    if (!(menu = NtUserCreatePopupMenu())) return FALSE;
+    AppendMenuW( menu, MF_STRING, 1, text );
+    ret = TrackPopupMenu( menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pos.x, pos.y, 0, hwnd, NULL );
+    NtUserDestroyMenu( menu );
+    return ret;
+}
+
+/* HELP_WM_HELP and HELP_CONTEXTMENU: show the topic of a control in a pop-up
+ * at the control. One with the topic -1 shows nothing. */
+static BOOL show_control_help( HWND hwnd, const char *file, UINT command, const DWORD *ids )
+{
+    DWORD pos = NtUserGetMessagePos();
+    POINT pt = { (short)LOWORD(pos), (short)HIWORD(pos) };
+    HWND control = hwnd;
+    DWORD topic;
+    RECT rect;
+
+    if (command == HELP_CONTEXTMENU && !(GetWindowLongW( hwnd, GWL_STYLE ) & WS_CHILD))
+    {
+        /* a disabled control and a static one leave the click to the dialog */
+        POINT client = pt;
+
+        ScreenToClient( hwnd, &client );
+        control = ChildWindowFromPointEx( hwnd, client, CWP_SKIPINVISIBLE );
+        if (!control || control == hwnd) return TRUE;
+    }
+    control = find_help_control( control, ids, &topic, &file );
+    if (topic == HELP_NO_CONTROL)
+    {
+        TRACE( "no topic for %p\n", control );
+        return TRUE;
+    }
+
+    GetWindowRect( control, &rect );
+    if (command == HELP_CONTEXTMENU)
+    {
+        /* from the keyboard, the pointer can be anywhere */
+        if (!PtInRect( &rect, pt ))
+        {
+            pt.x = (rect.left + rect.right) / 2;
+            pt.y = (rect.top + rect.bottom) / 2;
+        }
+        if (!track_help_menu( hwnd, pt )) return TRUE;
+    }
+
+    if (!file) file = "windows.hlp";
+    if (!WinHelpA( hwnd, file, HELP_SETPOPUP_POS, MAKELONG( (rect.left + rect.right) / 2,
+                                                            (rect.top + rect.bottom) / 2 ) ))
+        return FALSE;
+    return WinHelpA( hwnd, file, HELP_CONTEXTPOPUP, topic );
+}
+
 /**********************************************************************
  *		WinHelpA (USER32.@)
  */
@@ -77,6 +184,9 @@ BOOL WINAPI WinHelpA( HWND hWnd, LPCSTR lpHelpFile, UINT wCommand, ULONG_PTR dwD
     int                 size, dsize, nlen;
     WINHELP*            lpwh;
     LRESULT             ret;
+
+    if (wCommand == HELP_WM_HELP || wCommand == HELP_CONTEXTMENU)
+        return show_control_help( hWnd, lpHelpFile, wCommand, (const DWORD *)dwData );
 
     hDest = FindWindowA("MS_WINHELP", NULL);
     if (!hDest) 
@@ -100,6 +210,7 @@ BOOL WINAPI WinHelpA( HWND hWnd, LPCSTR lpHelpFile, UINT wCommand, ULONG_PTR dwD
     case HELP_SETCONTENTS:
     case HELP_CONTENTS:
     case HELP_CONTEXTPOPUP:
+    case HELP_SETPOPUP_POS:
     case HELP_FORCEFILE:
     case HELP_HELPONHELP:
     case HELP_FINDER:
@@ -153,6 +264,8 @@ BOOL WINAPI WinHelpA( HWND hWnd, LPCSTR lpHelpFile, UINT wCommand, ULONG_PTR dwD
           lpwh->size, lpwh->command, lpwh->data,
           lpwh->ofsFilename ? (LPSTR)lpwh + lpwh->ofsFilename : "");
 
+    /* the help window becomes the active one */
+    AllowSetForegroundWindow( ASFW_ANY );
     ret = SendMessageA(hDest, WM_COPYDATA, (WPARAM)hWnd, (LPARAM)&cds);
     HeapFree(GetProcessHeap(), 0, lpwh);
     return ret;
