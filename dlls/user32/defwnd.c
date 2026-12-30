@@ -228,6 +228,17 @@ static LRESULT external_shell_nonclient_hit( HWND hwnd, LPARAM point, LRESULT or
     return hit ? hit( hwnd, point, original ) : original;
 }
 
+/* WM_GETTITLEBARINFOEX, which Windows 7 answers and XP does not */
+static LRESULT external_shell_title_bar_info( HWND hwnd, TITLEBARINFOEX *info, LRESULT original )
+{
+    HMODULE theme;
+    BOOL (WINAPI *get)(HWND, TITLEBARINFOEX *);
+    if (win4wine_shell() != WIN4WINE_SHELL_WIN7) return original;
+    if (!(theme = GetModuleHandleW( L"uxtheme.dll" ))) theme = LoadLibraryW( L"uxtheme.dll" );
+    get = theme ? (void *)GetProcAddress( theme, "Win4WineTitleBarInfoEx" ) : NULL;
+    return get && get( hwnd, info ) ? TRUE : original;
+}
+
 static void external_shell_nonclient_mouse( HWND hwnd, UINT msg )
 {
     POINT point;
@@ -451,6 +462,8 @@ static LRESULT external_shell_defwnd( HWND hwnd, UINT msg, WPARAM wparam, LPARAM
         break;
     case WM_NCHITTEST:
         return external_shell_nonclient_hit( hwnd, lparam, result );
+    case WM_GETTITLEBARINFOEX:
+        return external_shell_title_bar_info( hwnd, (TITLEBARINFOEX *)lparam, result );
     case WM_NCLBUTTONDOWN:
         if (wparam == HTHELP) external_shell_track_help( hwnd );
         break;

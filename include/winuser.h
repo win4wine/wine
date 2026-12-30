@@ -3200,6 +3200,13 @@ typedef struct tagTITLEBARINFO {
     DWORD rgstate[CCHILDREN_TITLEBAR+1];
 } TITLEBARINFO, *PTITLEBARINFO, *LPTITLEBARINFO;
 
+typedef struct tagTITLEBARINFOEX {
+    DWORD cbSize;
+    RECT  rcTitleBar;
+    DWORD rgstate[CCHILDREN_TITLEBAR+1];
+    RECT  rgrect[CCHILDREN_TITLEBAR+1];
+} TITLEBARINFOEX, *PTITLEBARINFOEX, *LPTITLEBARINFOEX;
+
 /* used by GetLastInputInfo */
 typedef struct tagLASTINPUTINFO {
     UINT cbSize;

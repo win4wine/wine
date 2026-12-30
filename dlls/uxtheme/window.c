@@ -472,6 +472,88 @@ LRESULT WINAPI Win4WineNcHitTest(HWND hwnd, LPARAM coordinates, LRESULT original
     return HTCAPTION;
 }
 
+/* WM_GETTITLEBARINFOEX in the Windows 7 shell (measured on Windows 7 SP1;
+ * XP has no such message).
+ *
+ * With a visual style: the title bar from the icon's right to the frame,
+ * one pixel less high than the caption; each button's rectangle as drawn,
+ * zeros for the title bar itself and the system menu; states of
+ * STATE_SYSTEM_PRESSED for the buttons shown, STATE_SYSTEM_UNAVAILABLE for
+ * a disabled one, STATE_SYSTEM_INVISIBLE for those not shown.
+ *
+ * The classic look: GetTitleBarInfo's title bar and states, and for each
+ * button not invisible its place in the row of SM_CXSIZE by SM_CYSIZE
+ * places from the frame (close, then maximize or help, then minimize; the
+ * small sizes in a tool window, which keeps minimize and maximize), a pixel
+ * larger on each side. */
+BOOL WINAPI Win4WineTitleBarInfoEx(HWND hwnd, TITLEBARINFOEX *info)
+{
+    DWORD style = GetWindowLongW(hwnd, GWL_STYLE), exstyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+    BOOL tool = (exstyle & WS_EX_TOOLWINDOW) != 0;
+    RECT window, caption, buttons[3];
+    HTHEME theme = NULL;
+    int border_x, border_y, i;
+
+    if (win4wine_shell() != WIN4WINE_SHELL_WIN7 || !info || info->cbSize != sizeof(*info)) return FALSE;
+    memset(&info->rcTitleBar, 0, sizeof(*info) - FIELD_OFFSET(TITLEBARINFOEX, rcTitleBar));
+    if (IsThemeActive() && !(style & WS_CHILD) && (style & WS_CAPTION) == WS_CAPTION)
+        theme = OpenThemeDataForDpi(NULL, L"Window", GetDpiForWindow(hwnd));
+    if (!theme)
+    {
+        TITLEBARINFO classic = {sizeof(classic)};
+        int width = GetSystemMetrics(tool ? SM_CXSMSIZE : SM_CXSIZE);
+        int height = GetSystemMetrics(tool ? SM_CYSMSIZE : SM_CYSIZE);
+        static const int slots[] = {0, 0, 2, 1, 1, 0};
+
+        if (!GetTitleBarInfo(hwnd, &classic)) return FALSE;
+        info->rcTitleBar = classic.rcTitleBar;
+        memcpy(info->rgstate, classic.rgstate, sizeof(classic.rgstate));
+        for (i = 2; i <= CCHILDREN_TITLEBAR; i++)
+        {
+            if (info->rgstate[i] & STATE_SYSTEM_INVISIBLE) continue;
+            SetRect(&info->rgrect[i], classic.rcTitleBar.right - (slots[i] + 1) * width, classic.rcTitleBar.top,
+                    classic.rcTitleBar.right - slots[i] * width, classic.rcTitleBar.top + height);
+            InflateRect(&info->rgrect[i], 1, 1);
+        }
+        return TRUE;
+    }
+
+    GetWindowRect(hwnd, &window);
+    border_x = frame_width(style, FALSE);
+    border_y = frame_width(style, TRUE);
+    info->rcTitleBar.left = window.left + border_x;
+    info->rcTitleBar.top = window.top + border_y;
+    info->rcTitleBar.right = window.right - border_x;
+    info->rcTitleBar.bottom = info->rcTitleBar.top + GetSystemMetrics(tool ? SM_CYSMCAPTION : SM_CYCAPTION) - 1;
+    if ((style & WS_SYSMENU) && !tool) info->rcTitleBar.left += GetSystemMetrics(SM_CXSMICON);
+    for (i = 1; i <= CCHILDREN_TITLEBAR; i++) info->rgstate[i] = STATE_SYSTEM_INVISIBLE;
+    if (!(style & WS_SYSMENU))
+    {
+        CloseThemeData(theme);
+        return TRUE;
+    }
+    themed_caption_geometry(hwnd, theme, &caption, buttons);
+    CloseThemeData(theme);
+    for (i = 0; i < 3; i++) OffsetRect(&buttons[i], window.left, window.top);
+
+    info->rgrect[5] = buttons[0];
+    info->rgstate[5] = (GetClassLongW(hwnd, GCL_STYLE) & CS_NOCLOSE) ? STATE_SYSTEM_UNAVAILABLE : STATE_SYSTEM_PRESSED;
+    if (tool) return TRUE;
+    if (style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX))
+    {
+        info->rgrect[3] = buttons[1];
+        info->rgrect[2] = buttons[2];
+        info->rgstate[3] = (style & WS_MAXIMIZEBOX) ? STATE_SYSTEM_PRESSED : STATE_SYSTEM_UNAVAILABLE;
+        info->rgstate[2] = (style & WS_MINIMIZEBOX) ? STATE_SYSTEM_PRESSED : STATE_SYSTEM_UNAVAILABLE;
+    }
+    else if (exstyle & WS_EX_CONTEXTHELP)
+    {
+        info->rgrect[4] = buttons[1];
+        info->rgstate[4] = STATE_SYSTEM_PRESSED;
+    }
+    return TRUE;
+}
+
 /* Render the user's active Window theme while retaining user32's non-client
  * geometry and hit testing. This is only enabled for the external XP shell. */
 BOOL WINAPI Win4WineDrawNonClient(HWND hwnd, HDC target)

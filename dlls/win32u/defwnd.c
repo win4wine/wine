@@ -3534,7 +3534,9 @@ BOOL WINAPI NtUserGetTitleBarInfo( HWND hwnd, TITLEBARINFO *info )
     else
     {
         info->rcTitleBar.bottom += get_system_metrics( SM_CYCAPTION );
-        info->rcTitleBar.left += get_system_metrics( SM_CXSIZE );
+        /* Windows 7 leaves the system menu's place out only when there is one */
+        if ((style & WS_SYSMENU) || win4wine_shell() != WIN4WINE_SHELL_WIN7)
+            info->rcTitleBar.left += get_system_metrics( SM_CXSIZE );
     }
 
     memset( info->rgstate, 0, sizeof(info->rgstate) );
