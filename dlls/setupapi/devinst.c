@@ -823,7 +823,7 @@ static struct device *create_device(struct DeviceInfoSet *set,
     device->phantom = phantom;
     list_init(&device->interfaces);
     device->class = *class;
-    CM_Locate_DevNodeW(&device->devnode, device->instanceId, 0);
+    CM_Locate_DevNodeW(&device->devnode, device->instanceId, CM_LOCATE_DEVNODE_PHANTOM);
     device->removed = FALSE;
     list_add_tail(&set->devices, &device->entry);
     device->params.cbSize = sizeof(SP_DEVINSTALL_PARAMS_W);
