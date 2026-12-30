@@ -305,6 +305,10 @@ extern struct format_entry *import_xdnd_selection( Display *display, Window win,
  */
 
 extern Display *gdi_display;  /* display to use for all GDI functions */
+extern Window sized_shape_window;
+extern Window followed_window;
+extern RECT followed_rect;
+extern BOOL is_rootless_screen( Drawable drawable );
 
 /* X11 GDI palette driver */
 
@@ -724,6 +728,7 @@ struct x11drv_win_data
     unsigned long state_locks;         /* X11 state requests lock while updating win32 state */
     BOOL preserve_no_redraw;          /* opt-in popup shown without redrawing */
     BOOL show_through;                /* opt-in popup: no X background */
+    BOOL followed;                    /* win4wine: its border follows the pointer, without the window manager */
     Window shadows[2];                /* opt-in drop shadow windows: right and bottom, or one for a region */
     BOOL shadow_pending;              /* mapped before its class asked for the shadow */
     RECT no_redraw_rect;              /* pending raw visible rectangle */

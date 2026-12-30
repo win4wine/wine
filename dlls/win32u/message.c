@@ -5145,6 +5145,7 @@ BOOL WINAPI NtUserPostThreadMessage( DWORD thread, UINT msg, WPARAM wparam, LPAR
 LRESULT WINAPI NtUserMessageCall( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
                                   void *result_info, DWORD type, BOOL ansi )
 {
+    if (win4wine_external_shell()) follow_pointer();
     switch (type)
     {
     case NtUserScrollBarWndProc:

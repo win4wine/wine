@@ -1006,7 +1006,9 @@ static BOOL window_needs_config_change_delay( struct x11drv_win_data *data )
 {
     if (!data->managed || data->embedded) return FALSE; /* window is not managed or is embedded, safe to make changes */
     if (data->pending_state.wm_state == WithdrawnState) return FALSE; /* window is unmapped, should be safe to make any change */
-    if (data->configure_serial) return TRUE; /* another config update is pending, wait for it to complete */
+    /* another config update is pending, wait for it to complete; win4wine: not while the
+     * user drags the border, as the picture in the new size is drawn right away */
+    if (data->configure_serial && !window_is_sizing( data->hwnd )) return TRUE;
     /* delay any config request when a _NET_WM_STATE or _MOTIF_WM_HINTS change which might trigger a ConfigureNotify is in flight */
     return (data->net_wm_state_serial && (data->pending_state.net_wm_state ^ data->current_state.net_wm_state) & config_notify_mask) ||
            (data->mwm_hints_serial && (!data->pending_state.mwm_hints.decorations != !data->current_state.mwm_hints.decorations));
@@ -2167,6 +2169,7 @@ static UINT window_update_client_config( struct x11drv_win_data *data )
     UINT flags;
 
     if (!data->managed) return 0; /* unmanaged windows are managed by the Win32 side */
+    if (data->followed) return 0; /* win4wine: so is this one, for now */
     if (is_virtual_desktop()) return 0; /* ignore window manager config changes in virtual desktop mode */
     if (data->desired_state.wm_state != NormalState) return 0; /* ignore config changes on invisible/minimized windows */
 
@@ -3684,6 +3687,9 @@ BOOL X11DRV_WindowPosChanging( HWND hwnd, UINT swp_flags, BOOL shaped, const str
 
     TRACE( "hwnd %p, swp_flags %#x, shaped %u, rects %s\n", hwnd, swp_flags, shaped, debugstr_window_rects( rects ) );
 
+    /* win4wine: win32u makes the picture in the new size next; the X server may not
+     * have read the last one from that shared memory yet */
+    if (window_is_sizing( hwnd )) XSync( gdi_display, False );
     if (!data && !(data = X11DRV_create_win_data( hwnd, rects ))) return FALSE; /* use default surface */
     data->shaped = shaped;
     data->no_redraw_rect = rects->visible;
@@ -3781,6 +3787,68 @@ static BOOL get_desired_wm_state( DWORD style, const struct window_rects *rects 
 }
 
 
+/* win4wine: wait until the window manager has given the window the size that
+ * was asked for: about 1 ms, and 50 ms at most. What is drawn outside of the
+ * old size before that is lost. */
+static void wait_window_size( HWND hwnd )
+{
+    struct x11drv_win_data *data;
+    Window window = 0, root;
+    unsigned int i, width = 0, height = 0, w, h, border, depth;
+    int x, y;
+
+    if (!(data = get_win_data( hwnd ))) return;
+    if (data->configure_serial) window = data->whole_window;
+    width = data->pending_state.rect.right - data->pending_state.rect.left;
+    height = data->pending_state.rect.bottom - data->pending_state.rect.top;
+    release_win_data( data );
+
+    for (i = 0; window && i < 100; i++)
+    {
+        if (!XGetGeometry( gdi_display, window, &root, &x, &y, &w, &h, &border, &depth )) break;
+        if (w == width && h == height) break;
+        usleep( 500 );
+    }
+}
+
+/* win4wine: the border of a window that the user drags follows the pointer, more often than
+ * its program gets a new size. Until that ends the window manager is not asked, as the
+ * answers come too late to change the size, the shape and the picture at once. */
+static BOOL follow_window( struct x11drv_win_data *data, UINT swp_flags )
+{
+    XSetWindowAttributes attr = {0};
+    RECT rect = data->rects.visible;
+    POINT pt;
+
+    if (window_is_sizing( data->hwnd ) == 3 && data->whole_window &&
+        !(swp_flags & (SWP_HIDEWINDOW | SWP_STATECHANGED)))
+    {
+        if (!data->followed && data->managed)
+        {
+            attr.override_redirect = True;
+            XChangeWindowAttributes( gdi_display, data->whole_window, CWOverrideRedirect, &attr );
+        }
+        data->followed = TRUE;
+        pt = virtual_screen_to_root( rect.left, rect.top );
+        OffsetRect( &rect, pt.x - rect.left, pt.y - rect.top );
+        followed_rect = rect;
+        followed_window = data->whole_window;
+        return TRUE;
+    }
+    if (data->followed)
+    {
+        followed_window = 0;
+        XSync( gdi_display, False );
+        if (data->managed && data->whole_window)
+            XChangeWindowAttributes( data->display, data->whole_window, CWOverrideRedirect, &attr );
+        data->followed = FALSE;
+        /* ask for the final place in any case: the events of the drag are older than the answer */
+        SetRectEmpty( &data->pending_state.rect );
+        data->configure_serial = 0;
+    }
+    return FALSE;
+}
+
 /***********************************************************************
  *		WindowPosChanged   (X11DRV.@)
  */
@@ -3791,6 +3859,10 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
     UINT ex_style = NtUserGetWindowLongW( hwnd, GWL_EXSTYLE ), new_style = NtUserGetWindowLongW( hwnd, GWL_STYLE );
     struct window_rects old_rects;
     BOOL is_managed, was_fullscreen, activate = !(swp_flags & SWP_NOACTIVATE), fullscreen = !!(swp_flags & WINE_SWP_FULLSCREEN);
+
+    /* win4wine: a window made smaller already got its picture, on the other connection:
+     * the X server must have drawn it before the window loses its old edges */
+    if (window_is_sizing( hwnd ) == 2) XSync( gdi_display, False );
 
     if ((is_managed = is_window_managed( hwnd, swp_flags, fullscreen ))) make_owner_managed( hwnd );
 
@@ -3820,6 +3892,12 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
     {
         WARN( "win %p/%lx is layered, delaying mapping\n", hwnd, data->whole_window );
         new_style &= ~WS_VISIBLE;
+    }
+
+    if (win4wine_external_shell() && follow_window( data, swp_flags ))
+    {
+        release_win_data( data );
+        return;
     }
 
     XFlush( gdi_display );  /* make sure painting is done before we move the window */
@@ -3868,7 +3946,19 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
     was_fullscreen &= data->desired_state.wm_state != NormalState;
 
     XFlush( data->display );  /* make sure changes are done before we start painting again */
+    is_managed = data->managed;
     release_win_data( data );
+
+    /* the picture in the new size comes next */
+    if (is_managed && !(swp_flags & SWP_NOSIZE) && window_is_sizing( hwnd )) wait_window_size( hwnd );
+#ifdef HAVE_LIBXSHAPE
+    if (sized_shape_window && window_is_sizing( hwnd ) == 2)
+    {
+        XShapeCombineMask( gdi_display, sized_shape_window, ShapeBounding, 0, 0, None, ShapeSet );
+        XFlush( gdi_display );
+        sized_shape_window = 0;
+    }
+#endif
 
     if (was_fullscreen) NtUserClipCursor( NULL );
 }
@@ -4069,9 +4159,7 @@ static void taskbar_delete_tab( HWND hwnd )
 static LRESULT show_painted_window( HWND hwnd )
 {
     struct x11drv_win_data *data;
-    Window window = 0, root;
-    unsigned int i, width = 0, height = 0, w, h, border, depth;
-    int x, y;
+    BOOL wait = FALSE;
 
     if ((data = get_win_data( hwnd )))
     {
@@ -4080,19 +4168,11 @@ static LRESULT show_painted_window( HWND hwnd )
             window_net_wm_state_notify( data, data->held_state_serial, data->held_state );
             data->held_state_serial = 0;
             XFlush( data->display );
-            if (data->configure_serial) window = data->whole_window;
-            width = data->pending_state.rect.right - data->pending_state.rect.left;
-            height = data->pending_state.rect.bottom - data->pending_state.rect.top;
+            wait = TRUE;
         }
         release_win_data( data );
     }
-    /* about 1 ms, and 20 ms at most */
-    for (i = 0; window && i < 40; i++)
-    {
-        if (!XGetGeometry( gdi_display, window, &root, &x, &y, &w, &h, &border, &depth )) break;
-        if (w == width && h == height) break;
-        usleep( 500 );
-    }
+    if (wait) wait_window_size( hwnd );
     window_surface_notify_painted( hwnd, 0 );
     NtUserCallHwndParam( hwnd, 0, NtUserCallHwndParam_FlushSurface );
     NtUserPostMessage( hwnd, WM_WINE_WINDOW_STATE_CHANGED, 0, 0 );

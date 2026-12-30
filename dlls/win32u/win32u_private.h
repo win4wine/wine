@@ -52,6 +52,25 @@ extern void erase_now( HWND hwnd, UINT rdw_flags );
 extern void flush_window_surfaces( BOOL idle );
 extern void flush_painted_window_surfaces(void);
 extern void hold_window_surface( struct window_surface *surface, HWND hwnd );
+extern NTSTATUS get_window_region( HWND hwnd, BOOL surface, HRGN *region, RECT *visible );
+extern BOOL stretch_sized_surface( HWND hwnd, struct window_surface *old_surface, struct window_surface *window_surface,
+                                   const struct window_rects *old_rects, const struct window_rects *new_rects );
+extern void show_stretched_surface( struct window_surface *surface );
+extern void start_sizing_window( HWND hwnd );
+extern void paint_sized_window( HWND hwnd, DWORD *last );
+extern BOOL start_followed_window( HWND hwnd );
+extern BOOL show_followed_window( const RECT *window_rect );
+extern void update_followed_window(void);
+extern void fill_followed_surface( HWND hwnd, struct window_surface *surface, const struct window_rects *old_rects,
+                                   const struct window_rects *rects );
+extern BOOL settle_followed_window(void);
+extern void stop_followed_window(void);
+extern void paint_followed_window( HWND hwnd );
+extern BOOL get_followed_window_rects( HWND hwnd, struct window_rects *rects );
+extern void follow_pointer(void);
+extern HWND sizing_window;
+extern BOOL following_pointer;
+extern BOOL sizing_picture_first;
 extern void hold_window_frame( HWND hwnd, BOOL hold );
 extern void flush_window_surface( HWND hwnd );
 extern void move_window_bits( HWND hwnd, const struct window_rects *rects, const RECT *valid_rects );

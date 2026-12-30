@@ -804,6 +804,170 @@ static BOOL restore_moving_window( HWND hwnd, RECT *sizing_rect, POINT capture_p
     return TRUE;
 }
 
+/* win4wine: the border that the user drags with the mouse, for follow_pointer */
+static struct
+{
+    HWND hwnd;
+    DWORD thread;
+    UINT dpi, hittest;
+    RECT mouse_rect;      /* where the pointer may take it */
+    RECT rect;            /* the window with the pointer at POS */
+    POINT pos;
+    ULONGLONG shown;      /* when the screen got its last size, in 100 ns */
+    BOOL busy;
+} dragged;
+
+#define FOLLOW_INTERVAL  120000  /* 100 ns; shorter than a refresh of the screen */
+#define SIZED_REST_MS    40      /* between two sizes that the program gets */
+
+static ULONGLONG get_drag_time(void)
+{
+    LARGE_INTEGER counter, frequency;
+    NtQueryPerformanceCounter( &counter, &frequency );
+    return counter.QuadPart * 10000000 / frequency.QuadPart;
+}
+
+static void clamp_drag_point( POINT *pt, const RECT *mouse_rect, HWND parent, BOOL outside_work_area )
+{
+    pt->x = max( pt->x, mouse_rect->left );
+    pt->x = min( pt->x, mouse_rect->right - 1 );
+    pt->y = max( pt->y, mouse_rect->top );
+    pt->y = min( pt->y, mouse_rect->bottom - 1 );
+
+    if (!parent)
+    {
+        MONITORINFO info;
+        RECT rect;
+
+        SetRect( &rect, pt->x, pt->y, pt->x, pt->y );
+        info = monitor_info_from_rect( rect, get_thread_dpi() );
+        if (outside_work_area) info.rcWork = info.rcMonitor;
+        pt->x = max( pt->x, info.rcWork.left );
+        pt->x = min( pt->x, info.rcWork.right - 1 );
+        pt->y = max( pt->y, info.rcWork.top );
+        pt->y = min( pt->y, info.rcWork.bottom - 1 );
+    }
+}
+
+static void move_dragged_edges( RECT *rect, UINT hittest, int dx, int dy )
+{
+    if (hittest == HTCAPTION || hittest == HTBORDER) OffsetRect( rect, dx, dy );
+    if (on_left_border( hittest )) rect->left += dx;
+    else if (on_right_border( hittest )) rect->right += dx;
+    if (on_top_border( hittest )) rect->top += dy;
+    else if (on_bottom_border( hittest )) rect->bottom += dy;
+}
+
+/***********************************************************************
+ *           follow_pointer
+ *
+ * win4wine: show the border that the user drags where the pointer is now. The program can
+ * take longer over a new size than the screen shows a picture: also called while it does.
+ */
+void follow_pointer(void)
+{
+    ULONGLONG now;
+    DWORD error;
+    RECT rect;
+    POINT pt;
+
+    if (!dragged.hwnd || dragged.busy || dragged.thread != GetCurrentThreadId() || dragged.dpi != get_thread_dpi()) return;
+    if ((now = get_drag_time()) - dragged.shown < FOLLOW_INTERVAL) return;
+
+    dragged.busy = TRUE;
+    error = RtlGetLastWin32Error();
+    following_pointer = TRUE;
+    pt = dragged.pos;
+    if (user_driver->pGetCursorPos( &pt ))
+    {
+        clamp_drag_point( &pt, &dragged.mouse_rect, 0, FALSE );
+        rect = dragged.rect;
+        move_dragged_edges( &rect, dragged.hittest, pt.x - dragged.pos.x, pt.y - dragged.pos.y );
+        show_followed_window( &rect );
+    }
+    following_pointer = FALSE;
+    /* most of the time is the program's */
+    dragged.shown = max( now, get_drag_time() - FOLLOW_INTERVAL / 2 );
+    RtlSetLastWin32Error( error );
+    dragged.busy = FALSE;
+}
+
+/* A program can let go of the mouse as it gets a new size (XP's Task Manager does): the
+ * moves then went to the windows under the pointer, and the border stayed behind. */
+static void keep_drag_capture( HWND hwnd )
+{
+    if (get_capture() != hwnd && (NtUserGetKeyState( VK_LBUTTON ) & 0x8000))
+        set_capture_window( hwnd, GUI_INMOVESIZE, NULL );
+}
+
+/* Tell the program the size *RECT and let it paint; FALSE when it chose another, *RECT then. */
+static BOOL set_dragged_size( HWND hwnd, RECT *rect )
+{
+    RECT wanted = *rect, window;
+
+    if (dragged.hittest >= HTLEFT && dragged.hittest <= HTBOTTOMRIGHT)
+        send_message( hwnd, WM_SIZING, WMSZ_LEFT + (dragged.hittest - HTLEFT), (LPARAM)rect );
+    if (!EqualRect( rect, &wanted )) return FALSE;
+    sizing_window = hwnd;
+    NtUserSetWindowPos( hwnd, 0, rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top, 0 );
+    sizing_window = 0;
+    paint_followed_window( hwnd );
+    follow_pointer();
+    return get_window_rect( hwnd, &window, get_thread_dpi() ) && EqualRect( &window, rect );
+}
+
+/***********************************************************************
+ *           get_dragged_message
+ *
+ * win4wine: the next message while a border follows the pointer. When there is none, the
+ * program gets the size (RECT) that the screen has, REST_MS after the last one (at *LAST).
+ * 1: a message, 0: WM_QUIT, -1: the program chose another size.
+ */
+static int get_dragged_message( MSG *msg, HWND hwnd, RECT *rect, DWORD *last )
+{
+    DWORD start = NtGetTickCount(), elapsed;
+    struct window_rects shown;
+    RECT window;
+
+    for (;;)
+    {
+        keep_drag_capture( hwnd );
+        if (NtUserPeekMessage( msg, 0, 0, 0, PM_REMOVE )) return msg->message != WM_QUIT;
+        if (!get_window_rect( hwnd, &window, get_thread_dpi() )) return -1;
+        if (!EqualRect( &window, rect ))
+        {
+            if ((elapsed = NtGetTickCount() - *last) < SIZED_REST_MS)
+            {
+                NtUserMsgWaitForMultipleObjectsEx( 0, NULL, SIZED_REST_MS - elapsed, QS_ALLINPUT, 0 );
+                continue;
+            }
+            if (!set_dragged_size( hwnd, rect )) return -1;
+            *last = start = NtGetTickCount();
+            continue;
+        }
+        update_followed_window();
+        shown.window = *rect;
+        if (get_followed_window_rects( hwnd, &shown ) && !EqualRect( &shown.window, rect ) &&
+            NtGetTickCount() - start < 100)
+        {
+            /* the pointer has gone on, and the message for that comes */
+            NtUserMsgWaitForMultipleObjectsEx( 0, NULL, 10, QS_ALLINPUT, 0 );
+            continue;
+        }
+        show_followed_window( rect );
+        if (settle_followed_window() || NtGetTickCount() - start > 1000)
+            return !!NtUserGetMessage( msg, 0, 0, 0 );
+        /* a window of another thread still has to paint */
+        NtUserMsgWaitForMultipleObjectsEx( 0, NULL, 20, QS_ALLINPUT, 0 );
+    }
+}
+
+static void end_dragged_window(void)
+{
+    memset( &dragged, 0, sizeof(dragged) );
+    stop_followed_window();
+}
+
 /***********************************************************************
  *           sys_command_size_move
  *
@@ -813,9 +977,10 @@ static void sys_command_size_move( HWND hwnd, WPARAM wparam )
 {
     DWORD msg_pos = NtUserGetMessagePos();
     BOOL thickframe, drag_full_windows = TRUE, moved = FALSE, snap, zoomed;
+    DWORD last_paint = NtGetTickCount();
     RECT sizing_rect, mouse_rect, orig_rect, pointer_rect, rect;
     MONITORINFO info;
-    BOOL outside_work_area = FALSE;
+    BOOL outside_work_area = FALSE, can_follow;
     UINT hittest = wparam & 0x0f;
     UINT syscommand = wparam & 0xfff0;
     UINT style = get_window_long( hwnd, GWL_STYLE );
@@ -884,6 +1049,8 @@ static void sys_command_size_move( HWND hwnd, WPARAM wparam )
         outside_work_area = !intersect_rect( &rect, &sizing_rect, &info.rcWork );
     }
     pointer_rect = sizing_rect;
+    can_follow = !parent && syscommand == SC_SIZE && thickframe && !outside_work_area && !dragged.hwnd &&
+                 (NtUserGetKeyState( VK_LBUTTON ) & 0x8000) && win4wine_external_shell();
 
     if (on_left_border( hittest ))
     {
@@ -938,7 +1105,23 @@ static void sys_command_size_move( HWND hwnd, WPARAM wparam )
     {
         int dx = 0, dy = 0;
 
-        if (!NtUserGetMessage( &msg, 0, 0, 0 )) break;
+        if (dragged.hwnd && dragged.hwnd == hwnd)
+        {
+            int ret = get_dragged_message( &msg, hwnd, &sizing_rect, &last_paint );
+            if (!ret) break;
+            if (ret == -1)
+            {
+                end_dragged_window();
+                NtUserSetWindowPos( hwnd, 0, sizing_rect.left, sizing_rect.top, sizing_rect.right - sizing_rect.left,
+                                    sizing_rect.bottom - sizing_rect.top, 0 );
+                continue;
+            }
+        }
+        else
+        {
+            if (moved && syscommand == SC_SIZE && win4wine_external_shell()) keep_drag_capture( hwnd );
+            if (!NtUserGetMessage( &msg, 0, 0, 0 )) break;
+        }
         if (NtUserCallMsgFilter( &msg, MSGF_SIZE )) continue;
 
         /* Exit on button-up, Return, or Esc */
@@ -950,6 +1133,7 @@ static void sys_command_size_move( HWND hwnd, WPARAM wparam )
         {
             NtUserTranslateMessage( &msg, 0 );
             NtUserDispatchMessage( &msg );
+            if (dragged.hwnd == hwnd) update_followed_window();
 
             /* It's possible that the window proc that handled the dispatch consumed a
              * WM_LBUTTONUP. Detect that and terminate the loop as if we'd gotten it. */
@@ -977,24 +1161,7 @@ static void sys_command_size_move( HWND hwnd, WPARAM wparam )
             }
         }
 
-        pt.x = max( pt.x, mouse_rect.left );
-        pt.x = min( pt.x, mouse_rect.right - 1 );
-        pt.y = max( pt.y, mouse_rect.top );
-        pt.y = min( pt.y, mouse_rect.bottom - 1 );
-
-        if (!parent)
-        {
-            MONITORINFO info;
-            RECT rect;
-
-            SetRect( &rect, pt.x, pt.y, pt.x, pt.y );
-            info = monitor_info_from_rect( rect, get_thread_dpi() );
-            if (outside_work_area) info.rcWork = info.rcMonitor;
-            pt.x = max( pt.x, info.rcWork.left );
-            pt.x = min( pt.x, info.rcWork.right - 1 );
-            pt.y = max( pt.y, info.rcWork.top );
-            pt.y = min( pt.y, info.rcWork.bottom - 1 );
-        }
+        clamp_drag_point( &pt, &mouse_rect, parent, outside_work_area );
 
         dx = pt.x - capture_point.x;
         dy = pt.y - capture_point.y;
@@ -1030,13 +1197,25 @@ static void sys_command_size_move( HWND hwnd, WPARAM wparam )
                 /* Windows sizes from where the pointer took the border, not from the
                  * rectangle WM_SIZING returned last time; WM_MOVING's rectangle does carry over */
                 if (syscommand == SC_SIZE && hittest != HTBORDER) sizing_rect = pointer_rect;
-                if (hittest == HTCAPTION || hittest == HTBORDER) OffsetRect( &sizing_rect, dx, dy );
-                if (on_left_border( hittest )) sizing_rect.left += dx;
-                else if (on_right_border( hittest )) sizing_rect.right += dx;
-                if (on_top_border( hittest )) sizing_rect.top += dy;
-                else if (on_bottom_border( hittest )) sizing_rect.bottom += dy;
+                move_dragged_edges( &sizing_rect, hittest, dx, dy );
                 capture_point = pt;
                 pointer_rect = sizing_rect;
+
+                if (dragged.hwnd && dragged.hwnd == hwnd)
+                {
+                    dragged.rect = sizing_rect;
+                    dragged.pos = pt;
+                    follow_pointer();
+                    if (NtGetTickCount() - last_paint < SIZED_REST_MS) continue;
+                    if (!set_dragged_size( hwnd, &sizing_rect ))
+                    {
+                        end_dragged_window();
+                        NtUserSetWindowPos( hwnd, 0, sizing_rect.left, sizing_rect.top, sizing_rect.right - sizing_rect.left,
+                                            sizing_rect.bottom - sizing_rect.top, 0 );
+                    }
+                    last_paint = NtGetTickCount();
+                    continue;
+                }
 
                 /* determine the hit location */
                 if (syscommand == SC_SIZE && hittest != HTBORDER)
@@ -1046,6 +1225,22 @@ static void sys_command_size_move( HWND hwnd, WPARAM wparam )
                     if (hittest >= HTLEFT && hittest <= HTBOTTOMRIGHT)
                         sizing_hit = WMSZ_LEFT + (hittest - HTLEFT);
                     send_message( hwnd, WM_SIZING, sizing_hit, (LPARAM)&sizing_rect );
+
+                    /* the first step; not for a program that chooses its sizes itself */
+                    if (can_follow && sizing_hit && EqualRect( &sizing_rect, &pointer_rect ) &&
+                        start_followed_window( hwnd ))
+                    {
+                        dragged.hwnd = hwnd;
+                        dragged.thread = GetCurrentThreadId();
+                        dragged.dpi = get_thread_dpi();
+                        dragged.hittest = hittest;
+                        dragged.mouse_rect = mouse_rect;
+                        dragged.rect = sizing_rect;
+                        dragged.pos = pt;
+                        follow_pointer();
+                    }
+                    if (dragged.hwnd == hwnd || !EqualRect( &sizing_rect, &pointer_rect )) can_follow = FALSE;
+                    if (dragged.hwnd == hwnd) continue;
                 }
                 else
                     send_message( hwnd, WM_MOVING, 0, (LPARAM)&sizing_rect );
@@ -1055,10 +1250,18 @@ static void sys_command_size_move( HWND hwnd, WPARAM wparam )
                 else
                 {
                     RECT rect = sizing_rect;
+                    BOOL whole = !parent && syscommand == SC_SIZE && win4wine_external_shell();
+
                     map_window_points( 0, parent, (POINT *)&rect, 2, get_thread_dpi() );
+                    if (whole) start_sizing_window( hwnd );
                     NtUserSetWindowPos( hwnd, 0, rect.left, rect.top,
                                         rect.right - rect.left, rect.bottom - rect.top,
                                         hittest == HTCAPTION ? SWP_NOSIZE : 0 );
+                    if (whole)
+                    {
+                        sizing_window = 0;
+                        paint_sized_window( hwnd, &last_paint );
+                    }
                 }
             }
         }
@@ -1066,6 +1269,23 @@ static void sys_command_size_move( HWND hwnd, WPARAM wparam )
 
     if (moved && !drag_full_windows)
         draw_moving_frame( parent, hdc, &sizing_rect, thickframe );
+    if (dragged.hwnd && dragged.hwnd == hwnd)
+    {
+        if (get_window_rect( hwnd, &rect, get_thread_dpi() ) && !EqualRect( &rect, &sizing_rect ) &&
+            !(msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE))
+        {
+            dragged.busy = TRUE;  /* the pointer no longer matters */
+            show_followed_window( &sizing_rect );
+            if (!set_dragged_size( hwnd, &sizing_rect ))
+            {
+                end_dragged_window();
+                NtUserSetWindowPos( hwnd, 0, sizing_rect.left, sizing_rect.top, sizing_rect.right - sizing_rect.left,
+                                    sizing_rect.bottom - sizing_rect.top, 0 );
+            }
+        }
+        end_dragged_window();
+    }
+    if (win4wine_external_shell()) start_sizing_window( 0 );
 
     set_capture_window( 0, GUI_INMOVESIZE, NULL );
     NtUserReleaseDC( parent, hdc );

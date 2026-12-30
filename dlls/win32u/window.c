@@ -2416,7 +2416,7 @@ static BOOL get_window_info( HWND hwnd, WINDOWINFO *info )
     return TRUE;
 }
 
-static NTSTATUS get_window_region( HWND hwnd, BOOL surface, HRGN *region, RECT *visible )
+NTSTATUS get_window_region( HWND hwnd, BOOL surface, HRGN *region, RECT *visible )
 {
     NTSTATUS status;
     RGNDATA *data;
@@ -2905,16 +2905,16 @@ static void copy_screen_to_new_surface( HWND hwnd, const RECT *window_rect )
 static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, struct window_surface *new_surface,
                               const struct window_rects *new_rects, const RECT *valid_rects )
 {
-    struct window_rects monitor_rects;
+    struct window_rects monitor_rects, followed_rects = *new_rects;
     WND *win;
     HWND owner_hint, surface_win = 0, toplevel;
     struct ratio scale;
     UINT dpi = get_thread_dpi();
-    BOOL ret, is_layered, is_child, need_icons = FALSE, surface_clip = TRUE;
+    BOOL ret, is_layered, is_child, need_icons = FALSE, surface_clip = TRUE, stretched = FALSE;
     struct window_rects old_rects;
     RECT extra_rects[3];
     struct window_surface *old_surface;
-    HICON icon, icon_small;
+    HICON icon = 0, icon_small = 0;
     ICONINFO ii, ii_small;
 
     toplevel = NtUserGetAncestor( hwnd, GA_ROOT );
@@ -2990,7 +2990,8 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
          * is set, which sends the whole new surface, still white */
         if (win4wine_external_shell() && !is_child && new_surface && new_surface != &dummy_surface && !is_layered &&
             ((swp_flags & SWP_SHOWWINDOW) ||
-             ((swp_flags & SWP_STATECHANGED) && old_surface && old_surface != new_surface)))
+             ((swp_flags & SWP_STATECHANGED) && old_surface && old_surface != new_surface) ||
+             (hwnd == sizing_window && !(swp_flags & SWP_NOSIZE))))
             hold_window_surface( new_surface, hwnd );
         if (surface_clip || !win4wine_external_shell() || has_other_process_child( surface_win ))
             update_surface_region( surface_win );
@@ -3046,6 +3047,11 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
             copy_screen_to_new_surface( hwnd, &new_rects->window );
         if (old_surface)
         {
+            if (!is_child && hwnd == sizing_window && new_surface && !is_layered && !(swp_flags & SWP_NOSIZE) &&
+                !get_followed_window_rects( hwnd, &followed_rects ))
+                stretched = stretch_sized_surface( hwnd, old_surface, new_surface, &old_rects, new_rects );
+            if (!is_child && hwnd == sizing_window && new_surface && !(swp_flags & SWP_NOSIZE))
+                fill_followed_surface( hwnd, new_surface, old_surface == new_surface ? &old_rects : NULL, new_rects );
             if (valid_rects)
             {
                 RECT rects[2] = {valid_rects[0], valid_rects[1]};
@@ -3114,8 +3120,21 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
         if (!owner_hint && !win4wine_external_shell()) owner_hint = NtUserWindowFromPoint(new_rects->window.left - 1, new_rects->window.top - 1);
         if (owner_hint) owner_hint = NtUserGetAncestor(owner_hint, GA_ROOT);
 
+        /* made smaller: the picture first, or the window loses its edges for a moment */
+        if (stretched && new_rects->visible.left == old_rects.visible.left && new_rects->visible.top == old_rects.visible.top &&
+            new_rects->visible.right <= old_rects.visible.right && new_rects->visible.bottom <= old_rects.visible.bottom)
+        {
+            sizing_picture_first = TRUE;
+            show_stretched_surface( new_surface );
+            stretched = FALSE;
+        }
+        /* win4wine: the screen has the size of the pointer, not yet the program's */
+        if (!is_child && get_followed_window_rects( hwnd, &followed_rects ))
+            monitor_rects = map_window_rects_virt_to_raw( followed_rects, dpi );
         user_driver->pWindowPosChanged( hwnd, insert_after, owner_hint, swp_flags, &monitor_rects,
                                         get_driver_window_surface( new_surface, scale ) );
+        sizing_picture_first = FALSE;
+        if (stretched) show_stretched_surface( new_surface );
         invalidate_opengl_swapchains( toplevel, hwnd );
         update_client_surfaces( toplevel );
     }
@@ -5092,6 +5111,12 @@ BOOL set_window_pos( WINDOWPOS *winpos, int parent_x, int parent_y )
             winpos->hwndInsertAfter = swp_owner_popups( winpos->hwnd, winpos->hwndInsertAfter );
     }
 
+    /* win4wine: child windows that move as the user drags the border may lie over each
+     * other's old place, not painted yet: they paint again instead of taking their pixels along */
+    if (sizing_window && !(winpos->flags & SWP_NOMOVE) && winpos->hwnd != sizing_window &&
+        NtUserGetAncestor( winpos->hwnd, GA_ROOT ) == sizing_window)
+        winpos->flags |= SWP_NOCOPYBITS;
+
     /* Common operations */
 
     calc_ncsize( winpos, &old_rects, &new_rects, valid_rects, parent_x, parent_y );
@@ -5128,7 +5153,9 @@ BOOL set_window_pos( WINDOWPOS *winpos, int parent_x, int parent_y )
             set_foreground_window( winpos->hwnd, FALSE, FALSE );
     }
 
-    if(!(orig_flags & SWP_DEFERERASE))
+    /* win4wine: while the user drags the border, the background waits for the paint */
+    if (!(orig_flags & SWP_DEFERERASE) &&
+        !(sizing_window && NtUserGetAncestor( winpos->hwnd, GA_ROOT ) == sizing_window))
     {
         /* erase parent when hiding or resizing child */
         if ((orig_flags & SWP_HIDEWINDOW) ||
@@ -5189,6 +5216,7 @@ BOOL WINAPI NtUserSetWindowPos( HWND hwnd, HWND after, INT x, INT y, INT cx, INT
 
     TRACE( "hwnd %p, after %p, %d,%d (%dx%d), flags %08x\n", hwnd, after, x, y, cx, cy, flags );
     if(TRACE_ON(win)) dump_winpos_flags(flags);
+    if (win4wine_external_shell()) follow_pointer();
 
     if (is_broadcast( hwnd ))
     {

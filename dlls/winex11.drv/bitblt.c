@@ -607,7 +607,7 @@ static int XGetImage_handler( Display *dpy, XErrorEvent *event, void *arg )
 
 /* A rootless X server (Xwayland) keeps no picture of the screen in its root
  * window: compose one from the top-level windows' own contents instead. */
-static BOOL is_rootless_screen( Drawable drawable )
+BOOL is_rootless_screen( Drawable drawable )
 {
     static int rootless = -1;
     int opcode, event, error;
@@ -1937,6 +1937,12 @@ static void x11drv_surface_set_clip( struct window_surface *window_surface, cons
     }
 }
 
+/* win4wine: the window that has the shape of its new, smaller size until it has that size */
+Window sized_shape_window;
+/* win4wine: the window that gets this place and size (in the root window) with its next picture */
+Window followed_window;
+RECT followed_rect;
+
 /***********************************************************************
  *           x11drv_surface_flush
  */
@@ -1949,6 +1955,7 @@ static BOOL x11drv_surface_flush( struct window_surface *window_surface, const R
     XImage *ximage = surface->image->ximage;
     const unsigned char *src = color_bits;
     unsigned char *dst = (unsigned char *)ximage->data;
+    BOOL grabbed;
 
     if (alpha_bits == -1)
     {
@@ -1984,6 +1991,15 @@ static BOOL x11drv_surface_flush( struct window_surface *window_surface, const R
                 ptr[x] |= alpha_bits;
     }
 
+    /* win4wine: place, size, shape and picture change at once, or the edges are cut for a moment */
+    if ((grabbed = (followed_window && followed_window == surface->window)))
+    {
+        XGrabServer( gdi_display );
+        XMoveResizeWindow( gdi_display, followed_window, followed_rect.left, followed_rect.top,
+                           followed_rect.right - followed_rect.left, followed_rect.bottom - followed_rect.top );
+        followed_window = 0;
+    }
+
     if (shape_changed)
     {
 #ifdef HAVE_LIBXSHAPE
@@ -2002,12 +2018,22 @@ static BOOL x11drv_surface_flush( struct window_surface *window_surface, const R
         }
 #endif /* HAVE_LIBXSHAPE */
     }
+#ifdef HAVE_LIBXSHAPE
+    /* win4wine: the window gets this size next; until then its old edges would stay visible */
+    if (!shape_bits && window_is_sizing( window_surface->hwnd ) == 2)
+    {
+        XRectangle size = { 0, 0, window_surface->bounds.right, window_surface->bounds.bottom };
+        XShapeCombineRectangles( gdi_display, surface->window, ShapeBounding, 0, 0, &size, 1, ShapeSet, YXBanded );
+        sized_shape_window = surface->window;
+    }
+#endif
 
     if (!put_shm_image( ximage, &surface->image->shminfo, surface->window, surface->gc, rect, dirty ))
         XPutImage( gdi_display, surface->window, surface->gc, ximage, dirty->left,
                    dirty->top, rect->left + dirty->left, rect->top + dirty->top,
                    dirty->right - dirty->left, dirty->bottom - dirty->top );
 
+    if (grabbed) XUngrabServer( gdi_display );
     XFlush( gdi_display );
 
     return TRUE;

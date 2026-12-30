@@ -1480,6 +1480,9 @@ BOOL X11DRV_GetCursorPos(LPPOINT pos)
         POINT old = *pos;
         *pos = root_to_virtual_screen( winX, winY );
         TRACE( "pointer at %s server pos %s\n", wine_dbgstr_point(pos), wine_dbgstr_point(&old) );
+        /* win4wine: a window's border no longer follows the pointer once the button is up,
+         * also before this thread has read that event */
+        if (window_is_sizing( 0 ) && (!(xstate & (Button1Mask | Button2Mask | Button3Mask)) || is_rootless_screen( root_window ))) ret = FALSE;
     }
     return ret;
 }

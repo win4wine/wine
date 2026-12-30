@@ -702,6 +702,16 @@ void hold_window_surface( struct window_surface *surface, HWND hwnd )
     if (msg) NtUserPostMessage( lost, msg, 0, 0 );
 }
 
+/* win4wine: the window whose border the user drags, while it gets its new size */
+HWND sizing_window;
+/* a second surface with the picture shown until it has painted, and whether that is
+ * newer than what is in the window's own surface */
+static struct window_surface *sizing_surface;
+static BOOL sizing_unpainted;
+BOOL sizing_picture_first;   /* the picture comes before the size: the window gets smaller */
+static HWND sizing_painter;  /* the window while it paints in the drag */
+BOOL following_pointer;      /* asking where the pointer is, to show the border there */
+
 /* Whether HWND or a window in it still has to paint. */
 static BOOL has_paint_pending( HWND hwnd )
 {
@@ -808,6 +818,641 @@ void flush_window_surface( HWND hwnd )
     window_surface_release( surface );
 }
 
+/* the parts of a window's picture that keep their size: the caption's height, the frame's
+ * right and bottom edges with what lies along them, and the end of the caption with its
+ * buttons */
+struct sized_margins
+{
+    int title, caption, right, bottom, buttons;
+};
+
+static void get_sized_margins( const struct window_rects *rects, struct sized_margins *margins )
+{
+    margins->caption = rects->client.top - rects->visible.top;
+    /* without the menu bar */
+    margins->title = min( margins->caption, get_system_metrics( SM_CYCAPTION ) + get_system_metrics( SM_CYFRAME ) +
+                          get_system_metrics( SM_CXPADDEDBORDER ));
+    /* with the sunken edge that a window in the client area often has */
+    margins->right = rects->visible.right - rects->client.right + get_system_metrics( SM_CXEDGE );
+    margins->bottom = rects->visible.bottom - rects->client.bottom + get_system_metrics( SM_CYEDGE );
+    margins->buttons = margins->right + 6 * (get_system_metrics( SM_CXSIZE ) + 2);
+    /* and scroll bars with the arrows at their ends, and a status bar, which stay at the edges too */
+    margins->right += 2 * get_system_metrics( SM_CXVSCROLL );
+    margins->bottom += 2 * get_system_metrics( SM_CYHSCROLL ) + 4;
+}
+
+static BOOL can_stretch( const SIZE *old_size, const SIZE *new_size, const struct sized_margins *margins )
+{
+    if (margins->right < 0 || margins->bottom < 0 || margins->caption < 0) return FALSE;
+    return min( old_size->cx, new_size->cx ) > 2 * margins->right + 2 &&
+           min( old_size->cy, new_size->cy ) > margins->caption + margins->bottom + 1;
+}
+
+/* where a pixel of a window that is now NEW_SIZE large comes from in its picture of
+ * OLD_SIZE: the last MARGIN pixels stay at the end, the ones before them are repeated */
+static inline int stretched_pos( int pos, int old_size, int new_size, int margin )
+{
+    if (pos >= new_size - margin) return pos - new_size + old_size;
+    return min( pos, old_size - margin - 1 );
+}
+
+/* the window's shape RGN (XP's round corners) in its new size, before the theme sets it,
+ * and what is clipped (OLD_CLIP) */
+static void stretch_surface_shape( struct window_surface *surface, HRGN rgn, HRGN old_clip,
+                                   const SIZE *old_size, const SIZE *new_size )
+{
+    HRGN shape = 0, clip = 0, new_part, old_part;
+    RGNDATA *data;
+    RECT *rects;
+    DWORD i, size;
+
+    if (rgn && (size = NtGdiGetRegionData( rgn, 0, NULL )) && (data = malloc( size )))
+    {
+        if (NtGdiGetRegionData( rgn, size, data ))
+        {
+            rects = (RECT *)data->Buffer;
+            for (i = 0; i < data->rdh.nCount; i++)
+            {
+                if (rects[i].left > old_size->cx / 2) rects[i].left += new_size->cx - old_size->cx;
+                if (rects[i].right > old_size->cx / 2) rects[i].right += new_size->cx - old_size->cx;
+                if (rects[i].top > old_size->cy / 2) rects[i].top += new_size->cy - old_size->cy;
+                if (rects[i].bottom > old_size->cy / 2) rects[i].bottom += new_size->cy - old_size->cy;
+            }
+            SetRect( &data->rdh.rcBound, 0, 0, new_size->cx, new_size->cy );
+            shape = NtGdiExtCreateRegion( NULL, size, data );
+        }
+        free( data );
+    }
+
+    /* the part that is not in the old shape or size was clipped; what else is clipped stays so */
+    if (old_clip)
+    {
+        clip = NtGdiCreateRectRgn( 0, 0, 0, 0 );
+        NtGdiCombineRgn( clip, old_clip, 0, RGN_COPY );
+        new_part = NtGdiCreateRectRgn( 0, 0, new_size->cx, new_size->cy );
+        old_part = NtGdiCreateRectRgn( 0, 0, old_size->cx, old_size->cy );
+        if (shape)
+        {
+            NtGdiCombineRgn( new_part, new_part, shape, RGN_AND );
+            NtGdiCombineRgn( old_part, old_part, rgn, RGN_AND );
+        }
+        NtGdiCombineRgn( new_part, new_part, old_part, RGN_DIFF );
+        NtGdiCombineRgn( clip, clip, new_part, RGN_OR );
+        NtGdiDeleteObjectApp( new_part );
+        NtGdiDeleteObjectApp( old_part );
+    }
+
+    window_surface_lock( surface );
+    if (surface->shape_region) NtGdiDeleteObjectApp( surface->shape_region );
+    surface->shape_region = shape;
+    window_surface_unlock( surface );
+    window_surface_set_clip( surface, clip );
+    if (clip) NtGdiDeleteObjectApp( clip );
+}
+
+/* the driver's window has the other surface's shape: send this one's with the next flush */
+static void forget_surface_shape( struct window_surface *surface )
+{
+    window_surface_lock( surface );
+    if (surface->shape_region && surface->shape_bitmap)
+    {
+        NtGdiDeleteObjectApp( surface->shape_bitmap );
+        surface->shape_bitmap = 0;
+    }
+    window_surface_unlock( surface );
+}
+
+/* Move the places where the picture is cut to grow or shrink further in, to the row and
+ * the column with the fewest changes, as between two buttons or two lines of text, and
+ * that are like the ones before them: not a control's border. */
+static void find_gaps( const DWORD *bits, const SIZE *size, struct sized_margins *margins )
+{
+    int x, y, count, best, right = margins->right, bottom = margins->bottom;
+
+    for (y = bottom, best = INT_MAX; y < min( bottom + 60, size->cy / 4 ); y++)
+    {
+        const DWORD *row = bits + (size->cy - y - 1) * size->cx;
+        for (x = 1, count = 0; x < size->cx; x++) count += (row[x] != row[x - 1]) + (row[x] != row[x - size->cx]);
+        if (count >= best) continue;
+        best = count;
+        margins->bottom = y;
+    }
+    for (x = right, best = INT_MAX; x < min( right + 120, size->cx / 4 ); x++)
+    {
+        const DWORD *col = bits + size->cx - x - 1;
+        for (y = margins->title + 1, count = 0; y < size->cy; y++)
+            count += (col[y * size->cx] != col[(y - 1) * size->cx]) + (col[y * size->cx] != col[y * size->cx - 1]);
+        if (count >= best) continue;
+        best = count;
+        margins->right = x;
+    }
+}
+
+/* Draw the picture OLD_BITS of OLD_SIZE in NEW_SIZE. Both may be the same. */
+static BOOL stretch_picture( DWORD *new_bits, int new_stride, const SIZE *new_size, const DWORD *old_bits, int old_stride,
+                             const SIZE *old_size, const struct sized_margins *margins )
+{
+    int i, x, y, src_y, margin, count, buttons = min( margins->buttons, min( old_size->cx, new_size->cx ) / 2 );
+    DWORD *row, *dst;
+
+    if (!(row = malloc( old_size->cx * sizeof(*row) ))) return FALSE;
+    /* in an order that reads each row before it is written, when both are the same */
+    for (i = 0; i < new_size->cy; i++)
+    {
+        y = new_size->cy > old_size->cy ? new_size->cy - 1 - i : i;
+        src_y = stretched_pos( y, old_size->cy, new_size->cy, margins->bottom );
+        margin = y < margins->title ? buttons : margins->right;
+        count = min( old_size->cx, new_size->cx ) - margin;
+        dst = new_bits + y * new_stride;
+        memcpy( row, old_bits + src_y * old_stride, old_size->cx * sizeof(*row) );
+        memcpy( dst, row, count * sizeof(*row) );
+        for (x = count; x < new_size->cx - margin; x++) dst[x] = row[count - 1];
+        memcpy( dst + new_size->cx - margin, row + old_size->cx - margin, margin * sizeof(*row) );
+    }
+    free( row );
+    return TRUE;
+}
+
+/*******************************************************************
+ *           stretch_sized_surface
+ *
+ * win4wine: make the picture of a window whose border the user drags, in its new
+ * size, before the window paints: the old one with the frame and the caption's
+ * buttons at the new edges, and the pixels next to them repeated in between.
+ * The new part of a surface is white otherwise. It goes to a surface of its own:
+ * child windows that move take their pixels along in the window's.
+ */
+BOOL stretch_sized_surface( HWND hwnd, struct window_surface *old_surface, struct window_surface *window_surface,
+                            const struct window_rects *old_rects, const struct window_rects *new_rects )
+{
+    struct window_surface *new_surface = sizing_surface;
+    char old_buf[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )], new_buf[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+    BITMAPINFO *old_info = (BITMAPINFO *)old_buf, *new_info = (BITMAPINFO *)new_buf;
+    SIZE old_size = { old_rects->visible.right - old_rects->visible.left, old_rects->visible.bottom - old_rects->visible.top };
+    SIZE new_size = { new_rects->visible.right - new_rects->visible.left, new_rects->visible.bottom - new_rects->visible.top };
+    struct sized_margins margins;
+    HRGN region = 0, clip = 0;
+    int old_stride, new_stride;
+    DWORD *old_bits, *new_bits;
+    RECT dummy;
+    BOOL ret = FALSE;
+
+    if (old_surface == &dummy_surface || window_surface == &dummy_surface) return FALSE;
+    if (window_surface->funcs == &scaled_surface_funcs || window_surface->funcs == &offscreen_window_surface_funcs) return FALSE;
+    /* the last picture, unless the window has painted since */
+    if (sizing_surface && sizing_unpainted) old_surface = sizing_surface;
+    if (!new_surface || !EqualRect( &new_surface->rect, &window_surface->rect ))
+    {
+        new_surface = NULL;
+        if (!user_driver->pCreateWindowSurface( hwnd, FALSE, &window_surface->rect, &new_surface ) || !new_surface) goto done;
+    }
+    if (old_surface->rect.left || old_surface->rect.top || new_surface->rect.left || new_surface->rect.top) goto done;
+    if (old_surface->rect.right < old_size.cx || old_surface->rect.bottom < old_size.cy) goto done;
+    if (new_surface->rect.right < new_size.cx || new_surface->rect.bottom < new_size.cy) goto done;
+    get_sized_margins( new_rects, &margins );
+    if (!can_stretch( &old_size, &new_size, &margins )) goto done;
+
+    window_surface_lock( old_surface );
+    if (new_surface != old_surface) window_surface_lock( new_surface );
+
+    old_bits = window_surface_get_color( old_surface, old_info );
+    new_bits = window_surface_get_color( new_surface, new_info );
+    if (old_bits && new_bits && old_info->bmiHeader.biBitCount == 32 && new_info->bmiHeader.biBitCount == 32)
+    {
+        old_stride = old_info->bmiHeader.biWidth;
+        new_stride = new_info->bmiHeader.biWidth;
+        if (old_info->bmiHeader.biHeight > 0)
+        {
+            old_bits += (old_info->bmiHeader.biHeight - 1) * old_stride;
+            old_stride = -old_stride;
+        }
+        if (new_info->bmiHeader.biHeight > 0)
+        {
+            new_bits += (new_info->bmiHeader.biHeight - 1) * new_stride;
+            new_stride = -new_stride;
+        }
+        ret = stretch_picture( new_bits, new_stride, &new_size, old_bits, old_stride, &old_size, &margins );
+        SetRect( &new_surface->bounds, 0, 0, new_size.cx, new_size.cy );
+    }
+
+    if (new_surface != old_surface) window_surface_unlock( new_surface );
+    window_surface_unlock( old_surface );
+
+done:
+    if (!ret)
+    {
+        /* the last picture has the old size: the next step starts from the window's own */
+        if (new_surface && new_surface != sizing_surface) window_surface_release( new_surface );
+        if (sizing_surface) window_surface_release( sizing_surface );
+        sizing_surface = NULL;
+        return FALSE;
+    }
+    if (new_surface != sizing_surface)
+    {
+        if (sizing_surface) window_surface_release( sizing_surface );
+        sizing_surface = new_surface;
+    }
+    if (get_window_region( hwnd, FALSE, &region, &dummy )) region = 0;
+    window_surface_lock( window_surface );
+    if (window_surface->clip_region)
+    {
+        clip = NtGdiCreateRectRgn( 0, 0, 0, 0 );
+        NtGdiCombineRgn( clip, window_surface->clip_region, 0, RGN_COPY );
+    }
+    window_surface_unlock( window_surface );
+    stretch_surface_shape( new_surface, region, clip, &old_size, &new_size );
+    if (region) NtGdiDeleteObjectApp( region );
+    if (clip) NtGdiDeleteObjectApp( clip );
+    return TRUE;
+}
+
+/* win4wine: show that picture; all of SURFACE, the window's own, follows when it has painted */
+void show_stretched_surface( struct window_surface *surface )
+{
+    forget_surface_shape( sizing_surface );
+    window_surface_flush( sizing_surface );
+    forget_surface_shape( surface );
+    window_surface_lock( surface );
+    surface->bounds = surface->rect;
+    window_surface_unlock( surface );
+}
+
+/* win4wine: before a step of the drag, and with HWND 0 after the last one */
+void start_sizing_window( HWND hwnd )
+{
+    if (hwnd) sizing_unpainted = has_paint_pending( hwnd );
+    else if (sizing_surface)
+    {
+        window_surface_release( sizing_surface );
+        sizing_surface = NULL;
+    }
+    sizing_window = hwnd;
+}
+
+/*******************************************************************
+ *           paint_sized_window
+ *
+ * win4wine: after a step of the drag. The next mouse move comes before WM_PAINT;
+ * paint when the last time (LAST) is long ago, or the contents would only
+ * follow when the pointer stops.
+ */
+#define SIZED_PAINT_MS 100
+void paint_sized_window( HWND hwnd, DWORD *last )
+{
+    if (NtGetTickCount() - *last < SIZED_PAINT_MS) return;
+    /* the last child to paint has nothing pending while it still draws */
+    sizing_painter = hwnd;
+    NtUserRedrawWindow( hwnd, NULL, 0, RDW_UPDATENOW | RDW_ALLCHILDREN );
+    sizing_painter = 0;
+    flush_window_surface( hwnd );
+    *last = NtGetTickCount();
+}
+
+/* win4wine: while the user drags a border with the mouse, the screen shows the window as
+ * large as the pointer has it, and the program gets a new size when it is done with the last
+ * one. PICTURE is what the window last painted; the screen has that, stretched to RECTS. */
+static struct
+{
+    HWND hwnd;
+    BOOL shown;                  /* the screen has the stretched picture, not the window's surface */
+    BOOL old;                    /* the window has shown itself since the picture */
+    struct window_rects rects;
+    DWORD *bits;                 /* the picture, top down */
+    SIZE size;
+    struct sized_margins margins;
+    HRGN region, clip;           /* the window's region and what its surface clips, then */
+} followed;
+
+/* the window's surface, when a picture can be made of it, and its rectangles */
+static struct window_surface *get_followed_surface( HWND hwnd, struct window_rects *rects )
+{
+    struct window_surface *surface;
+    WND *win;
+
+    if (!(win = get_win_ptr( hwnd )) || win == WND_OTHER_PROCESS || win == WND_DESKTOP) return NULL;
+    if ((surface = win->surface)) window_surface_add_ref( surface );
+    *rects = win->rects;
+    release_win_ptr( win );
+    if (!surface) return NULL;
+    if (surface != &dummy_surface && surface->funcs != &scaled_surface_funcs &&
+        surface->funcs != &offscreen_window_surface_funcs && !surface->alpha_mask &&
+        surface->color_key == CLR_INVALID && surface->alpha_bits == -1 && !surface->rect.left && !surface->rect.top &&
+        surface->rect.right >= rects->visible.right - rects->visible.left &&
+        surface->rect.bottom >= rects->visible.bottom - rects->visible.top)
+        return surface;
+    window_surface_release( surface );
+    return NULL;
+}
+
+/* Take a new picture when the window has painted since the last one. */
+static BOOL take_followed_picture(void)
+{
+    char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+    BITMAPINFO *info = (BITMAPINFO *)buffer;
+    struct window_surface *surface;
+    struct window_rects rects;
+    HRGN region = 0;
+    BOOL ret = FALSE;
+    RECT dummy;
+    DWORD *src, *bits;
+    int y, stride;
+    SIZE size;
+
+    if (!followed.old && has_paint_pending( followed.hwnd )) return FALSE;
+    if (!(surface = get_followed_surface( followed.hwnd, &rects ))) return FALSE;
+    size.cx = rects.visible.right - rects.visible.left;
+    size.cy = rects.visible.bottom - rects.visible.top;
+    if (get_window_region( followed.hwnd, FALSE, &region, &dummy )) region = 0;
+
+    window_surface_lock( surface );
+    if (followed.bits && !followed.old && size.cx == followed.size.cx && size.cy == followed.size.cy && IsRectEmpty( &surface->bounds )) goto done;
+    if (size.cx <= 0 || size.cy <= 0 || !(src = window_surface_get_color( surface, info )) || info->bmiHeader.biBitCount != 32) goto done;
+    if (!followed.bits || size.cx != followed.size.cx || size.cy != followed.size.cy)
+    {
+        if (!(bits = realloc( followed.bits, size.cx * size.cy * sizeof(*bits) ))) goto done;
+        followed.bits = bits;
+        followed.size = size;
+    }
+    stride = info->bmiHeader.biWidth;
+    if (info->bmiHeader.biHeight > 0)
+    {
+        src += (info->bmiHeader.biHeight - 1) * stride;
+        stride = -stride;
+    }
+    for (y = 0; y < size.cy; y++) memcpy( followed.bits + y * size.cx, src + y * stride, size.cx * sizeof(*src) );
+    get_sized_margins( &rects, &followed.margins );
+    find_gaps( followed.bits, &size, &followed.margins );
+    followed.old = FALSE;
+    reset_bounds( &surface->bounds );
+    if (followed.region) NtGdiDeleteObjectApp( followed.region );
+    followed.region = region;
+    region = 0;
+    if (followed.clip) NtGdiDeleteObjectApp( followed.clip );
+    followed.clip = 0;
+    if (surface->clip_region)
+    {
+        followed.clip = NtGdiCreateRectRgn( 0, 0, 0, 0 );
+        NtGdiCombineRgn( followed.clip, surface->clip_region, 0, RGN_COPY );
+    }
+    ret = TRUE;
+done:
+    window_surface_unlock( surface );
+    window_surface_release( surface );
+    if (region) NtGdiDeleteObjectApp( region );
+    return ret;
+}
+
+/* Give the driver's window the size that the screen shows. */
+static void set_followed_size( HWND hwnd, const struct window_rects *rects )
+{
+    UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | WINE_SWP_RESIZABLE;
+    struct window_rects monitor_rects = map_window_rects_virt_to_raw( *rects, get_thread_dpi() );
+    user_driver->pWindowPosChanged( hwnd, 0, 0, flags, &monitor_rects, NULL );
+}
+
+/* the window's rectangles if WINDOW were its window rectangle */
+static void get_followed_rects( const RECT *window, struct window_rects *rects )
+{
+    struct window_rects old = *rects;
+
+    rects->window = *window;
+#define MOVE_EDGES(r) SetRect( &rects->r, window->left + old.r.left - old.window.left, window->top + old.r.top - old.window.top, \
+                               window->right + old.r.right - old.window.right, window->bottom + old.r.bottom - old.window.bottom )
+    MOVE_EDGES( visible );
+    MOVE_EDGES( client );
+#undef MOVE_EDGES
+}
+
+/* except in KEEP, if there is one */
+static BOOL draw_followed_picture( struct window_surface *surface, const SIZE *size, const RECT *keep )
+{
+    char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+    BITMAPINFO *info = (BITMAPINFO *)buffer;
+    DWORD *bits, *picture = NULL;
+    int stride, y, left, right;
+    BOOL ret = FALSE;
+
+    if (keep && !(picture = malloc( size->cx * size->cy * sizeof(*picture) ))) return FALSE;
+    window_surface_lock( surface );
+    if ((bits = window_surface_get_color( surface, info )) && info->bmiHeader.biBitCount == 32)
+    {
+        stride = info->bmiHeader.biWidth;
+        if (info->bmiHeader.biHeight > 0)
+        {
+            bits += (info->bmiHeader.biHeight - 1) * stride;
+            stride = -stride;
+        }
+        ret = stretch_picture( picture ? picture : bits, picture ? size->cx : stride, size,
+                               followed.bits, followed.size.cx, &followed.size, &followed.margins );
+        for (y = 0; ret && picture && y < size->cy; y++)
+        {
+            left = right = size->cx;
+            if (y >= keep->top && y < keep->bottom)
+            {
+                left = min( max( keep->left, 0 ), size->cx );
+                right = min( max( keep->right, left ), size->cx );
+            }
+            memcpy( bits + y * stride, picture + y * size->cx, left * sizeof(*bits) );
+            memcpy( bits + y * stride + right, picture + y * size->cx + right, (size->cx - right) * sizeof(*bits) );
+        }
+        SetRect( &surface->bounds, 0, 0, size->cx, size->cy );
+    }
+    window_surface_unlock( surface );
+    free( picture );
+    return ret;
+}
+
+/* win4wine: the program gives HWND a new size: until each part has painted, also one that
+ * does so later on, its surface has the picture there and not white or the old border.
+ * What the surface has of the old client area (OLD_RECTS, if it is the same surface)
+ * stays: the window keeps it, and child windows that move take their pixels from there. */
+void fill_followed_surface( HWND hwnd, struct window_surface *surface, const struct window_rects *old_rects,
+                            const struct window_rects *rects )
+{
+    SIZE size = { rects->visible.right - rects->visible.left, rects->visible.bottom - rects->visible.top };
+    RECT keep;
+
+    if (!hwnd || hwnd != followed.hwnd || !followed.bits || followed.old || surface == &dummy_surface) return;
+    if (surface->rect.left || surface->rect.top || surface->rect.right < size.cx || surface->rect.bottom < size.cy) return;
+    if (!can_stretch( &followed.size, &size, &followed.margins )) return;
+    if (old_rects)
+    {
+        keep = old_rects->client;
+        OffsetRect( &keep, -old_rects->visible.left, -old_rects->visible.top );
+    }
+    draw_followed_picture( surface, &size, old_rects ? &keep : NULL );
+}
+
+/*******************************************************************
+ *           show_followed_window
+ *
+ * win4wine: show the window as if WINDOW_RECT were its rectangle (NULL: where the screen
+ * has it, with a new picture). The program does not notice.
+ */
+BOOL show_followed_window( const RECT *window_rect )
+{
+    struct window_surface *surface;
+    struct window_rects rects;
+    HWND old_window = sizing_window;
+    BOOL ret;
+    RECT rect;
+    SIZE size;
+
+    if (!followed.hwnd || !followed.bits) return FALSE;
+    if (!followed.shown)
+    {
+        if (!window_rect || EqualRect( window_rect, &followed.rects.window )) return TRUE;
+        take_followed_picture();
+    }
+    else if (window_rect && EqualRect( window_rect, &followed.rects.window )) return TRUE;
+    if (!(surface = get_followed_surface( followed.hwnd, &rects ))) return FALSE;
+    window_surface_release( surface );
+    rect = window_rect ? *window_rect : followed.rects.window;
+    get_followed_rects( &rect, &rects );
+    size.cx = rects.visible.right - rects.visible.left;
+    size.cy = rects.visible.bottom - rects.visible.top;
+    if (!can_stretch( &followed.size, &size, &followed.margins )) return FALSE;
+
+    if (!sizing_surface || sizing_surface->rect.right < size.cx || sizing_surface->rect.bottom < size.cy)
+    {
+        SetRect( &rect, 0, 0, (size.cx + 383) & ~127, (size.cy + 383) & ~127 );
+        surface = NULL;
+        if (!user_driver->pCreateWindowSurface( followed.hwnd, FALSE, &rect, &surface ) || !surface) return FALSE;
+        if (sizing_surface) window_surface_release( sizing_surface );
+        sizing_surface = surface;
+    }
+
+    sizing_window = followed.hwnd;
+    user_driver->pWindowPosChanging( followed.hwnd, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
+                                     followed.region != 0, &rects );
+    ret = draw_followed_picture( sizing_surface, &size, NULL );
+    if (ret)
+    {
+        stretch_surface_shape( sizing_surface, followed.region, followed.clip, &followed.size, &size );
+        forget_surface_shape( sizing_surface );
+        followed.shown = TRUE;
+        followed.rects = rects;
+        /* the driver keeps the place and size for the picture, and shows both at once */
+        set_followed_size( followed.hwnd, &rects );
+        window_surface_flush( sizing_surface );
+    }
+    sizing_window = old_window;
+    return ret;
+}
+
+/* win4wine: show what the window has painted since the last picture, if it has */
+void update_followed_window(void)
+{
+    if (followed.hwnd && followed.shown && take_followed_picture()) show_followed_window( NULL );
+}
+
+/* win4wine: the window has the size that the screen shows, and has painted: show it itself */
+BOOL settle_followed_window(void)
+{
+    struct window_surface *surface;
+    struct window_rects rects;
+
+    if (!followed.shown) return TRUE;
+    if (has_paint_pending( followed.hwnd )) return FALSE;
+    if (!(surface = get_followed_surface( followed.hwnd, &rects ))) return FALSE;
+    if (!EqualRect( &rects.visible, &followed.rects.visible ))
+    {
+        window_surface_release( surface );
+        return FALSE;
+    }
+    forget_surface_shape( surface );
+    window_surface_lock( surface );
+    surface->bounds = surface->rect;
+    window_surface_unlock( surface );
+    followed.shown = FALSE;
+    followed.old = TRUE;
+    window_surface_flush( surface );
+    window_surface_release( surface );
+    return TRUE;
+}
+
+/* win4wine: from now on show_followed_window sets what the screen shows of HWND; not
+ * where the driver cannot tell where the pointer is and do so (Xwayland) */
+BOOL start_followed_window( HWND hwnd )
+{
+    struct window_surface *surface;
+    struct window_rects rects;
+    POINT pt = {0};
+    BOOL ret;
+
+    if (followed.hwnd) return FALSE;
+    following_pointer = TRUE;
+    ret = user_driver->pGetCursorPos( &pt );
+    following_pointer = FALSE;
+    if (!ret || !(surface = get_followed_surface( hwnd, &rects ))) return FALSE;
+    window_surface_release( surface );
+    followed.hwnd = hwnd;
+    followed.rects = rects;
+    followed.old = TRUE;  /* also when something waits to be painted: the screen shows the same */
+    if (take_followed_picture()) return TRUE;
+    stop_followed_window();
+    return FALSE;
+}
+
+/* win4wine: the screen shows the window itself again, in its own size */
+void stop_followed_window(void)
+{
+    struct window_surface *surface;
+    struct window_rects rects;
+    BOOL shown = followed.shown;
+    HWND hwnd = followed.hwnd;
+
+    if (!hwnd) return;
+    if (shown && settle_followed_window()) shown = FALSE;
+    free( followed.bits );
+    if (followed.region) NtGdiDeleteObjectApp( followed.region );
+    if (followed.clip) NtGdiDeleteObjectApp( followed.clip );
+    memset( &followed, 0, sizeof(followed) );
+
+    /* the window manager has a say again */
+    if (!(surface = get_followed_surface( hwnd, &rects ))) return;
+    set_followed_size( hwnd, &rects );
+    if (shown)
+    {
+        forget_surface_shape( surface );
+        window_surface_lock( surface );
+        surface->bounds = surface->rect;
+        window_surface_unlock( surface );
+        window_surface_flush( surface );
+    }
+    window_surface_release( surface );
+}
+
+/* win4wine: the rectangles that the screen shows HWND with, when it is not at its own */
+BOOL get_followed_window_rects( HWND hwnd, struct window_rects *rects )
+{
+    if (!hwnd || hwnd != followed.hwnd) return FALSE;
+    if (followed.shown) *rects = followed.rects;
+    return TRUE;
+}
+
+/* win4wine: let a window whose border the user drags paint now */
+void paint_followed_window( HWND hwnd )
+{
+    sizing_painter = hwnd;
+    NtUserRedrawWindow( hwnd, NULL, 0, RDW_UPDATENOW | RDW_ALLCHILDREN );
+    sizing_painter = 0;
+    update_followed_window();
+}
+
+/* Whether the user drags HWND's border and it is getting its new size: 2 when it
+ * gets smaller and the picture in the new size comes before the size, or else 1.
+ * 3 when what the screen shows follows the pointer on its own: the driver sets the
+ * place, size and picture itself, all at once, until this ends.
+ * With HWND 0, whether the pointer only matters while a button is down. */
+W32KAPI UINT window_is_sizing( HWND hwnd )
+{
+    if (!hwnd) return following_pointer;
+    if (hwnd != sizing_window && hwnd != followed.hwnd) return 0;
+    if (hwnd == followed.hwnd) return 3;
+    return sizing_picture_first ? 2 : 1;
+}
+
 static BOOL frame_held( struct window_surface *surface )
 {
     DWORD now = NtGetTickCount();
@@ -841,7 +1486,7 @@ static BOOL surface_held( struct window_surface *surface )
     }
     pthread_mutex_unlock( &held_surfaces_lock );
     if (!hwnd) return FALSE;
-    if (!expired && (posted || has_paint_pending( hwnd ))) return TRUE;
+    if (!expired && (posted || hwnd == sizing_window || hwnd == sizing_painter || has_paint_pending( hwnd ))) return TRUE;
 
     pthread_mutex_lock( &held_surfaces_lock );
     if (held_surfaces[i].surface == surface)
@@ -869,8 +1514,10 @@ void window_surface_flush( struct window_surface *surface )
     BOOL flushed = FALSE;
     void *color_bits;
 
+    /* win4wine: the screen shows a picture of the window in another size */
+    if (followed.shown && surface->hwnd == followed.hwnd && surface != sizing_surface) return;
     /* the bounds stay dirty, for the flush after its paint */
-    if (win4wine_external_shell() && (frame_held( surface ) || surface_held( surface ))) return;
+    if (win4wine_external_shell() && surface != sizing_surface && (frame_held( surface ) || surface_held( surface ))) return;
 
     window_surface_lock( surface );
 
@@ -2219,6 +2866,7 @@ HDC WINAPI NtUserBeginPaint( HWND hwnd, PAINTSTRUCT *ps )
     RECT rect;
     UINT flags = UPDATE_NONCLIENT | UPDATE_ERASE | UPDATE_PAINT | UPDATE_INTERNALPAINT | UPDATE_NOCHILDREN;
 
+    if (win4wine_external_shell()) follow_pointer();
     if (has_caret( hwnd )) NtUserHideCaret( hwnd );
 
     if (!(hrgn = send_ncpaint( hwnd, NULL, &flags ))) return 0;
