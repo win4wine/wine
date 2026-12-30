@@ -24,6 +24,7 @@
 #include "windef.h"
 #include "winbase.h"
 #include "ole2.h"
+#include "setupapi.h"
 #include "rpcproxy.h"
 #include "wine/debug.h"
 
@@ -135,4 +136,20 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv)
         return CLASS_E_CLASSNOTAVAILABLE;
 
     return IClassFactory_QueryInterface(cf, riid, ppv);
+}
+
+/* The network device setup class's installer and property page provider, as
+ * a class key names them (Installer32, EnumPropPages32). Wine installs the
+ * network adapters' devices itself: the installer leaves every request to
+ * SetupAPI's default handling, and the provider adds no pages. */
+DWORD WINAPI NetClassInstaller( DI_FUNCTION function, HDEVINFO set, SP_DEVINFO_DATA *device )
+{
+    TRACE( "(%#x %p %p)\n", function, set, device );
+    return ERROR_DI_DO_DEFAULT;
+}
+
+BOOL WINAPI NetPropPageProvider( SP_PROPSHEETPAGE_REQUEST *request, LPFNADDPROPSHEETPAGE add, LPARAM param )
+{
+    TRACE( "(%p %p %#Ix)\n", request, add, param );
+    return FALSE;
 }

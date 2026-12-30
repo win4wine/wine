@@ -7,8 +7,8 @@
 @ stub ModemClassCoInstaller
 @ stub NetCfgDiagFromCommandArgs
 @ stub NetCfgDiagRepairRegistryBindings
-@ stub NetClassInstaller
-@ stub NetPropPageProvider
+@ stdcall NetClassInstaller(long ptr ptr)
+@ stdcall NetPropPageProvider(ptr ptr long)
 @ stub RasAddBindings
 @ stub RasCountBindings
 @ stub RasRemoveBindings
