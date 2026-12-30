@@ -27,6 +27,7 @@
 #include "wine/test.h"
 #include "v6util.h"
 #include "msg.h"
+#include "resources.h"
 
 #define WM_TD_CALLBACK (WM_APP) /* Custom dummy message to wrap callback notifications */
 
@@ -858,6 +859,34 @@ static void test_wm_close(void)
     run_test(&info, IDCANCEL, 0, FALSE, msg_handle_wm_close, "send WM_CLOSE with a cancel button");
 }
 
+static HRESULT CALLBACK resource_title_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, LONG_PTR data)
+{
+    WCHAR title[64];
+
+    if (msg == TDN_CREATED)
+    {
+        GetWindowTextW(hwnd, title, ARRAY_SIZE(title));
+        /* the string only: the strings of a string table need not end with a null */
+        ok(!lstrcmpW(title, L"abc"), "got %s\n", wine_dbgstr_w(title));
+        SendMessageW(hwnd, TDM_CLICK_BUTTON, IDOK, 0);
+    }
+    return S_OK;
+}
+
+static void test_resource_title(void)
+{
+    TASKDIALOGCONFIG info = {0};
+    HRESULT hr;
+
+    info.cbSize = sizeof(info);
+    info.hInstance = GetModuleHandleW(NULL);
+    info.pszWindowTitle = MAKEINTRESOURCEW(IDS_TBADD1);
+    info.dwCommonButtons = TDCBF_OK_BUTTON;
+    info.pfCallback = resource_title_proc;
+    hr = pTaskDialogIndirect(&info, NULL, NULL, NULL);
+    ok(hr == S_OK, "got %#lx\n", hr);
+}
+
 START_TEST(taskdialog)
 {
     ULONG_PTR ctx_cookie;
@@ -900,6 +929,7 @@ START_TEST(taskdialog)
     test_verification_box();
     test_navigate_page();
     test_wm_close();
+    test_resource_title();
 
     unload_v6_module(ctx_cookie, hCtx);
 }

@@ -144,17 +144,24 @@ static DLGTEMPLATE *create_taskdialog_template(const TASKDIALOGCONFIG *taskconfi
 {
     unsigned int size, title_size;
     static const WORD fontsize = 0x7fff;
-    const WCHAR *titleW = NULL;
+    const WCHAR *titleW = NULL, *resW;
     DLGTEMPLATE *template;
     WCHAR pathW[MAX_PATH];
     char *ptr;
+    int length;
 
     /* Window title */
     if (!taskconfig->pszWindowTitle)
         titleW = taskdialog_get_exe_name(pathW, ARRAY_SIZE(pathW));
     else if (IS_INTRESOURCE(taskconfig->pszWindowTitle))
     {
-        if (!LoadStringW(taskconfig->hInstance, LOWORD(taskconfig->pszWindowTitle), (WCHAR *)&titleW, 0))
+        /* a string of a string table need not end with a null (Windows' do not) */
+        if ((length = LoadStringW(taskconfig->hInstance, LOWORD(taskconfig->pszWindowTitle), (WCHAR *)&resW, 0)))
+        {
+            lstrcpynW(pathW, resW, min(length + 1, ARRAY_SIZE(pathW)));
+            titleW = pathW;
+        }
+        else
             titleW = taskdialog_get_exe_name(pathW, ARRAY_SIZE(pathW));
     }
     else
