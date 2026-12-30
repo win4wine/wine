@@ -47,8 +47,8 @@
 @ stub MprAdminPortReset
 @ stub MprAdminRegisterConnectionNotification
 @ stub MprAdminSendUserMessage
-@ stub MprAdminServerConnect
-@ stub MprAdminServerDisconnect
+@ stdcall MprAdminServerConnect(wstr ptr)
+@ stdcall MprAdminServerDisconnect(ptr)
 @ stub MprAdminServerGetCredentials
 @ stub MprAdminServerGetInfo
 @ stub MprAdminServerSetCredentials
@@ -66,7 +66,7 @@
 @ stub MprAdminUserSetInfo
 @ stub MprAdminUserWrite
 @ stub MprAdminUserWriteProfFlags
-@ stub MprConfigBufferFree
+@ stdcall MprConfigBufferFree(ptr)
 @ stub MprConfigGetFriendlyName
 @ stub MprConfigGetGuidName
 @ stub MprConfigInterfaceCreate
@@ -83,7 +83,7 @@
 @ stub MprConfigInterfaceTransportSetInfo
 @ stub MprConfigServerBackup
 @ stdcall MprConfigServerConnect(wstr ptr)
-@ stub MprConfigServerDisconnect
+@ stdcall MprConfigServerDisconnect(ptr)
 @ stub MprConfigServerGetInfo
 @ stub MprConfigServerInstall
 @ stub MprConfigServerRefresh

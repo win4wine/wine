@@ -72,3 +72,46 @@ DWORD APIENTRY MprConfigServerConnect(LPWSTR server_name, HANDLE *hmprconfig)
 
     return ERROR_NOT_SUPPORTED;
 }
+
+/***********************************************************************
+ *      MprAdminServerConnect (MPRAPI.@)
+ *
+ * There is no Routing and Remote Access service. Windows XP's TCP/IP
+ * settings ask it when they are applied, and carry on without it; Windows XP
+ * returns RPC_S_UNKNOWN_IF when the service is not running (its RPC
+ * interface is not registered).
+ */
+DWORD APIENTRY MprAdminServerConnect(LPWSTR server_name, HANDLE *server)
+{
+    FIXME("server_name %s, server %p semi-stub.\n", debugstr_w(server_name), server);
+
+    if (server) *server = NULL;
+
+    return RPC_S_UNKNOWN_IF;
+}
+
+/***********************************************************************
+ *      MprAdminServerDisconnect (MPRAPI.@)
+ */
+void APIENTRY MprAdminServerDisconnect(HANDLE server)
+{
+    TRACE("server %p.\n", server);
+}
+
+/***********************************************************************
+ *      MprConfigServerDisconnect (MPRAPI.@)
+ */
+void APIENTRY MprConfigServerDisconnect(HANDLE hmprconfig)
+{
+    TRACE("hmprconfig %p.\n", hmprconfig);
+}
+
+/***********************************************************************
+ *      MprConfigBufferFree (MPRAPI.@)
+ */
+DWORD APIENTRY MprConfigBufferFree(void *buffer)
+{
+    TRACE("buffer %p.\n", buffer);
+
+    return NO_ERROR;
+}
