@@ -2174,6 +2174,7 @@ HICON WINAPI CreateIconIndirect(PICONINFO iconinfo)
     struct cursoricon_frame frame = { 0 };
     struct cursoricon_desc desc = { .frames = &frame };
     BITMAP bmpXor, bmpAnd;
+    DIBSECTION dib;
     HICON ret;
     HDC hdc;
 
@@ -2221,7 +2222,10 @@ HICON WINAPI CreateIconIndirect(PICONINFO iconinfo)
 
     DeleteDC( hdc );
 
-    frame.alpha = create_alpha_bitmap( iconinfo->hbmColor, NULL, NULL );
+    /* Windows 2000 has no icons with alpha. Its shell32 draws a program's icon on a page: the
+     * drawing sets the alpha of some pixels, and those left at 0 are not transparent. */
+    if (win4wine_shell() != WIN4WINE_SHELL_WIN2K || GetObjectW( iconinfo->hbmColor, sizeof(dib), &dib ) == sizeof(dib))
+        frame.alpha = create_alpha_bitmap( iconinfo->hbmColor, NULL, NULL );
 
     if (iconinfo->fIcon)
     {
