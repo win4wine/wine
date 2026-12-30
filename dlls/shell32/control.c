@@ -39,6 +39,7 @@
 #include "cpanel.h"
 #include "shresdef.h"
 #include "shell32_main.h"
+#include "wine/win4wine.h"
 
 #define MAX_STRING_LEN      1024
 
@@ -818,7 +819,35 @@ static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
             sp = 0;
         }
 
-        if (!applet->proc(applet->hWnd, CPL_STARTWPARMSW, sp, (LPARAM)extraPmts))
+        if (win4wine_shell() == WIN4WINE_SHELL_WIN7)
+        {
+            /* win4wine: as Windows 7 (measured with an applet that logs its
+             * messages): parameters go with CPL_STARTWPARMSW, then with
+             * CPL_STARTWPARMSA when the applet does not take them; without
+             * parameters, CPL_DBLCLK only (Wine sends CPL_STARTWPARMSW with
+             * no parameters, which Windows 7's applets do not expect). */
+            BOOL handled = FALSE;
+
+            if (extraPmts)
+            {
+                handled = applet->proc(applet->hWnd, CPL_STARTWPARMSW, sp, (LPARAM)extraPmts);
+                if (!handled)
+                {
+                    int len = WideCharToMultiByte(CP_ACP, 0, extraPmts, -1, NULL, 0, NULL, NULL);
+                    char *params = malloc(len);
+
+                    if (params)
+                    {
+                        WideCharToMultiByte(CP_ACP, 0, extraPmts, -1, params, len, NULL, NULL);
+                        handled = applet->proc(applet->hWnd, CPL_STARTWPARMSA, sp, (LPARAM)params);
+                        free(params);
+                    }
+                }
+            }
+            if (!handled)
+                applet->proc(applet->hWnd, CPL_DBLCLK, sp, applet->info[sp].data);
+        }
+        else if (!applet->proc(applet->hWnd, CPL_STARTWPARMSW, sp, (LPARAM)extraPmts))
             applet->proc(applet->hWnd, CPL_DBLCLK, sp, applet->info[sp].data);
 
         Control_UnloadApplet(applet);
