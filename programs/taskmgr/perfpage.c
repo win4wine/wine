@@ -220,7 +220,7 @@ static DWORD WINAPI PerformancePageRefreshThread(void *lpParameter)
 			 */ 
 			TotalHandles = PerfDataGetSystemHandleCount();
 			TotalThreads = PerfDataGetTotalThreadCount();
-			TotalProcesses = PerfDataGetProcessCount();
+			TotalProcesses = PerfDataGetTotalProcessCount();
 			wsprintfW(Text, L"%u", TotalHandles);
 			SetWindowTextW(hPerformancePageTotalsHandleCountEdit, Text);
 			wsprintfW(Text, L"%u", TotalThreads);
@@ -276,9 +276,6 @@ PerformancePageWndProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 		GetClientRect(hDlg, &rc);
 		nPerformancePageWidth = rc.right;
 		nPerformancePageHeight = rc.bottom;
-
-		/*  Update window position */
-		SetWindowPos(hDlg, NULL, 15, 30, 0, 0, SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOSIZE|SWP_NOZORDER);
 
 		/* 
 		 *  Get handles to all the controls

@@ -48,6 +48,10 @@ typedef struct _PERFDATA
 	TIME				UserTime;
 	TIME				KernelTime;
 	BOOL				Wow64Process;
+	ULONG				ParentProcessId;
+	/* a Linux process (win4wine), whose id means nothing to the Windows API */
+	BOOL				Unix;
+	ULONGLONG			UnixStartTime;
 } PERFDATA, *PPERFDATA;
 
 /* SystemPageFileInformation (18) */
@@ -69,7 +73,11 @@ struct _SYSTEM_PAGEFILE_INFORMATION
 BOOL	PerfDataInitialize(void);
 void	PerfDataRefresh(void);
 
-ULONG	PerfDataGetProcessCount(void);
+ULONG	PerfDataGetProcessCount(void);          /* in the list */
+ULONG	PerfDataGetTotalProcessCount(void);     /* with those of other users that it leaves out */
+BOOL	PerfDataGetProcess(ULONG Index, PPERFDATA pData);
+ULONG	PerfDataFindProcess(ULONG ProcessId, BOOL Unix);  /* its index, or the count */
+void	PerfDataSort(void);
 ULONG	PerfDataGetProcessorUsage(void);
 ULONG	PerfDataGetProcessorSystemUsage(void);
 

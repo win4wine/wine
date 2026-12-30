@@ -31,6 +31,16 @@
 
 WNDPROC OldGraphCtrlWndProc;
 
+/* The page's refresh thread adds points while the window's thread sizes and paints */
+static CRITICAL_SECTION graph_section;
+static CRITICAL_SECTION_DEBUG graph_section_debug =
+{
+    0, 0, &graph_section,
+    { &graph_section_debug.ProcessLocksList, &graph_section_debug.ProcessLocksList },
+    0, 0, { (DWORD_PTR)(__FILE__ ": graph_section") }
+};
+static CRITICAL_SECTION graph_section = { &graph_section_debug, -1, 0, 0, 0, 0 };
+
 static void GraphCtrl_Init(TGraphCtrl* this)
 {
     int i;
@@ -372,6 +382,45 @@ static void GraphCtrl_DrawPoint(TGraphCtrl* this)
     }
 }
 
+/* The control has another size: bitmaps to match, and the points in them again */
+static void GraphCtrl_Resized(TGraphCtrl* this)
+{
+    unsigned int i, count, shown, plot;
+
+    EnterCriticalSection(&graph_section);
+    if (this->m_dcGrid)
+    {
+        SelectObject(this->m_dcGrid, this->m_bitmapOldGrid);
+        DeleteObject(this->m_bitmapGrid);
+        DeleteDC(this->m_dcGrid);
+        this->m_dcGrid = NULL;
+    }
+    if (this->m_dcPlot)
+    {
+        SelectObject(this->m_dcPlot, this->m_bitmapOldPlot);
+        DeleteObject(this->m_bitmapPlot);
+        DeleteDC(this->m_dcPlot);
+        this->m_dcPlot = NULL;
+    }
+    GraphCtrl_Resize(this);
+    GraphCtrl_InvalidateCtrl(this);
+
+    count = min(this->m_nPoints, MAX_POINTS);
+    shown = min(count, max(this->m_nClientWidth, 0) / this->m_nShiftPixels + 2);
+    for (i = this->m_nPoints - shown; i != this->m_nPoints; i++)
+    {
+        for (plot = 0; plot < MAX_PLOTS; plot++)
+        {
+            this->m_dCurrentPosition[plot] = this->m_dPoints[i % MAX_POINTS][plot];
+            /* nothing comes before the first one */
+            if (i == this->m_nPoints - shown) this->m_dPreviousPosition[plot] = this->m_dCurrentPosition[plot];
+        }
+        GraphCtrl_DrawPoint(this);
+    }
+    LeaveCriticalSection(&graph_section);
+    InvalidateRect(this->m_hWnd, NULL, FALSE);
+}
+
 double GraphCtrl_AppendPoint(TGraphCtrl* this,
                              double dNewPoint0, double dNewPoint1,
                              double dNewPoint2, double dNewPoint3)
@@ -379,12 +428,15 @@ double GraphCtrl_AppendPoint(TGraphCtrl* this,
     /*  append a data point to the plot & return the previous point */
     double dPrevious;
 
+    EnterCriticalSection(&graph_section);
     dPrevious = this->m_dCurrentPosition[0];
     this->m_dCurrentPosition[0] = dNewPoint0;
     this->m_dCurrentPosition[1] = dNewPoint1;
     this->m_dCurrentPosition[2] = dNewPoint2;
     this->m_dCurrentPosition[3] = dNewPoint3;
+    memcpy(this->m_dPoints[this->m_nPoints++ % MAX_POINTS], this->m_dCurrentPosition, sizeof(this->m_dPoints[0]));
     GraphCtrl_DrawPoint(this);
+    LeaveCriticalSection(&graph_section);
     /* Invalidate(); */
     return dPrevious;
 }
@@ -495,23 +547,23 @@ GraphCtrl_WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_SIZE:
         if (hWnd == hPerformancePageMemUsageHistoryGraph) 
         {
-            GraphCtrl_Resize(&PerformancePageMemUsageHistoryGraph);
-            GraphCtrl_InvalidateCtrl(&PerformancePageMemUsageHistoryGraph);
+            GraphCtrl_Resized(&PerformancePageMemUsageHistoryGraph);
         }
         if (hWnd == hPerformancePageCpuUsageHistoryGraph) 
         {
-            GraphCtrl_Resize(&PerformancePageCpuUsageHistoryGraph);
-            GraphCtrl_InvalidateCtrl(&PerformancePageCpuUsageHistoryGraph);
+            GraphCtrl_Resized(&PerformancePageCpuUsageHistoryGraph);
         }
         return 0;
 
     case WM_PAINT:
         hdc = BeginPaint(hWnd, &ps);
         GetClientRect(hWnd, &rcClient);
+        EnterCriticalSection(&graph_section);
         if (hWnd == hPerformancePageMemUsageHistoryGraph)
             GraphCtrl_Paint(&PerformancePageMemUsageHistoryGraph, hWnd, hdc);
         if (hWnd == hPerformancePageCpuUsageHistoryGraph)
             GraphCtrl_Paint(&PerformancePageCpuUsageHistoryGraph, hWnd, hdc);
+        LeaveCriticalSection(&graph_section);
         EndPaint(hWnd, &ps);
         return 0;
     }

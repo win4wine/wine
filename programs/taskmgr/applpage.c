@@ -796,15 +796,16 @@ void ApplicationPage_OnGotoProcess(void)
     }
     if (pAPLI) {
         DWORD   dwProcessId;
+        WCHAR   wszClass[32];
 
         GetWindowThreadProcessId(pAPLI->hWnd, &dwProcessId);
         /*
          * Switch to the process tab
          */
         SendMessageW(hTabWnd, TCM_SETCURFOCUS, 1, 0);
-        /*
-         * FIXME: Select the process item in the list
-         */
+        /* The bridge's window of a Linux application is not a process to end */
+        if (!GetClassNameW(pAPLI->hWnd, wszClass, ARRAY_SIZE(wszClass)) || wcscmp(wszClass, L"Win4WineProxy"))
+            ProcessPage_Select(dwProcessId, FALSE);
     }
 }
 
@@ -830,9 +831,6 @@ ApplicationPageWndProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
         GetClientRect(hDlg, &rc);
         nApplicationPageWidth = rc.right;
         nApplicationPageHeight = rc.bottom;
-
-        /* Update window position */
-        SetWindowPos(hDlg, NULL, 15, 30, 0, 0, SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOSIZE|SWP_NOZORDER);
 
         /* Get handles to the controls */
         hApplicationPageListCtrl = GetDlgItem(hDlg, IDC_APPLIST);

@@ -25,6 +25,7 @@
 
 #define MAX_PLOTS 4
 #define MAX_CTRLS 4
+#define MAX_POINTS 1024   /* 4 pixels each */
 
 #ifdef __cplusplus
 extern "C" {
@@ -44,6 +45,8 @@ typedef struct
   
   double m_dCurrentPosition[MAX_PLOTS];   /* current position */
   double m_dPreviousPosition[MAX_PLOTS];  /* previous position */
+  double m_dPoints[MAX_POINTS][MAX_PLOTS]; /* the last points, to draw again in another size */
+  unsigned int m_nPoints;                 /* points so far */
 
 /* those were protected fields */
   int m_nHalfShiftPixels;

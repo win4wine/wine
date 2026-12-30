@@ -29,12 +29,15 @@
 
 #include "taskmgr.h"
 #include "perfdata.h"
+#include "column.h"
 
 static CRITICAL_SECTION                PerfDataCriticalSection;
 static PPERFDATA                       pPerfDataOld = NULL;    /* Older perf data (saved to establish delta values) */
 static PPERFDATA                       pPerfData = NULL;    /* Most recent copy of perf data */
 static ULONG                           ProcessCountOld = 0;
 static ULONG                           ProcessCount = 0;
+static ULONG                           HiddenProcessCount = 0;  /* other users', left out of the list */
+static ULONG                           HiddenThreadCount = 0;
 static double                          dbIdleTime;
 static double                          dbKernelTime;
 static double                          dbSystemTime;
@@ -50,6 +53,124 @@ static PSYSTEM_PROCESSOR_PERFORMANCE_INFORMATION SystemProcessorTimeInfo = NULL;
 static size_t size_diff(size_t x, size_t y)
 {
     return x > y ? x - y : y - x;
+}
+
+static int compare_values(ULONGLONG a, ULONGLONG b)
+{
+    return a < b ? -1 : a > b;
+}
+
+static int __cdecl compare_processes(const void *a, const void *b)
+{
+    const PERFDATA *x = a, *y = b;
+    int ret = 0;
+
+    switch (TaskManagerSettings.SortColumn)
+    {
+    case COLUMN_IMAGENAME:          ret = lstrcmpiW(x->ImageName, y->ImageName); break;
+    case COLUMN_USERNAME:           ret = lstrcmpiW(x->UserName, y->UserName); break;
+    case COLUMN_SESSIONID:          ret = compare_values(x->SessionId, y->SessionId); break;
+    case COLUMN_CPUUSAGE:           ret = compare_values(x->CPUUsage, y->CPUUsage); break;
+    case COLUMN_CPUTIME:            ret = compare_values(x->CPUTime.QuadPart, y->CPUTime.QuadPart); break;
+    case COLUMN_MEMORYUSAGE:        ret = compare_values(x->vmCounters.WorkingSetSize, y->vmCounters.WorkingSetSize); break;
+    case COLUMN_PEAKMEMORYUSAGE:    ret = compare_values(x->vmCounters.PeakWorkingSetSize, y->vmCounters.PeakWorkingSetSize); break;
+    case COLUMN_MEMORYUSAGEDELTA:   ret = compare_values(x->WorkingSetSizeDelta, y->WorkingSetSizeDelta); break;
+    case COLUMN_PAGEFAULTS:         ret = compare_values(x->vmCounters.PageFaultCount, y->vmCounters.PageFaultCount); break;
+    case COLUMN_PAGEFAULTSDELTA:    ret = compare_values(x->PageFaultCountDelta, y->PageFaultCountDelta); break;
+    case COLUMN_VIRTUALMEMORYSIZE:  ret = compare_values(x->vmCounters.VirtualSize, y->vmCounters.VirtualSize); break;
+    case COLUMN_PAGEDPOOL:          ret = compare_values(x->vmCounters.QuotaPagedPoolUsage, y->vmCounters.QuotaPagedPoolUsage); break;
+    case COLUMN_NONPAGEDPOOL:       ret = compare_values(x->vmCounters.QuotaNonPagedPoolUsage, y->vmCounters.QuotaNonPagedPoolUsage); break;
+    case COLUMN_BASEPRIORITY:       ret = compare_values(x->BasePriority, y->BasePriority); break;
+    case COLUMN_HANDLECOUNT:        ret = compare_values(x->HandleCount, y->HandleCount); break;
+    case COLUMN_THREADCOUNT:        ret = compare_values(x->ThreadCount, y->ThreadCount); break;
+    case COLUMN_USEROBJECTS:        ret = compare_values(x->USERObjectCount, y->USERObjectCount); break;
+    case COLUMN_GDIOBJECTS:         ret = compare_values(x->GDIObjectCount, y->GDIObjectCount); break;
+    case COLUMN_IOREADS:            ret = compare_values(x->IOCounters.ReadOperationCount, y->IOCounters.ReadOperationCount); break;
+    case COLUMN_IOWRITES:           ret = compare_values(x->IOCounters.WriteOperationCount, y->IOCounters.WriteOperationCount); break;
+    case COLUMN_IOOTHER:            ret = compare_values(x->IOCounters.OtherOperationCount, y->IOCounters.OtherOperationCount); break;
+    case COLUMN_IOREADBYTES:        ret = compare_values(x->IOCounters.ReadTransferCount, y->IOCounters.ReadTransferCount); break;
+    case COLUMN_IOWRITEBYTES:       ret = compare_values(x->IOCounters.WriteTransferCount, y->IOCounters.WriteTransferCount); break;
+    case COLUMN_IOOTHERBYTES:       ret = compare_values(x->IOCounters.OtherTransferCount, y->IOCounters.OtherTransferCount); break;
+    }
+    if (!TaskManagerSettings.SortAscending) ret = -ret;
+    /* rows that are equal keep their places from one refresh to the next */
+    if (!ret)
+    {
+        ret = compare_values(x->ProcessId, y->ProcessId);
+        if (TaskManagerSettings.SortColumn == COLUMN_PID && !TaskManagerSettings.SortAscending) ret = -ret;
+    }
+    return ret ? ret : x->Unix - y->Unix;
+}
+
+void PerfDataSort(void)
+{
+    EnterCriticalSection(&PerfDataCriticalSection);
+    if (ProcessCount) qsort(pPerfData, ProcessCount, sizeof(*pPerfData), compare_processes);
+    LeaveCriticalSection(&PerfDataCriticalSection);
+}
+
+/* The Linux processes, NULL without them */
+static SYSTEM_WINE_UNIX_PROCESS *get_unix_processes(ULONG *count)
+{
+    static ULONG size = 256 * sizeof(SYSTEM_WINE_UNIX_PROCESS);
+    SYSTEM_WINE_UNIX_PROCESS *ret;
+    NTSTATUS status;
+    ULONG len;
+
+    *count = 0;
+    for (;;)
+    {
+        if (!(ret = HeapAlloc(GetProcessHeap(), 0, size))) return NULL;
+        status = NtQuerySystemInformation(SystemWineUnixProcessInformation, ret, size, &len);
+        if (!status)
+        {
+            *count = len / sizeof(*ret);
+            return ret;
+        }
+        HeapFree(GetProcessHeap(), 0, ret);
+        if (status != 0xC0000004 /*STATUS_INFO_LENGTH_MISMATCH*/) return NULL;
+        size = len + 32 * sizeof(*ret);
+    }
+}
+
+static PPERFDATA find_old_data(ULONG ProcessId, BOOL Unix)
+{
+    ULONG i;
+
+    for (i = 0; i < ProcessCountOld; i++)
+        if (pPerfDataOld[i].ProcessId == ProcessId && pPerfDataOld[i].Unix == Unix) return &pPerfDataOld[i];
+    return NULL;
+}
+
+static void fill_unix_data(PPERFDATA data, const SYSTEM_WINE_UNIX_PROCESS *process, ULONG nprocs)
+{
+    PPERFDATA old = find_old_data(process->ProcessId, TRUE);
+
+    memset(data, 0, sizeof(*data));
+    data->Unix = TRUE;
+    data->UnixStartTime = process->StartTime;
+    data->ProcessId = process->ProcessId;
+    data->ParentProcessId = process->ParentProcessId;
+    lstrcpynW(data->ImageName, process->ImageName, ARRAY_SIZE(data->ImageName));
+    lstrcpynW(data->UserName, process->UserName, ARRAY_SIZE(data->UserName));
+    data->KernelTime.QuadPart = process->KernelTime;
+    data->UserTime.QuadPart = process->UserTime;
+    data->CPUTime.QuadPart = process->KernelTime + process->UserTime;
+    data->vmCounters.WorkingSetSize = process->WorkingSetSize;
+    data->vmCounters.PeakWorkingSetSize = process->WorkingSetSize;
+    data->vmCounters.VirtualSize = min(process->VirtualSize, ~(SIZE_T)0);
+    data->vmCounters.PageFaultCount = process->PageFaultCount;
+    data->BasePriority = process->BasePriority;
+    data->ThreadCount = process->ThreadCount;
+    data->SessionId = NtCurrentTeb()->Peb->SessionId;
+    if (old && old->UnixStartTime == process->StartTime)
+    {
+        if (dbSystemTime > 0 && data->CPUTime.QuadPart > old->CPUTime.QuadPart)
+            data->CPUUsage = (data->CPUTime.QuadPart - old->CPUTime.QuadPart) * 100.0 / dbSystemTime / nprocs;
+        data->vmCounters.PeakWorkingSetSize = max(old->vmCounters.PeakWorkingSetSize, data->vmCounters.WorkingSetSize);
+        data->WorkingSetSizeDelta = size_diff(data->vmCounters.WorkingSetSize, old->vmCounters.WorkingSetSize);
+        data->PageFaultCountDelta = data->vmCounters.PageFaultCount - old->vmCounters.PageFaultCount;
+    }
 }
 
 BOOL PerfDataInitialize(void)
@@ -76,7 +197,8 @@ void PerfDataRefresh(void)
     ULONG                            BufferSize;
     PSYSTEM_PROCESS_INFORMATION        pSPI;
     PPERFDATA                        pPDOld;
-    ULONG                            Idx, Idx2;
+    ULONG                            Idx, UnixCount;
+    SYSTEM_WINE_UNIX_PROCESS        *UnixProcesses;
     HANDLE                            hProcess;
     HANDLE                            hProcessToken;
     WCHAR                            wszTemp[MAX_PATH];
@@ -149,6 +271,8 @@ void PerfDataRefresh(void)
 
     } while (status == 0xC0000004 /*STATUS_INFO_LENGTH_MISMATCH*/);
 
+    UnixProcesses = get_unix_processes(&UnixCount);
+
     EnterCriticalSection(&PerfDataCriticalSection);
 
     /*
@@ -217,18 +341,12 @@ void PerfDataRefresh(void)
     /* Now alloc a new PERFDATA array and fill in the data */
     HeapFree(GetProcessHeap(), 0, pPerfDataOld);
     pPerfDataOld = pPerfData;
-    pPerfData = HeapAlloc(GetProcessHeap(), 0, sizeof(PERFDATA) * ProcessCount);
+    pPerfData = HeapAlloc(GetProcessHeap(), 0, sizeof(PERFDATA) * (ProcessCount + UnixCount));
     pSPI = (PSYSTEM_PROCESS_INFORMATION)pBuffer;
     for (Idx=0; Idx<ProcessCount; Idx++) {
         /* Get the old perf data for this process (if any) */
         /* so that we can establish delta values */
-        pPDOld = NULL;
-        for (Idx2=0; Idx2<ProcessCountOld; Idx2++) {
-            if (pPerfDataOld[Idx2].ProcessId == (DWORD_PTR)pSPI->UniqueProcessId) {
-                pPDOld = &pPerfDataOld[Idx2];
-                break;
-            }
-        }
+        pPDOld = find_old_data((DWORD_PTR)pSPI->UniqueProcessId, FALSE);
 
         /* Clear out process perf data structure */
         memset(&pPerfData[Idx], 0, sizeof(PERFDATA));
@@ -243,6 +361,7 @@ void PerfDataRefresh(void)
         }
 
         pPerfData[Idx].ProcessId = (DWORD_PTR)pSPI->UniqueProcessId;
+        pPerfData[Idx].ParentProcessId = (DWORD_PTR)pSPI->ParentProcessId;
 
         if (pPDOld)    {
             double    CurTime = Li2Double(pSPI->KernelTime) + Li2Double(pSPI->UserTime);
@@ -278,7 +397,8 @@ void PerfDataRefresh(void)
                 ImpersonateLoggedOnUser(hProcessToken);
                 memset(wszTemp, 0, sizeof(wszTemp));
                 dwSize = MAX_PATH;
-                GetUserNameW(wszTemp, &dwSize);
+                if (GetUserNameW(wszTemp, &dwSize))
+                    lstrcpynW(pPerfData[Idx].UserName, wszTemp, ARRAY_SIZE(pPerfData[Idx].UserName));
                 RevertToSelf();
                 CloseHandle(hProcessToken);
             }
@@ -293,7 +413,47 @@ void PerfDataRefresh(void)
         pSPI = (PSYSTEM_PROCESS_INFORMATION)((LPBYTE)pSPI + pSPI->NextEntryOffset);
     }
     HeapFree(GetProcessHeap(), 0, pBuffer);
+
+    HiddenProcessCount = HiddenThreadCount = 0;
+    for (Idx = 0; Idx < UnixCount; Idx++)
+    {
+        if (UnixProcesses[Idx].OwnUser || TaskManagerSettings.ShowProcessesFromAllUsers)
+            fill_unix_data(&pPerfData[ProcessCount++], &UnixProcesses[Idx], nprocs);
+        else
+        {
+            HiddenProcessCount++;
+            HiddenThreadCount += UnixProcesses[Idx].ThreadCount;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, UnixProcesses);
+    PerfDataSort();
     LeaveCriticalSection(&PerfDataCriticalSection);
+}
+
+ULONG PerfDataGetTotalProcessCount(void)
+{
+    return ProcessCount + HiddenProcessCount;
+}
+
+BOOL PerfDataGetProcess(ULONG Index, PPERFDATA pData)
+{
+    BOOL ret;
+
+    EnterCriticalSection(&PerfDataCriticalSection);
+    if ((ret = Index < ProcessCount)) *pData = pPerfData[Index];
+    LeaveCriticalSection(&PerfDataCriticalSection);
+    return ret;
+}
+
+ULONG PerfDataFindProcess(ULONG ProcessId, BOOL Unix)
+{
+    ULONG i;
+
+    EnterCriticalSection(&PerfDataCriticalSection);
+    for (i = 0; i < ProcessCount; i++)
+        if (pPerfData[i].ProcessId == ProcessId && pPerfData[i].Unix == Unix) break;
+    LeaveCriticalSection(&PerfDataCriticalSection);
+    return i;
 }
 
 ULONG PerfDataGetProcessCount(void)
@@ -826,6 +986,7 @@ ULONG PerfDataGetTotalThreadCount(void)
     {
         ThreadCount += pPerfData[i].ThreadCount;
     }
+    ThreadCount += HiddenThreadCount;
 
     LeaveCriticalSection(&PerfDataCriticalSection);
 

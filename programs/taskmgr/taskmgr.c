@@ -31,6 +31,8 @@
 #include "resource.h"
 #include "taskmgr.h"
 #include "perfdata.h"
+#include "uxtheme.h"
+#include "wine/win4wine.h"
 #include "column.h"
 
 #define STATUS_WINDOW   2001
@@ -76,6 +78,31 @@ static void Draw3dRect(HDC hDC, int x, int y, int cx, int cy, COLORREF clrTopLef
     FillSolidRect2(hDC, x, y + cy, cx, -1, clrBottomRight);
 }
 
+/* The tab control ends above the status bar, whose height depends on its font,
+ * and the pages cover its inside, as on Windows. Smaller ones left the control's
+ * own background, which is lighter in XP's theme, around them. */
+static void SizePages(HWND hWnd)
+{
+    HWND pages[3] = { hApplicationPage, hProcessPage, hPerformancePage };
+    RECT rc, status;
+    int i;
+
+    GetWindowRect(hTabWnd, &rc);
+    GetWindowRect(hStatusWnd, &status);
+    MapWindowPoints(NULL, hWnd, (POINT *)&rc, 2);
+    MapWindowPoints(NULL, hWnd, (POINT *)&status, 2);
+    SetWindowPos(hTabWnd, NULL, 0, 0, rc.right - rc.left, max(status.top - rc.left - rc.top, 0),
+                 SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOMOVE|SWP_NOZORDER);
+
+    GetClientRect(hTabWnd, &rc);
+    SendMessageW(hTabWnd, TCM_ADJUSTRECT, FALSE, (LPARAM)&rc);
+    MapWindowPoints(hTabWnd, hWnd, (POINT *)&rc, 2);
+    if (rc.right <= rc.left || rc.bottom <= rc.top) return;
+    for (i = 0; i < ARRAY_SIZE(pages); i++)
+        SetWindowPos(pages[i], NULL, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+                     SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOZORDER);
+}
+
 static BOOL OnCreate(HWND hWnd)
 {
     HMENU   hMenu;
@@ -119,7 +146,7 @@ static BOOL OnCreate(HWND hWnd)
     /* Create the status bar panes */
     nParts[0] = 100;
     nParts[1] = 210;
-    nParts[2] = 400;
+    nParts[2] = -1;
     SendMessageW(hStatusWnd, SB_SETPARTS, 3, (LPARAM)nParts);
 
     /* Create tab pages */
@@ -149,6 +176,14 @@ static BOOL OnCreate(HWND hWnd)
     SendMessageW(hTabWnd, TCM_INSERTITEMW, 2, (LPARAM)&item);
 
     /* Size everything correctly */
+    SizePages(hWnd);
+    /* Windows 7's pages have the tab control's white; XP's are plain */
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7)
+    {
+        EnableThemeDialogTexture(hApplicationPage, ETDT_ENABLETAB);
+        EnableThemeDialogTexture(hProcessPage, ETDT_ENABLETAB);
+        EnableThemeDialogTexture(hPerformancePage, ETDT_ENABLETAB);
+    }
     GetClientRect(hWnd, &rc);
     nOldWidth = rc.right;
     nOldHeight = rc.bottom;
@@ -255,6 +290,7 @@ static BOOL OnCreate(HWND hWnd)
      */
     PerfDataRefresh();
     PerfDataRefresh();
+    ProcessPage_KeepSelection();
 
     RefreshApplicationPage();
     RefreshProcessPage();
@@ -306,23 +342,7 @@ static void OnSize( UINT nType, int cx, int cy )
     cy = (rc.bottom - rc.top) + nYDifference;
     SetWindowPos(hTabWnd, NULL, 0, 0, cx, cy, SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOMOVE|SWP_NOZORDER);
 
-    /* Resize the application page */
-    GetWindowRect(hApplicationPage, &rc);
-    cx = (rc.right - rc.left) + nXDifference;
-    cy = (rc.bottom - rc.top) + nYDifference;
-    SetWindowPos(hApplicationPage, NULL, 0, 0, cx, cy, SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOMOVE|SWP_NOZORDER);
-    
-    /* Resize the process page */
-    GetWindowRect(hProcessPage, &rc);
-    cx = (rc.right - rc.left) + nXDifference;
-    cy = (rc.bottom - rc.top) + nYDifference;
-    SetWindowPos(hProcessPage, NULL, 0, 0, cx, cy, SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOMOVE|SWP_NOZORDER);
-    
-    /* Resize the performance page */
-    GetWindowRect(hPerformancePage, &rc);
-    cx = (rc.right - rc.left) + nXDifference;
-    cy = (rc.bottom - rc.top) + nYDifference;
-    SetWindowPos(hPerformancePage, NULL, 0, 0, cx, cy, SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOMOVE|SWP_NOZORDER);
+    SizePages(hMainWnd);
 }
 
 static void LoadSettings(void)
@@ -490,7 +510,7 @@ static void TaskManager_OnExitMenuLoop(HWND hWnd)
     SendMessageW(hStatusWnd, SB_SETTEXTW, 0, 0);
     wsprintfW(text, wszCPU_Usage, PerfDataGetProcessorUsage());
     SendMessageW(hStatusWnd, SB_SETTEXTW, 1, (LPARAM)text);
-    wsprintfW(text, wszProcesses, PerfDataGetProcessCount());
+    wsprintfW(text, wszProcesses, PerfDataGetTotalProcessCount());
     SendMessageW(hStatusWnd, SB_SETTEXTW, 0, (LPARAM)text);
 }
 
@@ -970,6 +990,7 @@ TaskManagerWndProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_TIMER:
         /* Refresh the performance data */
         PerfDataRefresh();
+        ProcessPage_KeepSelection();
         RefreshApplicationPage();
         RefreshProcessPage();
         RefreshPerformancePage();

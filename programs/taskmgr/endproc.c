@@ -42,102 +42,81 @@ static void load_message_strings(void)
     LoadStringW(hInst, IDS_WARNING_TITLE, wszWarnTitle, ARRAY_SIZE(wszWarnTitle));
 }
 
-void ProcessPage_OnEndProcess(void)
+/* End the process of DATA; FALSE with the last error set if that fails. */
+static BOOL end_process(const PERFDATA *data)
 {
-    LVITEMW          lvitem;
-    ULONG            Index, Count;
-    DWORD            dwProcessId;
-    HANDLE           hProcess;
-    WCHAR            wstrErrorText[256];
+    HANDLE hProcess;
+    DWORD error;
+    BOOL ret;
+
+    if (data->Unix)
+    {
+        SYSTEM_WINE_UNIX_PROCESS process = {0};
+        NTSTATUS status;
+
+        process.ProcessId = data->ProcessId;
+        process.StartTime = data->UnixStartTime;
+        status = NtSetSystemInformation(SystemWineUnixProcessInformation, &process, sizeof(process));
+        if (status) SetLastError(RtlNtStatusToDosError(status));
+        return !status;
+    }
+
+    if (!(hProcess = OpenProcess(PROCESS_TERMINATE, FALSE, data->ProcessId))) return FALSE;
+    ret = TerminateProcess(hProcess, 1);
+    error = GetLastError();
+    CloseHandle(hProcess);
+    SetLastError(error);
+    return ret;
+}
+
+static void end_selected_process(BOOL tree)
+{
+    PERFDATA    *list, data;
+    ULONG        i, j, count = 1, total;
+    WCHAR        wstrErrorText[256];
 
     load_message_strings();
 
-    Count = SendMessageW(hProcessPageListCtrl, LVM_GETITEMCOUNT, 0, 0);
-    for (Index=0; Index<Count; Index++)
-    {
-        lvitem.mask = LVIF_STATE;
-        lvitem.stateMask = LVIS_SELECTED;
-        lvitem.iItem = Index;
-        lvitem.iSubItem = 0;
-
-        SendMessageW(hProcessPageListCtrl, LVM_GETITEMW, 0, (LPARAM) &lvitem);
-
-        if (lvitem.state & LVIS_SELECTED)
-            break;
-    }
-
-    Count = SendMessageW(hProcessPageListCtrl, LVM_GETSELECTEDCOUNT, 0, 0);
-    dwProcessId = PerfDataGetProcessId(Index);
-    if ((Count != 1) || (dwProcessId == 0))
+    /* The list goes on changing under the question */
+    if (!ProcessPage_GetSelected(&data) || !data.ProcessId)
         return;
 
     if (MessageBoxW(hMainWnd, wszWarnMsg, wszWarnTitle, MB_YESNO|MB_ICONWARNING) != IDYES)
         return;
 
-    hProcess = OpenProcess(PROCESS_TERMINATE, FALSE, dwProcessId);
-
-    if (!hProcess)
-    {
-        GetLastErrorText(wstrErrorText, ARRAY_SIZE(wstrErrorText));
-        MessageBoxW(hMainWnd, wstrErrorText,wszUnable2Terminate, MB_OK|MB_ICONSTOP);
+    total = PerfDataGetProcessCount();
+    if (!(list = HeapAlloc(GetProcessHeap(), 0, (total + 1) * sizeof(*list))))
         return;
-    }
+    list[0] = data;
+    /* its children, then theirs */
+    for (i = 0; tree && i < count; i++)
+        for (j = 0; count <= total && PerfDataGetProcess(j, &list[count]); j++)
+        {
+            ULONG k;
 
-    if (!TerminateProcess(hProcess, 1))
+            if (list[count].Unix != list[i].Unix || list[count].ParentProcessId != list[i].ProcessId) continue;
+            for (k = 0; k < count; k++) if (list[k].ProcessId == list[count].ProcessId) break;
+            if (k == count) count++;
+        }
+
+    if (!end_process(&list[0]))
     {
         GetLastErrorText(wstrErrorText, ARRAY_SIZE(wstrErrorText));
         MessageBoxW(hMainWnd, wstrErrorText,wszUnable2Terminate, MB_OK|MB_ICONSTOP);
     }
+    else
+        for (i = 1; i < count; i++) end_process(&list[i]);
+    HeapFree(GetProcessHeap(), 0, list);
 
-    CloseHandle(hProcess);
+    PostMessageW(hMainWnd, WM_COMMAND, ID_VIEW_REFRESH, 0);
+}
+
+void ProcessPage_OnEndProcess(void)
+{
+    end_selected_process(FALSE);
 }
 
 void ProcessPage_OnEndProcessTree(void)
 {
-    LVITEMW          lvitem;
-    ULONG            Index, Count;
-    DWORD            dwProcessId;
-    HANDLE           hProcess;
-    WCHAR            wstrErrorText[256];
-
-    load_message_strings();
-
-    Count = SendMessageW(hProcessPageListCtrl, LVM_GETITEMCOUNT, 0, 0);
-    for (Index=0; Index<Count; Index++)
-    {
-        lvitem.mask = LVIF_STATE;
-        lvitem.stateMask = LVIS_SELECTED;
-        lvitem.iItem = Index;
-        lvitem.iSubItem = 0;
-
-        SendMessageW(hProcessPageListCtrl, LVM_GETITEMW, 0, (LPARAM) &lvitem);
-
-        if (lvitem.state & LVIS_SELECTED)
-            break;
-    }
-
-    Count = SendMessageW(hProcessPageListCtrl, LVM_GETSELECTEDCOUNT, 0, 0);
-    dwProcessId = PerfDataGetProcessId(Index);
-    if ((Count != 1) || (dwProcessId == 0))
-        return;
-
-    if (MessageBoxW(hMainWnd, wszWarnMsg, wszWarnTitle, MB_YESNO|MB_ICONWARNING) != IDYES)
-        return;
-
-    hProcess = OpenProcess(PROCESS_TERMINATE, FALSE, dwProcessId);
-
-    if (!hProcess)
-    {
-        GetLastErrorText(wstrErrorText, ARRAY_SIZE(wstrErrorText));
-        MessageBoxW(hMainWnd, wstrErrorText,wszUnable2Terminate, MB_OK|MB_ICONSTOP);
-        return;
-    }
-
-    if (!TerminateProcess(hProcess, 1))
-    {
-        GetLastErrorText(wstrErrorText, ARRAY_SIZE(wstrErrorText));
-        MessageBoxW(hMainWnd, wstrErrorText,wszUnable2Terminate, MB_OK|MB_ICONSTOP);
-    }
-
-    CloseHandle(hProcess);
+    end_selected_process(TRUE);
 }

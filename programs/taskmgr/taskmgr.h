@@ -158,6 +158,10 @@ void OnAbout(void);
 
 void ProcessPage_OnSetAffinity(void);
 void ProcessPage_OnDebug(void);
+struct _PERFDATA;
+BOOL ProcessPage_GetSelected(struct _PERFDATA *pData);
+void ProcessPage_Select(DWORD dwProcessId, BOOL bUnix);
+void ProcessPage_KeepSelection(void);
 void ProcessPage_OnEndProcess(void);
 void ProcessPage_OnEndProcessTree(void);
 void ProcessPage_OnSetPriorityRealTime(void);

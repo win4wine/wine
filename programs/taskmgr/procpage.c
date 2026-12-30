@@ -62,7 +62,7 @@ static void CommaSeparateNumberString(LPWSTR strNumber, int nMaxCount)
     memcpy(strNumber, temp, min(nMaxCount, j) * sizeof(WCHAR));
 }
 
-static void ProcessPageShowContextMenu(DWORD dwProcessId)
+static void ProcessPageShowContextMenu(DWORD dwProcessId, BOOL bUnix)
 {
     HMENU        hMenu;
     HMENU        hSubMenu;
@@ -84,9 +84,12 @@ static void ProcessPageShowContextMenu(DWORD dwProcessId)
     hSubMenu = GetSubMenu(hMenu, 0);
     hPriorityMenu = GetSubMenu(hSubMenu, 4);
 
-    hProcess = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, dwProcessId);
-    dwProcessPriorityClass = GetPriorityClass(hProcess);
-    CloseHandle(hProcess);
+    dwProcessPriorityClass = 0;
+    if (!bUnix && (hProcess = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, dwProcessId)))
+    {
+        dwProcessPriorityClass = GetPriorityClass(hProcess);
+        CloseHandle(hProcess);
+    }
 
     if (si.dwNumberOfProcessors < 2)
         RemoveMenu(hSubMenu, ID_PROCESS_PAGE_SETAFFINITY, MF_BYCOMMAND);
@@ -129,8 +132,82 @@ static void ProcessPageShowContextMenu(DWORD dwProcessId)
     } else {
         EnableMenuItem(hSubMenu, ID_PROCESS_PAGE_DEBUG, MF_BYCOMMAND|MF_DISABLED|MF_GRAYED);
     }
+    if (bUnix)
+    {
+        /* these ask Windows about the process */
+        EnableMenuItem(hSubMenu, ID_PROCESS_PAGE_DEBUG, MF_BYCOMMAND|MF_DISABLED|MF_GRAYED);
+        EnableMenuItem(hSubMenu, 4, MF_BYPOSITION|MF_DISABLED|MF_GRAYED);
+        EnableMenuItem(hSubMenu, ID_PROCESS_PAGE_SETAFFINITY, MF_BYCOMMAND|MF_DISABLED|MF_GRAYED);
+        EnableMenuItem(hSubMenu, ID_PROCESS_PAGE_DEBUGCHANNELS, MF_BYCOMMAND|MF_DISABLED|MF_GRAYED);
+    }
     TrackPopupMenu(hSubMenu, TPM_LEFTALIGN|TPM_TOPALIGN|TPM_LEFTBUTTON, pt.x, pt.y, 0, hMainWnd, NULL);
     DestroyMenu(hMenu);
+}
+
+/* The selected process. The list only knows rows, and which process a row shows
+ * changes as processes come and go. */
+static DWORD dwSelectedProcess;
+static BOOL bSelectedUnix;
+
+BOOL ProcessPage_GetSelected(PPERFDATA pData)
+{
+    int row = SendMessageW(hProcessPageListCtrl, LVM_GETNEXTITEM, -1, LVNI_SELECTED);
+
+    return row >= 0 && PerfDataGetProcess(row, pData);
+}
+
+/* Put the selection on the row that shows the process now, if there is one */
+static BOOL SelectRow(void)
+{
+    ULONG row = PerfDataFindProcess(dwSelectedProcess, bSelectedUnix), count = PerfDataGetProcessCount();
+    int old = SendMessageW(hProcessPageListCtrl, LVM_GETNEXTITEM, -1, LVNI_SELECTED);
+    DWORD process = dwSelectedProcess;
+    LVITEMW item = {0};
+
+    if (row < count && old == row) return TRUE;
+    item.stateMask = LVIS_SELECTED|LVIS_FOCUSED;
+    if (old >= 0) SendMessageW(hProcessPageListCtrl, LVM_SETITEMSTATE, old, (LPARAM)&item);
+    dwSelectedProcess = row < count ? process : 0;
+    if (row >= count) return FALSE;
+    item.state = LVIS_SELECTED|LVIS_FOCUSED;
+    SendMessageW(hProcessPageListCtrl, LVM_SETITEMSTATE, row, (LPARAM)&item);
+    return TRUE;
+}
+
+/* After the data changed, on the window's thread */
+void ProcessPage_KeepSelection(void)
+{
+    ULONG count = PerfDataGetProcessCount();
+    DWORD process = dwSelectedProcess;
+
+    if (SendMessageW(hProcessPageListCtrl, LVM_GETITEMCOUNT, 0, 0) != count)
+        SendMessageW(hProcessPageListCtrl, LVM_SETITEMCOUNT, count, LVSICF_NOSCROLL);
+    dwSelectedProcess = process;
+    if (process) SelectRow();
+}
+
+void ProcessPage_Select(DWORD dwProcessId, BOOL bUnix)
+{
+    dwSelectedProcess = dwProcessId;
+    bSelectedUnix = bUnix;
+    if (SelectRow())
+        SendMessageW(hProcessPageListCtrl, LVM_ENSUREVISIBLE, PerfDataFindProcess(dwProcessId, bUnix), FALSE);
+}
+
+static void ProcessPageSort(int column)
+{
+    if (column < 0 || column >= ARRAY_SIZE(ColumnDataHints)) return;
+    column = ColumnDataHints[column];
+    if (TaskManagerSettings.SortColumn == column) TaskManagerSettings.SortAscending = !TaskManagerSettings.SortAscending;
+    else
+    {
+        /* names from A, numbers from the largest */
+        TaskManagerSettings.SortColumn = column;
+        TaskManagerSettings.SortAscending = column == COLUMN_IMAGENAME || column == COLUMN_USERNAME || column == COLUMN_PID;
+    }
+    PerfDataSort();
+    ProcessPage_KeepSelection();
+    InvalidateRect(hProcessPageListCtrl, NULL, FALSE);
 }
 
 static void ProcessPageOnNotify(LPARAM lParam)
@@ -150,6 +227,25 @@ static void ProcessPageOnNotify(LPARAM lParam)
     {
         switch (pnmh->code)
         {
+        case LVN_ITEMCHANGED:
+        {
+            const NMLISTVIEW *change = (const NMLISTVIEW *)lParam;
+            PERFDATA data;
+
+            if ((change->uNewState & LVIS_SELECTED) && change->iItem >= 0 && PerfDataGetProcess(change->iItem, &data))
+            {
+                dwSelectedProcess = data.ProcessId;
+                bSelectedUnix = data.Unix;
+            }
+            else if ((change->uOldState & LVIS_SELECTED) && !(change->uNewState & LVIS_SELECTED))
+                dwSelectedProcess = 0;
+            break;
+        }
+
+        case LVN_COLUMNCLICK:
+            ProcessPageSort(((const NMLISTVIEW *)lParam)->iSubItem);
+            break;
+
         case LVN_GETDISPINFOW:
 
             if (!(pnmdi->item.mask & LVIF_TEXT))
@@ -313,7 +409,9 @@ static void ProcessPageOnNotify(LPARAM lParam)
             if ((SendMessageW(hProcessPageListCtrl, LVM_GETSELECTEDCOUNT, 0, 0) == 1) &&
                 (PerfDataGetProcessId(Index) != 0))
             {
-                ProcessPageShowContextMenu(PerfDataGetProcessId(Index));
+                PERFDATA data;
+
+                if (PerfDataGetProcess(Index, &data)) ProcessPageShowContextMenu(data.ProcessId, data.Unix);
             }
 
             break;
@@ -324,17 +422,6 @@ static void ProcessPageOnNotify(LPARAM lParam)
     {
         switch (pnmh->code)
         {
-        case HDN_ITEMCLICKW:
-
-            /*
-             * FIXME: Fix the column sorting
-             *
-             *ListView_SortItems(hApplicationPageListCtrl, ApplicationPageCompareFunc, NULL);
-             *bSortAscending = !bSortAscending;
-             */
-
-            break;
-
         case HDN_ITEMCHANGEDW:
 
             UpdateColumnDataHints();
@@ -394,9 +481,6 @@ static DWORD WINAPI ProcessPageRefreshThread(void *lpParameter)
             /* Reset our event */
             ResetEvent(hProcessPageEvent);
 
-            if (SendMessageW(hProcessPageListCtrl, LVM_GETITEMCOUNT, 0, 0) != PerfDataGetProcessCount())
-                SendMessageW(hProcessPageListCtrl, LVM_SETITEMCOUNT, PerfDataGetProcessCount(), /*LVSICF_NOINVALIDATEALL|*/LVSICF_NOSCROLL);
-
             if (IsWindowVisible(hProcessPage))
                 InvalidateRect(hProcessPageListCtrl, NULL, FALSE);
 
@@ -405,8 +489,8 @@ static DWORD WINAPI ProcessPageRefreshThread(void *lpParameter)
                 wsprintfW(text, wszCPU_Usage, OldProcessorUsage);
                 SendMessageW(hStatusWnd, SB_SETTEXTW, 1, (LPARAM)text);
             }
-            if (OldProcessCount != PerfDataGetProcessCount()) {
-                OldProcessCount = PerfDataGetProcessCount();
+            if (OldProcessCount != PerfDataGetTotalProcessCount()) {
+                OldProcessCount = PerfDataGetTotalProcessCount();
                 wsprintfW(text, wszProcesses, OldProcessCount);
                 SendMessageW(hStatusWnd, SB_SETTEXTW, 0, (LPARAM)text);
             }
@@ -432,9 +516,6 @@ ProcessPageWndProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
         nProcessPageWidth = rc.right;
         nProcessPageHeight = rc.bottom;
 
-        /* Update window position */
-        SetWindowPos(hDlg, NULL, 15, 30, 0, 0, SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOSIZE|SWP_NOZORDER);
-
         /*
          * Get handles to the controls
          */
@@ -448,6 +529,9 @@ ProcessPageWndProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
             LVS_EX_FULLROWSELECT|LVS_EX_HEADERDRAGDROP);
 
         AddColumns();
+
+        if (TaskManagerSettings.ShowProcessesFromAllUsers)
+            SendMessageW(hProcessPageShowAllProcessesButton, BM_SETCHECK, BST_CHECKED, 0);
 
         /*
          * Subclass the process list control so we can intercept WM_ERASEBKGND
@@ -474,6 +558,12 @@ ProcessPageWndProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
         {
                 case IDC_ENDPROCESS:
                         ProcessPage_OnEndProcess();
+                        break;
+                case IDC_SHOWALLPROCESSES:
+                        TaskManagerSettings.ShowProcessesFromAllUsers =
+                            SendMessageW(hProcessPageShowAllProcessesButton, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                        PostMessageW(hMainWnd, WM_COMMAND, ID_VIEW_REFRESH, 0);
+                        break;
         }
         break;
 
