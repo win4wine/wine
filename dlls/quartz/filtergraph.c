@@ -168,6 +168,7 @@ struct filter_graph
     unsigned int needs_async_run : 1;
     unsigned int threaded : 1;
     unsigned int in_emulated_fs_mode : 1;
+    DWORD creator_thread;
 };
 
 struct enum_filters
@@ -1084,8 +1085,29 @@ static DWORD WINAPI message_thread_run(void *ctx)
     return 0;
 }
 
+static void use_message_thread(struct filter_graph *graph)
+{
+    EnterCriticalSection(&message_cs);
+    if (!graph->threaded)
+    {
+        graph->threaded = 1;
+        if (!message_thread_refcount++)
+        {
+            message_thread_ret = CreateEventW(NULL, FALSE, FALSE, NULL);
+            message_thread = CreateThread(NULL, 0, message_thread_run, graph, 0, &message_thread_id);
+            WaitForSingleObject(message_thread_ret, INFINITE);
+        }
+    }
+    LeaveCriticalSection(&message_cs);
+}
+
 static HRESULT create_filter(struct filter_graph *graph, IMoniker *moniker, IBaseFilter **filter)
 {
+    /* A renderer's window belongs to the thread that creates the filter. A
+     * thread that only builds the graph may end before it is played. */
+    if (!graph->threaded && GetCurrentThreadId() != graph->creator_thread)
+        use_message_thread(graph);
+
     if (graph->threaded)
     {
         struct filter_create_params params;
@@ -6044,16 +6066,9 @@ static HRESULT filter_graph_common_create(IUnknown *outer, IUnknown **out, BOOL 
     object->name_index = 1;
     object->timeformatseek = TIME_FORMAT_MEDIA_TIME;
 
-    object->threaded = !!threaded;
-
-    EnterCriticalSection(&message_cs);
-    if (threaded && !message_thread_refcount++)
-    {
-        message_thread_ret = CreateEventW(NULL, FALSE, FALSE, NULL);
-        message_thread = CreateThread(NULL, 0, message_thread_run, object, 0, &message_thread_id);
-        WaitForSingleObject(message_thread_ret, INFINITE);
-    }
-    LeaveCriticalSection(&message_cs);
+    object->creator_thread = GetCurrentThreadId();
+    if (threaded)
+        use_message_thread(object);
 
     TRACE("Created %sthreaded filter graph %p.\n", threaded ? "" : "non-", object);
     *out = &object->IUnknown_inner;
