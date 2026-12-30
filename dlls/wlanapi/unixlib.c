@@ -23,6 +23,8 @@
 #include "config.h"
 
 #include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
@@ -127,9 +129,28 @@ static NTSTATUS get_link( void *args )
 
 #endif
 
+static NTSTATUS write_key( void *args )
+{
+    struct write_key_params *params = args;
+    const char *dir = getenv( "XDG_RUNTIME_DIR" );
+    size_t len = strlen( params->key );
+    BOOL written;
+    int fd;
+
+    if (!dir || snprintf( params->path, sizeof(params->path), "%s/wlanapi-key-XXXXXX", dir ) >= sizeof(params->path))
+        return STATUS_OBJECT_PATH_NOT_FOUND;
+    if ((fd = mkstemp( params->path )) == -1) return STATUS_ACCESS_DENIED; /* made with mode 0600 */
+    written = write( fd, params->key, len ) == len;
+    close( fd );
+    if (written) return STATUS_SUCCESS;
+    unlink( params->path );
+    return STATUS_DISK_FULL;
+}
+
 const unixlib_entry_t __wine_unix_call_funcs[] =
 {
     get_link,
+    write_key,
 };
 
 #ifdef _WIN64
@@ -137,6 +158,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
 const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
 {
     get_link,
+    write_key,
 };
 
 #endif

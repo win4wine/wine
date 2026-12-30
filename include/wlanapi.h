@@ -239,10 +239,16 @@ typedef struct _WLAN_MSM_NOTIFICATION_DATA
 #define WLAN_NOTIFICATION_SOURCE_ALL  0xffff
 
 /* the auto configuration module's (ACM) and the media specific module's (MSM) codes */
+#define wlan_notification_acm_scan_complete         7
+#define wlan_notification_acm_scan_fail             8
+#define wlan_notification_acm_connection_start      9
 #define wlan_notification_acm_connection_complete   10
+#define wlan_notification_acm_connection_attempt_fail 11
 #define wlan_notification_acm_interface_arrival     13
 #define wlan_notification_acm_interface_removal     14
+#define wlan_notification_acm_disconnecting         20
 #define wlan_notification_acm_disconnected          21
+#define wlan_notification_acm_scan_list_refresh     26
 #define wlan_notification_msm_connected             4
 #define wlan_notification_msm_signal_quality_change 8
 #define wlan_notification_msm_disconnected          10
@@ -253,6 +259,122 @@ typedef struct _WLAN_AVAILABLE_NETWORK_LIST
     DWORD dwIndex;
     WLAN_AVAILABLE_NETWORK Network[1];
 } WLAN_AVAILABLE_NETWORK_LIST, *PWLAN_AVAILABLE_NETWORK_LIST;
+
+typedef struct _WLAN_PROFILE_INFO
+{
+    WCHAR strProfileName[256];
+    DWORD dwFlags;
+} WLAN_PROFILE_INFO, *PWLAN_PROFILE_INFO;
+
+typedef struct _WLAN_PROFILE_INFO_LIST
+{
+    DWORD dwNumberOfItems;
+    DWORD dwIndex;
+    WLAN_PROFILE_INFO ProfileInfo[1];
+} WLAN_PROFILE_INFO_LIST, *PWLAN_PROFILE_INFO_LIST;
+
+typedef enum _WLAN_INTERFACE_TYPE
+{
+    wlan_interface_type_emulated_802_11 = 0,
+    wlan_interface_type_native_802_11,
+    wlan_interface_type_invalid
+} WLAN_INTERFACE_TYPE, *PWLAN_INTERFACE_TYPE;
+
+#define WLAN_MAX_PHY_INDEX 64
+
+typedef struct _WLAN_INTERFACE_CAPABILITY
+{
+    WLAN_INTERFACE_TYPE interfaceType;
+    BOOL bDot11DSupported;
+    DWORD dwMaxDesiredSsidListSize;
+    DWORD dwMaxDesiredBssidListSize;
+    DWORD dwNumberOfSupportedPhys;
+    DOT11_PHY_TYPE dot11PhyTypes[WLAN_MAX_PHY_INDEX];
+} WLAN_INTERFACE_CAPABILITY, *PWLAN_INTERFACE_CAPABILITY;
+
+typedef struct _DOT11_NETWORK
+{
+    DOT11_SSID dot11Ssid;
+    DOT11_BSS_TYPE dot11BssType;
+} DOT11_NETWORK, *PDOT11_NETWORK;
+
+typedef struct _DOT11_NETWORK_LIST
+{
+    DWORD dwNumberOfItems;
+    DWORD dwIndex;
+    DOT11_NETWORK Network[1];
+} DOT11_NETWORK_LIST, *PDOT11_NETWORK_LIST;
+
+#define WLAN_REASON_CODE_SUCCESS 0x00000000
+#define WLAN_REASON_CODE_UNKNOWN 0x00010001
+#define WLAN_REASON_CODE_USER_CANCELLED 0x00038001
+
+typedef struct _WLAN_CONNECTION_PARAMETERS
+{
+    WLAN_CONNECTION_MODE wlanConnectionMode;
+    const WCHAR *strProfile;
+    DOT11_SSID *pDot11Ssid;
+    void *pDesiredBssidList; /* DOT11_BSSID_LIST */
+    DOT11_BSS_TYPE dot11BssType;
+    DWORD dwFlags;
+} WLAN_CONNECTION_PARAMETERS, *PWLAN_CONNECTION_PARAMETERS;
+
+#define DOT11_RATE_SET_MAX_LENGTH 126
+
+typedef struct _WLAN_RATE_SET
+{
+    ULONG uRateSetLength;
+    USHORT usRateSet[DOT11_RATE_SET_MAX_LENGTH];
+} WLAN_RATE_SET, *PWLAN_RATE_SET;
+
+typedef struct _WLAN_BSS_ENTRY
+{
+    DOT11_SSID dot11Ssid;
+    ULONG uPhyId;
+    DOT11_MAC_ADDRESS dot11Bssid;
+    DOT11_BSS_TYPE dot11BssType;
+    DOT11_PHY_TYPE dot11BssPhyType;
+    LONG lRssi;
+    ULONG uLinkQuality;
+    BOOLEAN bInRegDomain;
+    USHORT usBeaconPeriod;
+    ULONGLONG ullTimestamp;
+    ULONGLONG ullHostTimestamp;
+    USHORT usCapabilityInformation;
+    ULONG ulChCenterFrequency;
+    WLAN_RATE_SET wlanRateSet;
+    ULONG ulIeOffset;
+    ULONG ulIeSize;
+} WLAN_BSS_ENTRY, *PWLAN_BSS_ENTRY;
+
+typedef struct _WLAN_BSS_LIST
+{
+    DWORD dwTotalSize;
+    DWORD dwNumberOfItems;
+    WLAN_BSS_ENTRY wlanBssEntries[1];
+} WLAN_BSS_LIST, *PWLAN_BSS_LIST;
+
+typedef enum _DOT11_RADIO_STATE
+{
+    dot11_radio_state_unknown,
+    dot11_radio_state_on,
+    dot11_radio_state_off
+} DOT11_RADIO_STATE, *PDOT11_RADIO_STATE;
+
+#define WLAN_MAX_PHY_INDEX 64
+
+typedef struct _WLAN_PHY_RADIO_STATE
+{
+    DWORD dwPhyIndex;
+    DOT11_RADIO_STATE dot11SoftwareRadioState;
+    DOT11_RADIO_STATE dot11HardwareRadioState;
+} WLAN_PHY_RADIO_STATE, *PWLAN_PHY_RADIO_STATE;
+
+typedef struct _WLAN_RADIO_STATE
+{
+    DWORD dwNumberOfPhys;
+    WLAN_PHY_RADIO_STATE PhyRadioState[WLAN_MAX_PHY_INDEX];
+} WLAN_RADIO_STATE, *PWLAN_RADIO_STATE;
 
 typedef enum _WLAN_HOSTED_NETWORK_OPCODE
 {
@@ -326,13 +448,20 @@ typedef struct _WLAN_HOSTED_NETWORK_STATUS
 } WLAN_HOSTED_NETWORK_STATUS, *PWLAN_HOSTED_NETWORK_STATUS;
 
 DWORD WINAPI WlanCloseHandle(HANDLE, void *);
+DWORD WINAPI WlanConnect(HANDLE, const GUID *, const WLAN_CONNECTION_PARAMETERS *, void *);
+DWORD WINAPI WlanDisconnect(HANDLE, const GUID *, void *);
 DWORD WINAPI WlanEnumInterfaces(HANDLE, void *, WLAN_INTERFACE_INFO_LIST **);
 DWORD WINAPI WlanOpenHandle(DWORD, void *, DWORD *, HANDLE *);
 void WINAPI WlanFreeMemory(void *);
 void *WINAPI WlanAllocateMemory(DWORD) __WINE_ALLOC_SIZE(1) __WINE_DEALLOC(WlanFreeMemory) __WINE_MALLOC;
+DWORD WINAPI WlanReasonCodeToString(DWORD, DWORD, WCHAR *, void *);
+DWORD WINAPI WlanSaveTemporaryProfile(HANDLE, const GUID *, const WCHAR *, const WCHAR *, DWORD, BOOL, void *);
 DWORD WINAPI WlanScan(HANDLE, const GUID *, const DOT11_SSID *, const WLAN_RAW_DATA *, void *);
+DWORD WINAPI WlanGetInterfaceCapability(HANDLE, const GUID *, void *, WLAN_INTERFACE_CAPABILITY **);
+DWORD WINAPI WlanGetProfileList(HANDLE, const GUID *, void *, WLAN_PROFILE_INFO_LIST **);
 DWORD WINAPI WlanRegisterNotification(HANDLE, DWORD, BOOL, WLAN_NOTIFICATION_CALLBACK, void *, void *, DWORD *);
 DWORD WINAPI WlanGetAvailableNetworkList(HANDLE, const GUID *, DWORD, void *, WLAN_AVAILABLE_NETWORK_LIST **);
+DWORD WINAPI WlanGetNetworkBssList(HANDLE, const GUID *, const DOT11_SSID *, DOT11_BSS_TYPE, BOOL, void *, WLAN_BSS_LIST **);
 DWORD WINAPI WlanQueryInterface(HANDLE, const GUID *, WLAN_INTF_OPCODE, void *, DWORD *, void **, WLAN_OPCODE_VALUE_TYPE *);
 
 #endif /* _WLAN_WLANAPI_H */

@@ -1,0 +1,6 @@
+MODULE    = nlaapi.dll
+IMPORTS   = iphlpapi ole32 ws2_32
+DELAYIMPORTS = wlanapi
+
+SOURCES = \
+	main.c

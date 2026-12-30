@@ -32,7 +32,15 @@ struct get_link_params
     UINT channel;
 };
 
+/* a key in a new file that only the user can read, for the settings helper */
+struct write_key_params
+{
+    char key[80];
+    char path[256];   /* out: the file */
+};
+
 enum unix_funcs
 {
     unix_get_link,
+    unix_write_key,
 };

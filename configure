@@ -1397,6 +1397,7 @@ enable_netprofm
 enable_netutils
 enable_newdev
 enable_ninput
+enable_nlaapi
 enable_normaliz
 enable_npmshtml
 enable_npptools
@@ -1668,6 +1669,8 @@ enable_wintypes
 enable_winusb
 enable_wkscli
 enable_wlanapi
+enable_wlanhlp
+enable_wlansvc
 enable_wlanui
 enable_wldap32
 enable_wldp
@@ -22666,6 +22669,7 @@ wine_fn_config_makefile dlls/netutils enable_netutils
 wine_fn_config_makefile dlls/newdev enable_newdev
 wine_fn_config_makefile dlls/ninput enable_ninput
 wine_fn_config_makefile dlls/ninput/tests enable_tests
+wine_fn_config_makefile dlls/nlaapi enable_nlaapi
 wine_fn_config_makefile dlls/normaliz enable_normaliz
 wine_fn_config_makefile dlls/npmshtml enable_npmshtml
 wine_fn_config_makefile dlls/npptools enable_npptools
@@ -23060,6 +23064,8 @@ wine_fn_config_makefile dlls/winusb enable_winusb
 wine_fn_config_makefile dlls/wkscli enable_wkscli
 wine_fn_config_makefile dlls/wlanapi enable_wlanapi
 wine_fn_config_makefile dlls/wlanapi/tests enable_tests
+wine_fn_config_makefile dlls/wlanhlp enable_wlanhlp
+wine_fn_config_makefile dlls/wlansvc enable_wlansvc
 wine_fn_config_makefile dlls/wlanui enable_wlanui
 wine_fn_config_makefile dlls/wldap32 enable_wldap32
 wine_fn_config_makefile dlls/wldap32/tests enable_tests

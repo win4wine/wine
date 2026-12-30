@@ -146,6 +146,12 @@ DWORD WINAPI WlanScan(HANDLE handle, const GUID *guid, const DOT11_SSID *ssid,
     FIXME("(%p, %s, %p, %p, %p) stub\n",
           handle, wine_dbgstr_guid(guid), ssid, raw, reserved);
 
+    if (wireless_enabled())
+    {
+        if (!handle || !guid || reserved) return ERROR_INVALID_PARAMETER;
+        if (!handle_index(handle)) return ERROR_INVALID_HANDLE;
+        return wireless_scan(guid);
+    }
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
@@ -176,6 +182,164 @@ DWORD WINAPI WlanGetAvailableNetworkList(HANDLE handle, const GUID *guid, DWORD 
         if (!handle || !guid || reserved || !network_list) return ERROR_INVALID_PARAMETER;
         if (!handle_index(handle)) return ERROR_INVALID_HANDLE;
         return wireless_networks(guid, network_list);
+    }
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI WlanGetNetworkBssList(HANDLE handle, const GUID *guid, const DOT11_SSID *ssid, DOT11_BSS_TYPE type,
+                                   BOOL secured, void *reserved, WLAN_BSS_LIST **list)
+{
+    FIXME("(%p, %s, %p, %d, %d, %p, %p) semi-stub\n",
+          handle, wine_dbgstr_guid(guid), ssid, type, secured, reserved, list);
+
+    if (wireless_enabled())
+    {
+        if (!handle || !guid || reserved || !list) return ERROR_INVALID_PARAMETER;
+        if (!handle_index(handle)) return ERROR_INVALID_HANDLE;
+        return wireless_bss(guid, ssid, secured, list);
+    }
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI WlanConnect(HANDLE handle, const GUID *guid, const WLAN_CONNECTION_PARAMETERS *params, void *reserved)
+{
+    FIXME("(%p, %s, %p, %p) semi-stub\n", handle, wine_dbgstr_guid(guid), params, reserved);
+
+    if (wireless_enabled())
+    {
+        if (!handle || !guid || !params || reserved) return ERROR_INVALID_PARAMETER;
+        if (!handle_index(handle)) return ERROR_INVALID_HANDLE;
+        TRACE("mode %d profile %s ssid %s flags %#lx\n", params->wlanConnectionMode,
+              wine_dbgstr_w(params->strProfile), params->pDot11Ssid ?
+              wine_dbgstr_an((const char *)params->pDot11Ssid->ucSSID, params->pDot11Ssid->uSSIDLength) : "(null)",
+              params->dwFlags);
+        switch (params->wlanConnectionMode)
+        {
+        case wlan_connection_mode_profile:
+            if (!params->strProfile) return ERROR_INVALID_PARAMETER;
+            return wireless_connect(guid, params->wlanConnectionMode, params->strProfile, NULL);
+        case wlan_connection_mode_discovery_secure:
+        case wlan_connection_mode_discovery_unsecure:
+            if (!params->pDot11Ssid) return ERROR_INVALID_PARAMETER;
+            return wireless_connect(guid, params->wlanConnectionMode, NULL, params->pDot11Ssid);
+        default:
+            return ERROR_NOT_SUPPORTED;
+        }
+    }
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI WlanReasonCodeToString(DWORD reason, DWORD size, WCHAR *buffer, void *reserved)
+{
+    FIXME("(%#lx, %lu, %p, %p) semi-stub\n", reason, size, buffer, reserved);
+
+    if (!size || !buffer || reserved) return ERROR_INVALID_PARAMETER;
+    buffer[0] = 0;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI WlanSaveTemporaryProfile(HANDLE handle, const GUID *guid, const WCHAR *name, const WCHAR *security,
+                                      DWORD flags, BOOL overwrite, void *reserved)
+{
+    FIXME("(%p, %s, %s, %s, %#lx, %d, %p) semi-stub\n", handle, wine_dbgstr_guid(guid), wine_dbgstr_w(name),
+          wine_dbgstr_w(security), flags, overwrite, reserved);
+
+    if (wireless_enabled())
+    {
+        if (!handle || !guid || !name || reserved) return ERROR_INVALID_PARAMETER;
+        if (!handle_index(handle)) return ERROR_INVALID_HANDLE;
+        return wireless_keep(guid, name);
+    }
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI WlanGetProfileList(HANDLE handle, const GUID *guid, void *reserved, WLAN_PROFILE_INFO_LIST **list)
+{
+    TRACE("(%p, %s, %p, %p)\n", handle, wine_dbgstr_guid(guid), reserved, list);
+
+    if (wireless_enabled())
+    {
+        if (!handle || !guid || reserved || !list) return ERROR_INVALID_PARAMETER;
+        if (!handle_index(handle)) return ERROR_INVALID_HANDLE;
+        return wireless_profiles(guid, list);
+    }
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI WlanGetInterfaceCapability(HANDLE handle, const GUID *guid, void *reserved,
+                                        WLAN_INTERFACE_CAPABILITY **capability)
+{
+    TRACE("(%p, %s, %p, %p)\n", handle, wine_dbgstr_guid(guid), reserved, capability);
+
+    if (wireless_enabled())
+    {
+        if (!handle || !guid || reserved || !capability) return ERROR_INVALID_PARAMETER;
+        if (!handle_index(handle)) return ERROR_INVALID_HANDLE;
+        return wireless_capability(guid, capability);
+    }
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+/* no network is allowed or denied by a filter */
+DWORD WINAPI WlanGetFilterList(HANDLE handle, DWORD type, void *reserved, DOT11_NETWORK_LIST **list)
+{
+    TRACE("(%p, %#lx, %p, %p)\n", handle, type, reserved, list);
+
+    if (wireless_enabled())
+    {
+        if (!handle || reserved || !list) return ERROR_INVALID_PARAMETER;
+        if (!handle_index(handle)) return ERROR_INVALID_HANDLE;
+        if (!(*list = WlanAllocateMemory(sizeof(**list)))) return ERROR_NOT_ENOUGH_MEMORY;
+        memset(*list, 0, sizeof(**list));
+        return ERROR_SUCCESS;
+    }
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+/* The profiles are the host's. */
+DWORD WINAPI WlanGetProfile(HANDLE handle, const GUID *guid, const WCHAR *name, void *reserved, WCHAR **xml,
+                            DWORD *flags, DWORD *access)
+{
+    FIXME("(%p, %s, %s, %p, %p, %p, %p) stub\n", handle, wine_dbgstr_guid(guid), wine_dbgstr_w(name), reserved,
+          xml, flags, access);
+    return wireless_enabled() ? ERROR_NOT_FOUND : ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI WlanDeleteProfile(HANDLE handle, const GUID *guid, const WCHAR *name, void *reserved)
+{
+    FIXME("(%p, %s, %s, %p) stub\n", handle, wine_dbgstr_guid(guid), wine_dbgstr_w(name), reserved);
+    return wireless_enabled() ? ERROR_ACCESS_DENIED : ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI WlanGetSecuritySettings(HANDLE handle, DWORD object, WLAN_OPCODE_VALUE_TYPE *type, WCHAR **sddl,
+                                     DWORD *access)
+{
+    FIXME("(%p, %lu, %p, %p, %p) stub\n", handle, object, type, sddl, access);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI WlanExtractPsdIEDataList(HANDLE handle, DWORD size, const BYTE *data, const WCHAR *format,
+                                      void *reserved, void **list)
+{
+    FIXME("(%p, %lu, %p, %s, %p, %p) stub\n", handle, size, data, wine_dbgstr_w(format), reserved, list);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI WlanSetPsdIEDataList(HANDLE handle, const WCHAR *format, const void *list, void *reserved)
+{
+    FIXME("(%p, %s, %p, %p) stub\n", handle, wine_dbgstr_w(format), list, reserved);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI WlanDisconnect(HANDLE handle, const GUID *guid, void *reserved)
+{
+    FIXME("(%p, %s, %p) semi-stub\n", handle, wine_dbgstr_guid(guid), reserved);
+
+    if (wireless_enabled())
+    {
+        if (!handle || !guid || reserved) return ERROR_INVALID_PARAMETER;
+        if (!handle_index(handle)) return ERROR_INVALID_HANDLE;
+        return wireless_disconnect(guid);
     }
     return ERROR_CALL_NOT_IMPLEMENTED;
 }

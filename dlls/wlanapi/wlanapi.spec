@@ -1,19 +1,19 @@
 @ stdcall WlanAllocateMemory(long)
 @ stdcall WlanCloseHandle(ptr ptr)
-@ stub WlanConnect
-@ stub WlanDeleteProfile
-@ stub WlanDisconnect
+@ stdcall WlanConnect(ptr ptr ptr ptr)
+@ stdcall WlanDeleteProfile(ptr ptr wstr ptr)
+@ stdcall WlanDisconnect(ptr ptr ptr)
 @ stdcall WlanEnumInterfaces(long ptr ptr)
-@ stub WlanExtractPsdIEDataList
+@ stdcall WlanExtractPsdIEDataList(ptr long ptr wstr ptr ptr)
 @ stdcall WlanFreeMemory(ptr)
 @ stdcall WlanGetAvailableNetworkList(ptr ptr long ptr ptr)
-@ stub WlanGetFilterList
-@ stub WlanGetInterfaceCapability
-@ stub WlanGetNetworkBssList
-@ stub WlanGetProfile
+@ stdcall WlanGetFilterList(ptr long ptr ptr)
+@ stdcall WlanGetInterfaceCapability(ptr ptr ptr ptr)
+@ stdcall WlanGetNetworkBssList(ptr ptr ptr long long ptr ptr)
+@ stdcall WlanGetProfile(ptr ptr wstr ptr ptr ptr ptr)
 @ stub WlanGetProfileCustomUserData
-@ stub WlanGetProfileList
-@ stub WlanGetSecuritySettings
+@ stdcall WlanGetProfileList(ptr ptr ptr ptr)
+@ stdcall WlanGetSecuritySettings(ptr long ptr ptr ptr)
 @ stdcall WlanHostedNetworkQueryProperty(ptr long ptr ptr ptr ptr)
 @ stdcall WlanHostedNetworkQuerySecondaryKey(ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall WlanHostedNetworkQueryStatus(ptr ptr ptr)
@@ -21,10 +21,10 @@
 @ stdcall WlanOpenHandle(long ptr ptr ptr)
 @ stub WlanQueryAutoConfigParameter
 @ stdcall WlanQueryInterface(ptr ptr long ptr ptr ptr ptr)
-@ stub WlanReasonCodeToString
+@ stdcall WlanReasonCodeToString(long long ptr ptr)
 @ stdcall WlanRegisterNotification(ptr long long ptr ptr ptr ptr)
 @ stub WlanRenameProfile
-@ stub WlanSaveTemporaryProfile
+@ stdcall WlanSaveTemporaryProfile(ptr ptr wstr wstr long long ptr)
 @ stdcall WlanScan(ptr ptr ptr ptr ptr)
 @ stub WlanSetAutoConfigParameter
 @ stub WlanSetFilterList
@@ -35,5 +35,5 @@
 @ stub WlanSetProfileEapXmlUserData
 @ stub WlanSetProfileList
 @ stub WlanSetProfilePosition
-@ stub WlanSetPsdIEDataList
+@ stdcall WlanSetPsdIEDataList(ptr wstr ptr ptr)
 @ stub WlanSetSecuritySettings

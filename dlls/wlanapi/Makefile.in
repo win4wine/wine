@@ -1,11 +1,13 @@
 MODULE    = wlanapi.dll
 IMPORTLIB = wlanapi
 UNIXLIB   = wlanapi.so
-DELAYIMPORTS = iphlpapi
+DELAYIMPORTS = iphlpapi user32 gdi32
 
 EXTRADLLFLAGS = -Wb,--prefer-native
 
 SOURCES = \
+	keydlg.c \
 	main.c \
 	unixlib.c \
-	wireless.c
+	wireless.c \
+	wlanapi.rc

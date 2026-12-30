@@ -1,0 +1,5 @@
+MODULE    = wlanhlp.dll
+IMPORTS   = wlanapi
+
+SOURCES = \
+	main.c

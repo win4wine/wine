@@ -151,6 +151,7 @@ AddService=LanmanWorkstation,0x800,LanmanWorkstationService
 AddService=AudioSrv,0,AudioSrvService
 AddService=W32Time,0,W32TimeService
 AddService=Dnscache,0,DnscacheService
+AddService=wlansvc,0,WlansvcService
 AddService=FontCache,0,FontCacheService
 AddService=Schedule,0,TaskSchedulerService
 AddService=Winmgmt,0,WinmgmtService
@@ -177,6 +178,7 @@ AddService=LanmanWorkstation,0x800,LanmanWorkstationService
 AddService=AudioSrv,0,AudioSrvService
 AddService=W32Time,0,W32TimeService
 AddService=Dnscache,0,DnscacheService
+AddService=wlansvc,0,WlansvcService
 AddService=FontCache,0,FontCacheService
 AddService=Schedule,0,TaskSchedulerService
 AddService=Winmgmt,0,WinmgmtService
@@ -203,6 +205,7 @@ AddService=LanmanWorkstation,0x800,LanmanWorkstationService
 AddService=AudioSrv,0,AudioSrvService
 AddService=W32Time,0,W32TimeService
 AddService=Dnscache,0,DnscacheService
+AddService=wlansvc,0,WlansvcService
 AddService=FontCache,0,FontCacheService
 AddService=Schedule,0,TaskSchedulerService
 AddService=Winmgmt,0,WinmgmtService
@@ -229,6 +232,7 @@ AddService=LanmanWorkstation,0x800,LanmanWorkstationService
 AddService=AudioSrv,0,AudioSrvService
 AddService=W32Time,0,W32TimeService
 AddService=Dnscache,0,DnscacheService
+AddService=wlansvc,0,WlansvcService
 AddService=FontCache,0,FontCacheService
 AddService=Schedule,0,TaskSchedulerService
 AddService=Winmgmt,0,WinmgmtService
@@ -1173,6 +1177,21 @@ ErrorControl=1
 [DnscacheServiceKeys]
 HKR,Parameters,"ServiceDll",,"%11%\dnsrslvr.dll"
 HKLM,%CurrentVersionNT%\SvcHost,"LocalServiceNetworkRestricted",0x00010008,"Dnscache"
+
+; win4wine: WLAN AutoConfig. Windows 7's wireless networks want it running
+; (dlls/wlansvc). In AudioSrv's group, so that no other svchost runs.
+[WlansvcService]
+AddReg=WlansvcServiceKeys
+Description="Finds and connects to wireless networks through the host system."
+DisplayName="WLAN AutoConfig"
+ServiceBinary="%11%\svchost.exe -k LocalServiceNetworkRestricted"
+ServiceType=32
+StartType=2
+ErrorControl=1
+
+[WlansvcServiceKeys]
+HKR,Parameters,"ServiceDll",,"%11%\wlansvc.dll"
+HKLM,%CurrentVersionNT%\SvcHost,"LocalServiceNetworkRestricted",0x00010008,"wlansvc"
 
 [W32TimeService]
 AddReg=W32TimeServiceKeys
