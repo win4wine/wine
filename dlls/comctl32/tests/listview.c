@@ -5289,6 +5289,112 @@ static void test_get_set_view(void)
     DestroyWindow(hwnd);
 }
 
+static void test_tile_view(void)
+{
+    UINT columns[3], set_columns[2] = { 1, 2 };
+    LVTILEVIEWINFO view;
+    LVTILEINFO tile;
+    LVCOLUMNA col;
+    LVITEMA item;
+    RECT rect, icon, label;
+    HWND hwnd;
+    DWORD ret;
+
+    hwnd = create_listview_control(LVS_ICON);
+    ok(hwnd != NULL, "failed to create a listview window\n");
+
+    memset(&col, 0, sizeof(col));
+    col.mask = LVCF_WIDTH;
+    col.cx = 100;
+    for (ret = 0; ret < 3; ret++) SendMessageA(hwnd, LVM_INSERTCOLUMNA, ret, (LPARAM)&col);
+
+    memset(&view, 0, sizeof(view));
+    view.cbSize = sizeof(view);
+    view.dwMask = LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN;
+    view.dwFlags = LVTVIF_FIXEDWIDTH;
+    view.sizeTile.cx = 200;
+    view.cLines = 2;
+    SetRect(&view.rcLabelMargin, 10, 5, 20, 5);
+    ret = SendMessageA(hwnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&view);
+    expect(TRUE, ret);
+
+    ret = SendMessageA(hwnd, LVM_SETVIEW, LV_VIEW_TILE, 0);
+    expect(1, ret);
+    ret = SendMessageA(hwnd, LVM_GETVIEW, 0, 0);
+    expect(LV_VIEW_TILE, ret);
+
+    memset(&view, 0, sizeof(view));
+    view.cbSize = sizeof(view);
+    view.dwMask = LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN;
+    ret = SendMessageA(hwnd, LVM_GETTILEVIEWINFO, 0, (LPARAM)&view);
+    expect(TRUE, ret);
+    expect(LVTVIF_FIXEDWIDTH, view.dwFlags);
+    expect(200, view.sizeTile.cx);
+    expect(2, view.cLines);
+    ok(view.rcLabelMargin.left == 10 && view.rcLabelMargin.top == 5 &&
+       view.rcLabelMargin.right == 20 && view.rcLabelMargin.bottom == 5,
+       "got margins %s\n", wine_dbgstr_rect(&view.rcLabelMargin));
+
+    /* a wrong size is refused */
+    view.cbSize = sizeof(view) - 1;
+    ret = SendMessageA(hwnd, LVM_GETTILEVIEWINFO, 0, (LPARAM)&view);
+    expect(FALSE, ret);
+
+    memset(&item, 0, sizeof(item));
+    item.mask = LVIF_TEXT | LVIF_COLUMNS;
+    item.pszText = (char *)"item";
+    item.cColumns = 2;
+    item.puColumns = set_columns;
+    ret = SendMessageA(hwnd, LVM_INSERTITEMA, 0, (LPARAM)&item);
+    expect(0, ret);
+
+    memset(columns, 0xcc, sizeof(columns));
+    memset(&tile, 0, sizeof(tile));
+    tile.cbSize = sizeof(tile);
+    tile.iItem = 0;
+    tile.cColumns = ARRAY_SIZE(columns);
+    tile.puColumns = columns;
+    ret = SendMessageA(hwnd, LVM_GETTILEINFO, 0, (LPARAM)&tile);
+    expect(TRUE, ret);
+    expect(2, tile.cColumns);
+    ok(columns[0] == 1 && columns[1] == 2, "got columns %u, %u\n", columns[0], columns[1]);
+
+    /* LVM_SETTILEINFO, and the columns through LVM_GETITEM */
+    tile.cColumns = 1;
+    columns[0] = 2;
+    ret = SendMessageA(hwnd, LVM_SETTILEINFO, 0, (LPARAM)&tile);
+    expect(TRUE, ret);
+    memset(columns, 0xcc, sizeof(columns));
+    memset(&item, 0, sizeof(item));
+    item.mask = LVIF_COLUMNS;
+    item.cColumns = ARRAY_SIZE(columns);
+    item.puColumns = columns;
+    ret = SendMessageA(hwnd, LVM_GETITEMA, 0, (LPARAM)&item);
+    expect(TRUE, ret);
+    expect(1, item.cColumns);
+    expect(2, columns[0]);
+
+    tile.iItem = 1;
+    ret = SendMessageA(hwnd, LVM_SETTILEINFO, 0, (LPARAM)&tile);
+    expect(FALSE, ret);
+
+    /* the tile is as wide as asked for; its icon left of its label */
+    rect.left = LVIR_BOUNDS;
+    ret = SendMessageA(hwnd, LVM_GETITEMRECT, 0, (LPARAM)&rect);
+    expect(TRUE, ret);
+    ok(rect.right - rect.left <= 200 && rect.right - rect.left > 190, "got bounds %s\n", wine_dbgstr_rect(&rect));
+    icon.left = LVIR_ICON;
+    ret = SendMessageA(hwnd, LVM_GETITEMRECT, 0, (LPARAM)&icon);
+    expect(TRUE, ret);
+    label.left = LVIR_LABEL;
+    ret = SendMessageA(hwnd, LVM_GETITEMRECT, 0, (LPARAM)&label);
+    expect(TRUE, ret);
+    ok(label.left >= icon.right + 10, "got icon %s, label %s\n", wine_dbgstr_rect(&icon), wine_dbgstr_rect(&label));
+    ok(label.right <= rect.right - 20, "got bounds %s, label %s\n", wine_dbgstr_rect(&rect), wine_dbgstr_rect(&label));
+
+    DestroyWindow(hwnd);
+}
+
 static void test_canceleditlabel(void)
 {
     HWND hwnd, hwndedit;
@@ -7881,6 +7987,7 @@ START_TEST(listview)
 
     /* comctl32 version 6 tests start here */
     test_get_set_view();
+    test_tile_view();
     test_canceleditlabel();
     test_mapidindex();
     test_scrollnotify();
