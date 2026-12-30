@@ -4274,6 +4274,17 @@ static LRESULT start_screensaver(void)
 }
 
 
+/* win4wine: the genuine shell's taskbar. Only Explorer knows where it may go and how tall it is. */
+static BOOL is_external_taskbar( HWND hwnd )
+{
+    static const WCHAR shell_traywndW[] = {'S','h','e','l','l','_','T','r','a','y','W','n','d'};
+    WCHAR buffer[32];
+    UNICODE_STRING name = { .MaximumLength = sizeof(buffer), .Buffer = buffer };
+
+    return win4wine_external_shell() && NtUserGetClassName( hwnd, FALSE, &name ) == ARRAY_SIZE(shell_traywndW) &&
+           !memcmp( buffer, shell_traywndW, sizeof(shell_traywndW) );
+}
+
 /***********************************************************************
  *           SysCommand   (X11DRV.@)
  *
@@ -4332,6 +4343,7 @@ LRESULT X11DRV_SysCommand( HWND hwnd, WPARAM wparam, LPARAM lparam, const POINT 
     }
 
     if (NtUserGetWindowLongW( hwnd, GWL_STYLE ) & WS_MAXIMIZE) goto failed;
+    if (is_external_taskbar( hwnd )) goto failed;
 
     if (!is_net_supported( x11drv_atom(_NET_WM_MOVERESIZE) ))
     {
