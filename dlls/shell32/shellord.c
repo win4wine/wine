@@ -43,6 +43,7 @@
 #include "shell32_main.h"
 #include "pidl.h"
 #include "shlwapi.h"
+#include "commctrl.h"
 #include "commdlg.h"
 #include "commoncontrols.h"
 
@@ -2016,8 +2017,38 @@ HRESULT WINAPI SHSetLocalizedName(LPWSTR pszPath, LPCWSTR pszResModule, int idsR
  */
 BOOL WINAPI LinkWindow_RegisterClass(void)
 {
-    FIXME("()\n");
-    return TRUE;
+    /* win4wine: "Link Window" is comctl32 6's SysLink under shell32's own name */
+    ACTCTXW actctx = { .cbSize = sizeof(actctx) };
+    WNDCLASSEXW class = { .cbSize = sizeof(class) };
+    ULONG_PTR cookie;
+    HANDLE context;
+    BOOL ret;
+
+    TRACE("()\n");
+
+    if (GetClassInfoExW( shell32_hInstance, L"Link Window", &class )) return TRUE;
+
+    actctx.dwFlags = ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID;
+    actctx.hModule = shell32_hInstance;
+    actctx.lpResourceName = MAKEINTRESOURCEW(124);  /* shell32.manifest */
+    if ((context = CreateActCtxW( &actctx )) == INVALID_HANDLE_VALUE) return FALSE;
+    if ((ret = ActivateActCtx( context, &cookie )))
+    {
+        ret = GetClassInfoExW( NULL, WC_LINK, &class );
+        DeactivateActCtx( 0, cookie );
+    }
+    ReleaseActCtx( context );
+    if (!ret)
+    {
+        WARN("no SysLink class\n");
+        return FALSE;
+    }
+
+    class.cbSize = sizeof(class);
+    class.style |= CS_GLOBALCLASS;
+    class.hInstance = shell32_hInstance;
+    class.lpszClassName = L"Link Window";
+    return RegisterClassExW( &class ) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
 }
 
 /*************************************************************************
@@ -2025,8 +2056,8 @@ BOOL WINAPI LinkWindow_RegisterClass(void)
  */
 BOOL WINAPI LinkWindow_UnregisterClass(void)
 {
-    FIXME("()\n");
-    return TRUE;
+    TRACE("()\n");
+    return UnregisterClassW( L"Link Window", shell32_hInstance );
 }
 
 /*************************************************************************
