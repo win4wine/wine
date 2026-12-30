@@ -1896,6 +1896,14 @@ static void CALLBACK async_run_cb(TP_CALLBACK_INSTANCE *instance, void *context,
             if (SUCCEEDED(hr) && state != State_Paused)
                 ERR("Filter %p reported incorrect state %u.\n", filter->filter, state);
 
+            /* A filter that cannot cue may say so only after it was paused. As
+             * in MediaControl_Run(), the graph then starts without waiting. */
+            if (hr == VFW_S_CANT_CUE)
+            {
+                hr = S_OK;
+                break;
+            }
+
             if (hr != S_OK)
                 break;
         }
