@@ -2061,6 +2061,7 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
     if (HandleToLong( handle ) >= ~5 && HandleToLong( handle ) <= ~0)
         return STATUS_SUCCESS;
 
+    close_unix_process( handle );
     if (set_key_aside( &handle, &status ))
     {
         if (!status) return status;

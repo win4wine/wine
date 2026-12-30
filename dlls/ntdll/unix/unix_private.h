@@ -381,6 +381,12 @@ extern NTSTATUS signal_set_full_context( CONTEXT *context );
 extern NTSTATUS get_thread_wow64_context( HANDLE handle, void *ctx, ULONG size );
 extern NTSTATUS set_thread_wow64_context( HANDLE handle, const void *ctx, ULONG size );
 extern void fill_vm_counters( VM_COUNTERS_EX *pvmi, int unix_pid );
+/* win4wine: Linux processes for Windows' own Task Manager (system.c) */
+extern NTSTATUS open_unix_process( HANDLE *handle, ACCESS_MASK access, ULONG id );
+extern void close_unix_process( HANDLE handle );
+extern BOOL terminate_unix_process( HANDLE handle, NTSTATUS *status );
+extern BOOL query_unix_process( HANDLE handle, PROCESSINFOCLASS class, void *info, ULONG size,
+                                ULONG *len, NTSTATUS *status );
 extern NTSTATUS open_hkcu_key( const char *path, HANDLE *key );
 
 extern NTSTATUS sync_ioctl( HANDLE file, ULONG code, void *in_buffer, ULONG in_size,

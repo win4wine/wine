@@ -2574,6 +2574,27 @@ static NTSTATUS get_firmware_info( SYSTEM_FIRMWARE_TABLE_INFORMATION *sfti, ULON
     }
 }
 
+#ifdef __linux__
+/* A line of /proc/meminfo, in bytes. */
+static ULONGLONG get_meminfo( const char *name )
+{
+    unsigned long long value, ret = 0;
+    size_t len = strlen( name );
+    char line[128];
+    FILE *file;
+
+    if (!(file = fopen( "/proc/meminfo", "r" ))) return 0;
+    while (fgets( line, sizeof(line), file ))
+    {
+        if (strncmp( line, name, len ) || line[len] != ':') continue;
+        if (sscanf( line + len + 1, "%llu", &value ) == 1) ret = value * 1024;
+        break;
+    }
+    fclose( file );
+    return ret;
+}
+#endif
+
 static void get_performance_info( SYSTEM_PERFORMANCE_INFORMATION *info )
 {
     unsigned long long totalram = 0, freeram = 0, totalswap = 0, freeswap = 0;
@@ -2741,7 +2762,78 @@ static void get_performance_info( SYSTEM_PERFORMANCE_INFORMATION *info )
     info->AvailablePages      = freeram / page_size;
     info->TotalCommittedPages = (totalram + totalswap - freeram - freeswap) / page_size;
     info->TotalCommitLimit    = (totalram + totalswap) / page_size;
+#ifdef __linux__
+    if (win4wine_external_shell())
+    {
+        /* Task Manager's kernel memory: what it can give back is the paged pool */
+        info->PagedPoolUsage    = get_meminfo( "SReclaimable" ) / page_size;
+        info->NonPagedPoolUsage = get_meminfo( "SUnreclaim" ) / page_size;
+    }
+#endif
 }
+
+#ifdef __linux__
+
+/* win4wine: SystemSuperfetchInformation, as Windows 7's Task Manager asks for the
+ * lists of cached and free memory. */
+struct superfetch_information
+{
+    ULONG Version;
+    ULONG Magic;
+    ULONG InfoClass;
+    void *Data;
+    ULONG Length;
+};
+
+struct superfetch_memory_lists
+{
+    ULONG Version;
+    ULONG Size;
+    ULONG NodeCount;
+    struct
+    {
+        ULONGLONG Node;
+        ULONGLONG StandbyLowPageCount;
+        ULONGLONG StandbyMediumPageCount;
+        ULONGLONG StandbyHighPageCount;
+        ULONGLONG FreePageCount;
+        ULONGLONG ModifiedPageCount;
+    } Nodes[1];
+};
+
+static NTSTATUS get_superfetch_info( struct superfetch_information *info, ULONG size, ULONG *len )
+{
+    static const ULONG magic = 0x6b756843; /* 'kuhC' */
+    struct superfetch_memory_lists *lists;
+    ULONGLONG available, unused;
+
+    if (size != sizeof(*info)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (info->Magic != magic) return STATUS_INVALID_PARAMETER;
+    if (info->InfoClass != 16 /* SuperfetchMemoryListQuery */)
+    {
+        FIXME( "class %u not supported\n", info->InfoClass );
+        return STATUS_NOT_IMPLEMENTED;
+    }
+    *len = sizeof(*lists);
+    if (info->Length < sizeof(*lists))
+    {
+        info->Length = sizeof(*lists);
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    lists = info->Data;
+    available = get_meminfo( "MemAvailable" );
+    unused = get_meminfo( "MemFree" );
+    memset( lists, 0, sizeof(*lists) );
+    lists->Version = 1;
+    lists->Size = sizeof(*lists);
+    lists->NodeCount = 1;
+    lists->Nodes[0].StandbyMediumPageCount = (available > unused ? available - unused : 0) / page_size;
+    lists->Nodes[0].FreePageCount = unused / page_size;
+    lists->Nodes[0].ModifiedPageCount = get_meminfo( "Dirty" ) / page_size;
+    return STATUS_SUCCESS;
+}
+
+#endif
 
 #ifdef linux
 
@@ -3284,6 +3376,9 @@ done:
 }
 
 
+static BOOL is_windows_task_manager(void);
+static ULONGLONG get_private_working_set( int pid );
+
 static unsigned int get_system_process_info( SYSTEM_INFORMATION_CLASS class, void *info, ULONG size, ULONG *len )
 {
     unsigned int process_count, total_thread_count, total_name_len, i, j;
@@ -3364,6 +3459,8 @@ C_ASSERT( sizeof(struct process_info) <= sizeof(SYSTEM_PROCESS_INFORMATION) );
             nt_process->HandleCount = server_process->handle_count;
             get_thread_times( server_process->unix_pid, -1, &nt_process->KernelTime, &nt_process->UserTime );
             fill_vm_counters( &nt_process->vmCounters, server_process->unix_pid );
+            if (is_windows_task_manager())
+                nt_process->WorkingSetPrivateSize.QuadPart = get_private_working_set( server_process->unix_pid );
         }
 
         pos = (pos + 7) & ~7;
@@ -3628,7 +3725,328 @@ static NTSTATUS end_unix_process( const SYSTEM_WINE_UNIX_PROCESS *info, ULONG si
     return errno == ESRCH ? STATUS_INVALID_CID : STATUS_ACCESS_DENIED;
 }
 
+/* win4wine: Windows' own Task Manager does not know the class above. For it,
+ * and for it alone, the Linux processes are among the others, and can be opened
+ * and ended like them. */
+
+#define UNIX_PROCESS_ID_BASE 0x40000000  /* added to an id that a Wine process has too */
+
+struct unix_process_id
+{
+    ULONG     id;     /* as Task Manager has it */
+    int       pid;
+    ULONGLONG start;
+    BOOL      own;
+};
+
+static pthread_mutex_t unix_process_mutex = PTHREAD_MUTEX_INITIALIZER;
+static struct unix_process_id *listed_processes;  /* what it was told last */
+static unsigned int listed_count;
+static struct { HANDLE handle; struct unix_process_id process; } opened_processes[64];
+static LONG opened_count;
+
+static BOOL is_windows_task_manager(void)
+{
+    static const WCHAR nameW[] = {'t','a','s','k','m','g','r','.','e','x','e'};
+    static int cached = -1;
+
+    if (cached < 0)
+    {
+        const UNICODE_STRING *path = &peb->ProcessParameters->ImagePathName;
+        unsigned int i, len = path->Length / sizeof(WCHAR);
+        BOOL ret = win4wine_external_shell() && len > ARRAY_SIZE(nameW) &&
+                   path->Buffer[len - ARRAY_SIZE(nameW) - 1] == '\\' &&
+                   /* Wine's asks for the Linux processes itself */
+                   memcmp( (const char *)peb->ImageBaseAddress + sizeof(IMAGE_DOS_HEADER), "Wine builtin DLL", 16 );
+
+        for (i = 0; ret && i < ARRAY_SIZE(nameW); i++)
+            ret = (path->Buffer[len - ARRAY_SIZE(nameW) + i] | 0x20) == (nameW[i] | 0x20);
+        cached = ret;
+    }
+    return cached;
+}
+
+static ULONGLONG get_private_working_set( int pid )
+{
+    unsigned long size, resident, shared;
+    char buffer[128];
+
+    if (read_proc_file( pid, "statm", buffer, sizeof(buffer) ) <= 0) return 0;
+    if (sscanf( buffer, "%lu %lu %lu", &size, &resident, &shared ) != 3 || resident < shared) return 0;
+    return (ULONGLONG)(resident - shared) * sysconf( _SC_PAGESIZE );
+}
+
+/* The time that Linux counts the start of processes from. It has to stay the
+ * same, as the start is a part of a process's identity. */
+static ULONGLONG get_boot_time(void)
+{
+    static ULONGLONG boot;
+    struct timespec real, since;
+
+    if (!boot)
+    {
+        clock_gettime( CLOCK_REALTIME, &real );
+        clock_gettime( CLOCK_BOOTTIME, &since );
+        boot = ticks_from_time_t( real.tv_sec - since.tv_sec ) + (real.tv_nsec - since.tv_nsec) / 100;
+    }
+    return boot;
+}
+
+static ULONG find_listed_id( const struct unix_process_id *ids, unsigned int count, int pid )
+{
+    unsigned int i;
+
+    for (i = 0; i < count; i++) if (ids[i].pid == pid) return ids[i].id;
+    return 0;
+}
+
+/* Add the Linux processes to the LEN bytes that INFO has or would need (STATUS). */
+static unsigned int add_unix_processes( SYSTEM_INFORMATION_CLASS class, void *info, ULONG size,
+                                        ULONG *len, unsigned int status )
+{
+    SYSTEM_WINE_UNIX_PROCESS *processes = NULL, *new_processes;
+    SYSTEM_PROCESS_INFORMATION *process, *last = NULL;
+    ULONG processes_size = 0, thread_size, ticks = sysconf( _SC_CLK_TCK );
+    struct unix_process_id *ids;
+    unsigned int count, i, j, ret;
+
+    if (status && status != STATUS_INFO_LENGTH_MISMATCH) return status;
+    do
+    {
+        processes_size += 512 * sizeof(*processes);
+        if (!(new_processes = realloc( processes, processes_size )))
+        {
+            free( processes );
+            return status;
+        }
+        processes = new_processes;
+        ret = get_unix_processes( processes, processes_size, &processes_size );
+    } while (ret == STATUS_INFO_LENGTH_MISMATCH);
+    count = processes_size / sizeof(*processes);
+    if (ret || !(ids = calloc( max( count, 1 ), sizeof(*ids) )))
+    {
+        free( processes );
+        return status;
+    }
+
+    for (i = 0; i < count; i++)
+    {
+        ids[i].id = ids[i].pid = processes[i].ProcessId;
+        ids[i].start = processes[i].StartTime;
+        ids[i].own = processes[i].OwnUser;
+    }
+    if (!status)
+    {
+        for (process = info;; process = (SYSTEM_PROCESS_INFORMATION *)((char *)process + process->NextEntryOffset))
+        {
+            for (i = 0; i < count; i++)
+                if (ids[i].id == HandleToULong( process->UniqueProcessId )) ids[i].id += UNIX_PROCESS_ID_BASE;
+            last = process;
+            if (!process->NextEntryOffset) break;
+        }
+    }
+
+    thread_size = class == SystemExtendedProcessInformation ? sizeof(SYSTEM_EXTENDED_THREAD_INFORMATION)
+                                                            : sizeof(SYSTEM_THREAD_INFORMATION);
+    *len = (*len + 7) & ~7;
+    for (i = 0; i < count; i++)
+    {
+        const SYSTEM_WINE_UNIX_PROCESS *src = &processes[i];
+        unsigned int name_len = 0;
+        ULONG proc_len;
+
+        while (src->ImageName[name_len]) name_len++;
+        proc_len = sizeof(*process) + src->ThreadCount * thread_size + (name_len + 1) * sizeof(WCHAR);
+        proc_len = (proc_len + 7) & ~7;
+        process = (SYSTEM_PROCESS_INFORMATION *)((char *)info + *len);
+        *len += proc_len;
+        if (status || *len > size)
+        {
+            status = STATUS_INFO_LENGTH_MISMATCH;
+            continue;
+        }
+        memset( process, 0, proc_len );
+        last->NextEntryOffset = (char *)process - (char *)last;
+        last = process;
+        process->CreationTime.QuadPart = get_boot_time() + src->StartTime * (10000000 / ticks);
+        process->KernelTime.QuadPart = src->KernelTime;
+        process->UserTime.QuadPart = src->UserTime;
+        process->dwThreadCount = src->ThreadCount;
+        process->dwBasePriority = src->BasePriority;
+        process->UniqueProcessId = UlongToHandle( ids[i].id );
+        process->ParentProcessId = UlongToHandle( find_listed_id( ids, count, src->ParentProcessId ));
+        /* others' processes are those of another session: "from all users" shows them */
+        process->SessionId = src->OwnUser ? peb->SessionId : 0;
+        fill_vm_counters( &process->vmCounters, src->ProcessId );
+        process->vmCounters.WorkingSetSize = src->WorkingSetSize;
+        process->vmCounters.PageFaultCount = src->PageFaultCount;
+        process->WorkingSetPrivateSize.QuadPart = get_private_working_set( src->ProcessId );
+        for (j = 0; j < src->ThreadCount; j++)
+        {
+            SYSTEM_THREAD_INFORMATION *ti = (SYSTEM_THREAD_INFORMATION *)((char *)process->ti + j * thread_size);
+            ti->CreateTime = process->CreationTime;
+            ti->ClientId.UniqueProcess = process->UniqueProcessId;
+            ti->dwCurrentPriority = ti->dwBasePriority = src->BasePriority;
+        }
+        process->ProcessName.Buffer = (WCHAR *)((char *)process->ti + src->ThreadCount * thread_size);
+        process->ProcessName.Length = name_len * sizeof(WCHAR);
+        process->ProcessName.MaximumLength = (name_len + 1) * sizeof(WCHAR);
+        memcpy( process->ProcessName.Buffer, src->ImageName, name_len * sizeof(WCHAR) );
+    }
+    free( processes );
+    if (status)
+    {
+        *len += 0x2000;  /* some more may start until the next call */
+        free( ids );
+        return status;
+    }
+    mutex_lock( &unix_process_mutex );
+    free( listed_processes );
+    listed_processes = ids;
+    listed_count = count;
+    mutex_unlock( &unix_process_mutex );
+    return STATUS_SUCCESS;
+}
+
+/* NtOpenProcess: STATUS_NOT_FOUND if ID is no Linux process that was listed. */
+NTSTATUS open_unix_process( HANDLE *handle, ACCESS_MASK access, ULONG id )
+{
+    struct unix_process_id found = { 0 };
+    SYSTEM_WINE_UNIX_PROCESS process;
+    NTSTATUS status;
+    unsigned int i;
+    char comm[64];
+
+    if (!is_windows_task_manager()) return STATUS_NOT_FOUND;
+    mutex_lock( &unix_process_mutex );
+    for (i = 0; i < listed_count; i++) if (listed_processes[i].id == id) found = listed_processes[i];
+    mutex_unlock( &unix_process_mutex );
+    if (!found.id) return STATUS_NOT_FOUND;
+    if (!read_unix_process( found.pid, &process, comm ) || process.StartTime != found.start) return STATUS_INVALID_CID;
+    if ((access & PROCESS_TERMINATE) && !found.own) return STATUS_ACCESS_DENIED;
+
+    /* any object's handle does; what is asked of it comes to the functions below */
+    if ((status = NtCreateEvent( handle, EVENT_QUERY_STATE, NULL, NotificationEvent, FALSE ))) return status;
+    mutex_lock( &unix_process_mutex );
+    for (i = 0; i < ARRAY_SIZE(opened_processes); i++) if (!opened_processes[i].handle) break;
+    if (i < ARRAY_SIZE(opened_processes))
+    {
+        opened_processes[i].handle = *handle;
+        opened_processes[i].process = found;
+        InterlockedIncrement( &opened_count );
+    }
+    mutex_unlock( &unix_process_mutex );
+    if (i < ARRAY_SIZE(opened_processes)) return STATUS_SUCCESS;
+    NtClose( *handle );
+    *handle = 0;
+    return STATUS_INSUFFICIENT_RESOURCES;
+}
+
+static BOOL get_opened_process( HANDLE handle, struct unix_process_id *process, BOOL forget )
+{
+    unsigned int i;
+    BOOL ret = FALSE;
+
+    if (!handle || !ReadNoFence( &opened_count )) return FALSE;
+    mutex_lock( &unix_process_mutex );
+    for (i = 0; i < ARRAY_SIZE(opened_processes) && !ret; i++)
+    {
+        if (opened_processes[i].handle != handle) continue;
+        *process = opened_processes[i].process;
+        if (forget)
+        {
+            opened_processes[i].handle = 0;
+            InterlockedDecrement( &opened_count );
+        }
+        ret = TRUE;
+    }
+    mutex_unlock( &unix_process_mutex );
+    return ret;
+}
+
+void close_unix_process( HANDLE handle )
+{
+    struct unix_process_id process;
+    get_opened_process( handle, &process, TRUE );
+}
+
+/* NtTerminateProcess: FALSE if HANDLE is not a Linux process's. */
+BOOL terminate_unix_process( HANDLE handle, NTSTATUS *status )
+{
+    SYSTEM_WINE_UNIX_PROCESS info = { 0 };
+    struct unix_process_id process;
+
+    if (!get_opened_process( handle, &process, FALSE )) return FALSE;
+    info.ProcessId = process.pid;
+    info.StartTime = process.start;
+    *status = end_unix_process( &info, sizeof(info) );
+    return TRUE;
+}
+
+/* NtQueryInformationProcess: FALSE if HANDLE is not a Linux process's. */
+BOOL query_unix_process( HANDLE handle, PROCESSINFOCLASS class, void *info, ULONG size, ULONG *len, NTSTATUS *status )
+{
+    struct unix_process_id process;
+    ULONG needed = 0;
+
+    if (!get_opened_process( handle, &process, FALSE )) return FALSE;
+    if (class == ProcessWow64Information) needed = sizeof(ULONG_PTR);
+    else if (class == ProcessPriorityClass) needed = sizeof(PROCESS_PRIORITY_CLASS);
+
+    if (!needed) *status = STATUS_ACCESS_DENIED;
+    else if (size != needed) *status = STATUS_INFO_LENGTH_MISMATCH;
+    else
+    {
+        memset( info, 0, needed );
+        if (class == ProcessPriorityClass)
+            ((PROCESS_PRIORITY_CLASS *)info)->PriorityClass = PROCESS_PRIOCLASS_NORMAL;
+        if (len) *len = needed;
+        *status = STATUS_SUCCESS;
+    }
+    return TRUE;
+}
+
 #else
+
+static BOOL is_windows_task_manager(void)
+{
+    return FALSE;
+}
+
+static ULONGLONG get_private_working_set( int pid )
+{
+    return 0;
+}
+
+static ULONGLONG get_boot_time(void)
+{
+    return server_start_time;
+}
+
+static unsigned int add_unix_processes( SYSTEM_INFORMATION_CLASS class, void *info, ULONG size,
+                                        ULONG *len, unsigned int status )
+{
+    return status;
+}
+
+NTSTATUS open_unix_process( HANDLE *handle, ACCESS_MASK access, ULONG id )
+{
+    return STATUS_NOT_FOUND;
+}
+
+void close_unix_process( HANDLE handle )
+{
+}
+
+BOOL terminate_unix_process( HANDLE handle, NTSTATUS *status )
+{
+    return FALSE;
+}
+
+BOOL query_unix_process( HANDLE handle, PROCESSINFOCLASS class, void *info, ULONG size, ULONG *len, NTSTATUS *status )
+{
+    return FALSE;
+}
 
 static NTSTATUS get_unix_processes( SYSTEM_WINE_UNIX_PROCESS *info, ULONG size, ULONG *len )
 {
@@ -3706,7 +4124,8 @@ NTSTATUS WINAPI NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class,
     {
         SYSTEM_TIMEOFDAY_INFORMATION sti = {{{ 0 }}};
 
-        sti.BootTime.QuadPart = server_start_time;
+        /* win4wine: Task Manager's up time is the computer's, not the session's */
+        sti.BootTime.QuadPart = win4wine_external_shell() ? get_boot_time() : server_start_time;
         sti.TimeZoneBias.QuadPart = get_current_tz_bias();
 
         NtQuerySystemTime( &sti.SystemTime );
@@ -3723,6 +4142,7 @@ NTSTATUS WINAPI NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class,
 
     case SystemProcessInformation:  /* 5 */
         ret = get_system_process_info( class, info, size, &len );
+        if (is_windows_task_manager()) ret = add_unix_processes( class, info, size, &len, ret );
         break;
 
     case SystemProcessorPerformanceInformation:  /* 8 */
@@ -3948,6 +4368,13 @@ NTSTATUS WINAPI NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class,
     {
         SYSTEM_CACHE_INFORMATION sci = { 0 };
 
+#ifdef __linux__
+        if (win4wine_external_shell())
+        {
+            sci.CurrentSize = get_meminfo( "Cached" ) + get_meminfo( "Buffers" );
+            sci.CurrentSizeIncludingTransitionInPages = sci.CurrentSize / page_size;
+        }
+#endif
         len = sizeof(sci);
         if (size >= len)
         {
@@ -3955,7 +4382,7 @@ NTSTATUS WINAPI NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class,
             else memcpy( info, &sci, len);
         }
         else ret = STATUS_INFO_LENGTH_MISMATCH;
-        FIXME("info_class SYSTEM_CACHE_INFORMATION\n");
+        if (!win4wine_external_shell()) FIXME("info_class SYSTEM_CACHE_INFORMATION\n");
         break;
     }
 
@@ -4404,6 +4831,13 @@ NTSTATUS WINAPI NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class,
         if (size < len) ret = STATUS_INFO_LENGTH_MISMATCH;
         break;
     }
+
+#ifdef __linux__
+    case SystemSuperfetchInformation:  /* 79 */
+        if (!win4wine_external_shell()) ret = STATUS_NOT_IMPLEMENTED;
+        else ret = get_superfetch_info( info, size, &len );
+        break;
+#endif
 
     case SystemWineUnixProcessInformation:  /* 1001 */
         ret = get_unix_processes( info, size, &len );

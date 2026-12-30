@@ -964,7 +964,10 @@ done:
 NTSTATUS WINAPI NtTerminateProcess( HANDLE handle, LONG exit_code )
 {
     unsigned int ret;
+    NTSTATUS status;
     BOOL self;
+
+    if (terminate_unix_process( handle, &status )) return status;
 
     SERVER_START_REQ( terminate_process )
     {
@@ -1089,7 +1092,11 @@ NTSTATUS WINAPI NtQueryInformationProcess( HANDLE handle, PROCESSINFOCLASS class
     unsigned int ret = STATUS_SUCCESS;
     ULONG len = 0;
 
+    NTSTATUS status;
+
     TRACE( "(%p,0x%08x,%p,0x%08x,%p)\n", handle, class, info, size, ret_len );
+
+    if (query_unix_process( handle, class, info, size, ret_len, &status )) return status;
 
     switch (class)
     {
@@ -1881,6 +1888,8 @@ NTSTATUS WINAPI NtOpenProcess( HANDLE *handle, ACCESS_MASK access,
     unsigned int status;
 
     *handle = 0;
+    if ((status = open_unix_process( handle, access, HandleToULong( id->UniqueProcess ))) != STATUS_NOT_FOUND)
+        return status;
 
     SERVER_START_REQ( open_process )
     {
