@@ -2090,37 +2090,83 @@ static NTSTATUS eject_disc_image( struct disk_device *dev )
 
 #define MAX_EJECT_PARTITIONS 16
 
+/* a volume of the drive that is ejected */
+struct eject_part
+{
+    char *udi;
+    char *device;   /* its device node */
+    char *backing;  /* the encrypted device it was unlocked from, if any */
+    BOOL  mounted;  /* it was when the eject began */
+};
+
+static void add_eject_part( struct eject_part *parts, unsigned int *count, const struct volume *volume )
+{
+    const struct disk_device *dev = volume->device;
+    struct eject_part *part = &parts[*count];
+
+    if (*count == MAX_EJECT_PARTITIONS) return;
+    part->udi     = volume->udi ? strdup( volume->udi ) : NULL;
+    part->device  = strdup( dev->unix_device );
+    part->backing = dev->hotplug.backing ? strdup( dev->hotplug.backing ) : NULL;
+    part->mounted = volume->unix_mount != NULL;
+    (*count)++;
+}
+
+/* whether the volume with this UDI is mounted now, by what UDisks2 told last */
+static BOOL is_volume_mounted( const char *udi )
+{
+    struct volume *volume;
+    BOOL ret = FALSE;
+
+    if (!udi) return FALSE;
+    EnterCriticalSection( &device_section );
+    LIST_FOR_EACH_ENTRY( volume, &volumes_list, struct volume, entry )
+    {
+        if (!volume->udi || strcmp( udi, volume->udi )) continue;
+        ret = volume->unix_mount != NULL;
+        break;
+    }
+    LeaveCriticalSection( &device_section );
+    return ret;
+}
+
 /* Eject a stick or a memory card: unmount every volume of its drive, lock what
  * was unlocked on it, then power the drive off, with UDisks2. The drive letters
- * go with the devices. A drive that cannot be powered off (some card readers)
- * stays, with nothing mounted. */
+ * go with the devices. A mounted volume that is in use keeps the drive as it is.
+ * With nothing mounted there is nothing to keep: the letters go in any case,
+ * also when the drive cannot be powered off (some card readers), or was pulled
+ * out, or a program still holds what was unmounted behind its back. */
 static NTSTATUS eject_stick( struct disk_device *dev )
 {
-    static char udisksctl[] = "udisksctl", unmount[] = "unmount", mount[] = "mount", lock[] = "lock",
+    static char udisksctl[] = "udisksctl", unmount[] = "unmount", mount[] = "mount", lock[] = "lock", sync[] = "sync",
                 power_off[] = "power-off", no_questions[] = "--no-user-interaction", block_device[] = "-b";
     char *argv[] = { udisksctl, unmount, no_questions, block_device, NULL, NULL };
-    char *mounted[MAX_EJECT_PARTITIONS], *encrypted[MAX_EJECT_PARTITIONS], *device = NULL;
-    unsigned int i, done, count = 0, locks = 0;
+    char *sync_argv[] = { sync, NULL };
+    struct eject_part parts[MAX_EJECT_PARTITIONS];
+    unsigned int i, done, count = 0;
     struct volume *volume;
+    char *device = NULL;
+    BOOL floppy, held = FALSE;
     NTSTATUS status = STATUS_SUCCESS;
 
     EnterCriticalSection( &device_section );
-    /* an unlocked encrypted device goes when it is locked: the drive is found
-     * by the device it is on */
-    if (dev->unix_device) device = strdup( dev->hotplug.backing ? dev->hotplug.backing : dev->unix_device );
-    if (device && dev->volume && dev->volume->unix_mount) mounted[count++] = strdup( dev->unix_device );
-    if (device && dev->hotplug.backing) encrypted[locks++] = strdup( dev->hotplug.backing );
-    /* the drive's other partitions, which go with it */
-    LIST_FOR_EACH_ENTRY( volume, &volumes_list, struct volume, entry )
+    floppy = dev->type == DEVICE_FLOPPY;
+    if (dev->unix_device)
     {
-        struct disk_device *other = volume->device;
+        /* an unlocked encrypted device goes when it is locked: the drive is found
+         * by the device it is on */
+        device = strdup( dev->hotplug.backing ? dev->hotplug.backing : dev->unix_device );
+        add_eject_part( parts, &count, dev->volume );
+        /* the drive's other partitions, which go with it */
+        LIST_FOR_EACH_ENTRY( volume, &volumes_list, struct volume, entry )
+        {
+            struct disk_device *other = volume->device;
 
-        if (other == dev || !other->unix_device) continue;
-        if (!dev->hotplug.drive || !other->hotplug.drive || strcmp( dev->hotplug.drive, other->hotplug.drive ))
-            continue;
-        if (volume->unix_mount && count < MAX_EJECT_PARTITIONS) mounted[count++] = strdup( other->unix_device );
-        if (other->hotplug.backing && locks < MAX_EJECT_PARTITIONS)
-            encrypted[locks++] = strdup( other->hotplug.backing );
+            if (other == dev || !other->unix_device) continue;
+            if (!dev->hotplug.drive || !other->hotplug.drive || strcmp( dev->hotplug.drive, other->hotplug.drive ))
+                continue;
+            add_eject_part( parts, &count, volume );
+        }
     }
     LeaveCriticalSection( &device_section );
     if (!device) return STATUS_NO_SUCH_DEVICE;
@@ -2128,23 +2174,24 @@ static NTSTATUS eject_stick( struct disk_device *dev )
     /* Not within device_section: mountmgr learns of the changes while we wait. */
     for (done = 0; done < count; done++)
     {
-        argv[4] = mounted[done];
-        if (__wine_unix_spawnvp( argv, TRUE ))
+        if (!parts[done].mounted) continue;
+        argv[4] = parts[done].device;
+        if (__wine_unix_spawnvp( argv, TRUE ) && is_volume_mounted( parts[done].udi ))
         {
-            WARN( "could not unmount %s\n", debugstr_a(mounted[done]) );
+            WARN( "could not unmount %s\n", debugstr_a(parts[done].device) );
             status = STATUS_DEVICE_BUSY;
             break;
         }
     }
     argv[1] = lock;
-    for (i = 0; !status && i < locks; i++)
+    for (i = 0; !status && i < count; i++)
     {
-        argv[4] = encrypted[i];
-        if (__wine_unix_spawnvp( argv, TRUE ))
-        {
-            WARN( "could not lock %s\n", debugstr_a(encrypted[i]) );
-            status = STATUS_DEVICE_BUSY;
-        }
+        if (!parts[i].backing) continue;
+        argv[4] = parts[i].backing;
+        if (!__wine_unix_spawnvp( argv, TRUE )) continue;
+        WARN( "could not lock %s\n", debugstr_a(parts[i].backing) );
+        if (parts[i].mounted) status = STATUS_DEVICE_BUSY;
+        else held = TRUE;
     }
     if (status)
     {
@@ -2152,20 +2199,74 @@ static NTSTATUS eject_stick( struct disk_device *dev )
         argv[1] = mount;
         for (i = 0; i < done; i++)
         {
-            argv[4] = mounted[i];
-            if (__wine_unix_spawnvp( argv, TRUE )) WARN( "could not mount %s again\n", debugstr_a(mounted[i]) );
+            if (!parts[i].mounted) continue;
+            argv[4] = parts[i].device;
+            if (__wine_unix_spawnvp( argv, TRUE ))
+                WARN( "could not mount %s again\n", debugstr_a(parts[i].device) );
         }
     }
-    for (i = 0; i < count; i++) free( mounted[i] );
-    for (i = 0; i < locks; i++) free( encrypted[i] );
-    if (!status)
+    else
     {
+        /* What a program holds is not written by unmounting it. */
+        if (held) __wine_unix_spawnvp( sync_argv, TRUE );
         argv[1] = power_off;
         argv[4] = device;
-        if (__wine_unix_spawnvp( argv, TRUE )) WARN( "could not power off %s\n", debugstr_a(device) );
+        if (__wine_unix_spawnvp( argv, TRUE ))
+        {
+            WARN( "could not power off %s\n", debugstr_a(device) );
+            /* a floppy drive is there without a disk too */
+            for (i = 0; !floppy && i < count; i++)
+                if (parts[i].udi && !is_volume_mounted( parts[i].udi )) remove_dos_device( -1, parts[i].udi );
+        }
+    }
+    for (i = 0; i < count; i++)
+    {
+        free( parts[i].udi );
+        free( parts[i].device );
+        free( parts[i].backing );
     }
     free( device );
     return status;
+}
+
+struct eject_request
+{
+    IRP              *irp;
+    struct volume    *volume;
+};
+
+/* Eject takes as long as unmounting does. The volume, and so its device, is kept
+ * until the request is answered: it fails otherwise, as its device is deleted. */
+static void WINAPI eject_callback( TP_CALLBACK_INSTANCE *instance, void *context )
+{
+    struct eject_request *request = context;
+    struct disk_device *dev = request->volume->device;
+
+    request->irp->IoStatus.Status = dev->hotplug.bus ? eject_stick( dev ) : eject_disc_image( dev );
+    request->irp->IoStatus.Information = 0;
+    IoCompleteRequest( request->irp, IO_NO_INCREMENT );
+    EnterCriticalSection( &device_section );
+    release_volume( request->volume );
+    LeaveCriticalSection( &device_section );
+    free( request );
+}
+
+static NTSTATUS queue_eject( struct disk_device *dev, IRP *irp )
+{
+    struct eject_request *request = malloc( sizeof(*request) );
+
+    if (!request) return STATUS_NO_MEMORY;
+    request->irp = irp;
+    EnterCriticalSection( &device_section );
+    request->volume = grab_volume( dev->volume );
+    LeaveCriticalSection( &device_section );
+    IoMarkIrpPending( irp );
+    if (TrySubmitThreadpoolCallback( eject_callback, request, NULL )) return STATUS_PENDING;
+    EnterCriticalSection( &device_section );
+    release_volume( request->volume );
+    LeaveCriticalSection( &device_section );
+    free( request );
+    return STATUS_NO_MEMORY;
 }
 
 static NTSTATUS WINAPI disk_ioctl( DEVICE_OBJECT *device, IRP *irp )
@@ -2181,8 +2282,9 @@ static NTSTATUS WINAPI disk_ioctl( DEVICE_OBJECT *device, IRP *irp )
 
     if ((irpsp->Parameters.DeviceIoControl.IoControlCode == IOCTL_DISK_EJECT_MEDIA ||
          irpsp->Parameters.DeviceIoControl.IoControlCode == IOCTL_STORAGE_EJECT_MEDIA) &&
-        (status = dev->hotplug.bus ? eject_stick( dev ) : eject_disc_image( dev )) != STATUS_NOT_SUPPORTED)
+        dev->volume && (dev->hotplug.bus || is_disc_image( dev )))
     {
+        if ((status = queue_eject( dev, irp )) == STATUS_PENDING) return status;
         irp->IoStatus.Status = status;
         IoCompleteRequest( irp, IO_NO_INCREMENT );
         return status;
@@ -2227,19 +2329,6 @@ static NTSTATUS WINAPI disk_ioctl( DEVICE_OBJECT *device, IRP *irp )
         status = STATUS_SUCCESS;
         break;
     }
-    case IOCTL_DISK_MEDIA_REMOVAL:
-    case IOCTL_STORAGE_MEDIA_REMOVAL:
-        /* XP's shell allows the removal of a stick before it ejects it, and
-         * ReactOS's that of a stick or a disc image. There is no lock to open
-         * or close. */
-        if (dev->hotplug.bus || is_disc_image( dev ))
-        {
-            status = STATUS_SUCCESS;
-            break;
-        }
-        FIXME( "Unsupported ioctl %lx\n", irpsp->Parameters.DeviceIoControl.IoControlCode );
-        status = STATUS_NOT_SUPPORTED;
-        break;
     case IOCTL_STORAGE_GET_DEVICE_NUMBER:
     {
         DWORD len = min( sizeof(dev->devnum), irpsp->Parameters.DeviceIoControl.OutputBufferLength );
@@ -2344,6 +2433,15 @@ static NTSTATUS WINAPI disk_ioctl( DEVICE_OBJECT *device, IRP *irp )
     default:
     {
         ULONG code = irpsp->Parameters.DeviceIoControl.IoControlCode;
+
+        /* XP's shell allows the removal of a stick before it ejects it. There
+         * is no lock to open or close. */
+        if ((dev->hotplug.bus || is_disc_image( dev )) &&
+            (code == IOCTL_DISK_MEDIA_REMOVAL || code == IOCTL_STORAGE_MEDIA_REMOVAL))
+        {
+            status = STATUS_SUCCESS;
+            break;
+        }
 
         if (dev->type == DEVICE_CDROM || dev->type == DEVICE_DVD)
         {
