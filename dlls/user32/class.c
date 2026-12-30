@@ -628,6 +628,18 @@ UINT WINAPI RealGetWindowClassW( HWND hwnd, LPWSTR buffer, UINT count )
 }
 
 
+/* In the Windows 7 shell, a program that runs with Windows 7's Common Controls
+ * and derives a class from Button (its Task Manager's frames) derives it from
+ * the Button that its windows get (external_shell_control_class): Windows 7's
+ * own cannot create a window here. */
+static const WCHAR *external_shell_base_class( const WCHAR *name )
+{
+    if (IS_INTRESOURCE( name ) || wcsicmp( name, L"Button" ) || win4wine_shell() != WIN4WINE_SHELL_WIN7)
+        return NULL;
+    return external_shell_control_class( name );
+}
+
+
 /***********************************************************************
  *		GetClassInfoA (USER32.@)
  */
@@ -685,6 +697,7 @@ BOOL WINAPI GetClassInfoExA( HINSTANCE hInstance, LPCSTR name, WNDCLASSEXA *wc )
     struct client_menu_name *menu_name;
     WCHAR nameW[MAX_ATOM_LEN + 1];
     UNICODE_STRING name_str = RTL_CONSTANT_STRING(nameW), version;
+    const WCHAR *base = NULL;
     ATOM atom;
 
     TRACE("%p %s %p\n", hInstance, debugstr_a(name), wc);
@@ -696,7 +709,9 @@ BOOL WINAPI GetClassInfoExA( HINSTANCE hInstance, LPCSTR name, WNDCLASSEXA *wc )
     }
 
     if (!hInstance) hInstance = user32_module;
-    init_class_name_ansi( &name_str, name );
+    if (!IS_INTRESOURCE( name ) && !stricmp( name, "Button" )) base = external_shell_base_class( L"Button" );
+    if (base) init_class_name( &name_str, base );
+    else init_class_name_ansi( &name_str, name );
     get_class_version( &name_str, &version, TRUE );
 
     if (!(atom = NtUserGetClassInfoEx( hInstance, &name_str, (WNDCLASSEXW *)wc, &menu_name, TRUE )))
@@ -721,6 +736,7 @@ BOOL WINAPI GetClassInfoExW( HINSTANCE hInstance, LPCWSTR name, WNDCLASSEXW *wc 
     struct client_menu_name *menu_name;
     WCHAR nameW[MAX_ATOM_LEN + 1];
     UNICODE_STRING name_str = RTL_CONSTANT_STRING(nameW), version;
+    const WCHAR *base;
     ATOM atom;
 
     TRACE("%p %s %p\n", hInstance, debugstr_w(name), wc);
@@ -732,7 +748,7 @@ BOOL WINAPI GetClassInfoExW( HINSTANCE hInstance, LPCWSTR name, WNDCLASSEXW *wc 
     }
 
     if (!hInstance) hInstance = user32_module;
-    init_class_name( &name_str, name );
+    init_class_name( &name_str, (base = external_shell_base_class( name )) ? base : name );
     get_class_version( &name_str, &version, TRUE );
 
     if (!(atom = NtUserGetClassInfoEx( hInstance, &name_str, wc, &menu_name, FALSE )))
