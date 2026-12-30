@@ -145,7 +145,7 @@
 # @ stub AddLocalAlternateComputerNameA
 # @ stub AddLocalAlternateComputerNameW
 @ stdcall -import AddRefActCtx(ptr)
-# @ stub AddSIDToBoundaryDescriptor
+@ stdcall -import AddSIDToBoundaryDescriptor(ptr ptr)
 # @ stub AddSecureMemoryCacheCallback
 @ stdcall AddVectoredContinueHandler(long ptr) NTDLL.RtlAddVectoredContinueHandler
 @ stdcall AddVectoredExceptionHandler(long ptr) NTDLL.RtlAddVectoredExceptionHandler
@@ -225,7 +225,7 @@
 @ stdcall -import ClearCommError(long ptr ptr)
 @ stdcall CloseConsoleHandle(long)
 @ stdcall -import CloseHandle(long)
-# @ stub ClosePrivateNamespace
+@ stdcall -import ClosePrivateNamespace(long long)
 @ stdcall CloseProfileUserMapping()
 @ stdcall -import ClosePseudoConsole(ptr)
 @ stub CloseSystemHandle
@@ -314,7 +314,7 @@
 # @ stub CreateNlsSecurityDescriptor
 @ stdcall -import CreatePipe(ptr ptr ptr long)
 # @ stub CreatePrivateNamespaceA
-# @ stub CreatePrivateNamespaceW
+@ stdcall -import CreatePrivateNamespaceW(ptr ptr wstr)
 @ stdcall -import CreateProcessA(str str ptr ptr long long ptr str ptr ptr)
 @ stdcall -import CreateProcessAsUserA(long str str ptr ptr long long ptr str ptr ptr)
 @ stdcall -import CreateProcessAsUserW(long wstr wstr ptr ptr long long ptr wstr ptr ptr)
@@ -365,7 +365,7 @@
 @ stdcall -import DefineDosDeviceW(long wstr wstr)
 @ stdcall -import DelayLoadFailureHook(str str)
 @ stdcall DeleteAtom(long)
-# @ stub DeleteBoundaryDescriptor
+@ stdcall -import DeleteBoundaryDescriptor(long)
 @ stdcall DeleteCriticalSection(ptr) NTDLL.RtlDeleteCriticalSection
 @ stdcall -import DeleteFiber(ptr)
 @ stdcall -import DeleteFileA(str)
@@ -1159,7 +1159,7 @@
 @ stdcall OpenMutexA(long long str)
 @ stdcall -import OpenMutexW(long long wstr)
 # @ stub OpenPrivateNamespaceA
-# @ stub OpenPrivateNamespaceW
+@ stdcall -import OpenPrivateNamespaceW(ptr wstr)
 @ stdcall -import OpenProcess(long long long)
 @ stdcall -import OpenProcessToken(long long ptr)
 @ stdcall OpenProfileUserMapping()

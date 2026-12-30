@@ -252,6 +252,12 @@ void WINAPI WinSqmAddToStream(HANDLE session, DWORD datapoint, DWORD count, void
     TRACE("(%p, %lu, %lu, %p)\n", session, datapoint, count, values);
 }
 
+/* Function Discovery reports usage data; the data is dropped. */
+void WINAPI WinSqmAddToStreamEx(HANDLE session, DWORD datapoint, DWORD count, void *values, DWORD version)
+{
+    TRACE("(%p, %lu, %lu, %p, %lu)\n", session, datapoint, count, values, version);
+}
+
 BOOL WINAPI WinSqmEventEnabled(DWORD event, void *unknown)
 {
     TRACE("(%lu, %p)\n", event, unknown);

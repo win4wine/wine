@@ -4391,8 +4391,21 @@ static DWORD get_device_property( struct device *device, HDEVINFO devinfo, PSP_D
             *req_size = size;
     }
     else if (IsEqualDevPropKey( *prop_key, DEVPKEY_Device_ContainerId ))
+    {
+        /* A device without a container of its own is part of the computer's. */
+        static const GUID computer_container = {0, 0, 0, {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}};
+
         ret = get_device_property( device, devinfo, device_data, &DEVPKEY_Device_BaseContainerId, prop_type, buf,
                                     buf_size, req_size, flags );
+        if (ret == ERROR_NOT_FOUND)
+        {
+            ret = ERROR_SUCCESS;
+            *prop_type = DEVPROP_TYPE_GUID;
+            if (req_size) *req_size = sizeof(GUID);
+            if (buf_size >= sizeof(GUID)) memcpy( buf, &computer_container, sizeof(GUID) );
+            else ret = ERROR_INSUFFICIENT_BUFFER;
+        }
+    }
     else
         ret = get_device_reg_property( device->key, prop_key, prop_type, buf, buf_size, req_size, flags );
     return ret;

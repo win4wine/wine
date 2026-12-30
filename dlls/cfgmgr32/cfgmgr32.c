@@ -731,15 +731,57 @@ static LSTATUS query_device_property( HKEY hkey, const struct device *dev, struc
     return query_property( hkey, L"Properties\\", DEVPROP_TYPE_EMPTY, prop );
 }
 
+/* win4wine: the root of the device tree, which has no registry key. Wine keeps
+ * no parents of its devices: every present device without one is its child. */
+static const WCHAR root_deviceW[] = L"HTREE\\ROOT\\0";
+
+/* The computer's container, of the root and of every device without a
+ * container of its own. */
+static const GUID computer_container = {0, 0, 0, {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}};
+
+static const DEVPROPKEY *const root_device_keys[] =
+{
+    &DEVPKEY_Device_EnumeratorName,
+    &DEVPKEY_Device_InstanceId,
+    &DEVPKEY_Device_ContainerId,
+};
+
+static BOOL is_root_device( const struct device *dev )
+{
+    return !wcsicmp( dev->enumerator, L"HTREE" ) && !wcsicmp( dev->device, L"ROOT" ) && !wcscmp( dev->instance, L"0" );
+}
+
+/* The root's properties, as Windows 7 has them: no class, and the container
+ * of the computer itself. */
+static LSTATUS query_root_property( struct property *prop )
+{
+    if (!prop->type) return ERROR_NOT_FOUND;
+    if (!memcmp( &DEVPKEY_Device_ContainerId, &prop->key, sizeof(prop->key) ))
+        return return_property( prop, DEVPROP_TYPE_GUID, &computer_container, sizeof(computer_container) );
+    if (!memcmp( &DEVPKEY_Device_InstanceId, &prop->key, sizeof(prop->key) ))
+        return return_property_string( prop, root_deviceW );
+    if (!memcmp( &DEVPKEY_Device_EnumeratorName, &prop->key, sizeof(prop->key) ))
+        return return_property_string( prop, L"HTREE" );
+    return ERROR_NOT_FOUND;
+}
+
 static LSTATUS get_device_property( HKEY root, const struct device *dev, struct property *prop )
 {
+    DWORD size = *prop->size;
     LSTATUS err;
     HKEY hkey;
 
-    if (!(err = open_device_key( root, dev, KEY_QUERY_VALUE, TRUE, &hkey )))
+    if (is_root_device( dev )) err = query_root_property( prop );
+    else if (!(err = open_device_key( root, dev, KEY_QUERY_VALUE, TRUE, &hkey )))
     {
         err = query_device_property( hkey, dev, prop );
         RegCloseKey( hkey );
+        if (err == ERROR_NOT_FOUND && prop->type &&
+            !memcmp( &DEVPKEY_Device_ContainerId, &prop->key, sizeof(prop->key) ))
+        {
+            *prop->size = size;
+            err = return_property( prop, DEVPROP_TYPE_GUID, &computer_container, sizeof(computer_container) );
+        }
     }
 
     if (err && err != ERROR_MORE_DATA) *prop->size = 0;
@@ -784,6 +826,16 @@ static LSTATUS get_device_property_keys( HKEY root, const struct device *dev, DE
 {
     LSTATUS err;
     HKEY hkey;
+
+    if (is_root_device( dev ))
+    {
+        ULONG capacity = *size;
+
+        *size = ARRAY_SIZE(root_device_keys);
+        if (!buffer || capacity < ARRAY_SIZE(root_device_keys)) return ERROR_MORE_DATA;
+        for (UINT i = 0; i < ARRAY_SIZE(root_device_keys); i++) buffer[i] = *root_device_keys[i];
+        return ERROR_SUCCESS;
+    }
 
     if ((err = open_device_key( root, dev, KEY_QUERY_VALUE, TRUE, &hkey ))) return err;
     err = enum_device_property_keys( hkey, dev, buffer, size );
@@ -1747,6 +1799,7 @@ CONFIGRET WINAPI CM_Locate_DevNode_ExW( DEVINST *node, DEVINSTID_W instance_id, 
     EnterCriticalSection( &devnode_cs );
 
     if ((*node = devnodes_lookup( &dev ))) err = ERROR_SUCCESS;
+    else if (is_root_device( &dev )) err = devnodes_append( &dev, node );
     else if (!(err = open_device_key( HKEY_LOCAL_MACHINE, &dev, KEY_ALL_ACCESS, TRUE, &hkey )))
     {
         err = devnodes_append( &dev, node );
@@ -1813,9 +1866,10 @@ CONFIGRET WINAPI CM_Get_Parent_Ex( DEVINST *parent, DEVINST node, ULONG flags, H
     *parent = 0;
 
     if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
+    if (is_root_device( &dev )) return CR_NO_SUCH_DEVNODE;
 
     init_property( &prop, &DEVPKEY_Device_Parent, &type, (BYTE *)parent_id, &size, TRUE );
-    if (get_device_property( HKEY_LOCAL_MACHINE, &dev, &prop )) return CR_NO_SUCH_DEVNODE;
+    if (get_device_property( HKEY_LOCAL_MACHINE, &dev, &prop )) wcscpy( parent_id, root_deviceW );
 
     return CM_Locate_DevNodeW( parent, parent_id, 0 );
 }
@@ -2073,13 +2127,49 @@ CONFIGRET WINAPI CM_Get_DevNode_Property_Keys( DEVINST node, DEVPROPKEY *keys, U
     return CM_Get_DevNode_Property_Keys_Ex( node, keys, count, flags, NULL );
 }
 
+/* The device after AFTER (the first one for NULL) among the present devices. */
+static CONFIGRET next_present_device( const struct device *after, DEVINST *node )
+{
+    WCHAR *list = NULL, *p;
+    struct device dev;
+    CONFIGRET ret;
+    ULONG len;
+
+    do
+    {
+        free( list );
+        if ((ret = CM_Get_Device_ID_List_SizeW( &len, NULL, CM_GETIDLIST_FILTER_PRESENT ))) return ret;
+        if (!(list = malloc( len * sizeof(*list) ))) return CR_OUT_OF_MEMORY;
+        ret = CM_Get_Device_ID_ListW( NULL, list, len, CM_GETIDLIST_FILTER_PRESENT );
+    } while (ret == CR_BUFFER_SMALL);
+
+    for (p = list; !ret && *p; p += wcslen( p ) + 1)
+    {
+        if (init_device( &dev, p ) || is_root_device( &dev )) continue;
+        if (!after) break;
+        if (!wcsicmp( dev.enumerator, after->enumerator ) && !wcsicmp( dev.device, after->device ) &&
+            !wcsicmp( dev.instance, after->instance )) after = NULL;
+    }
+    if (!ret) ret = *p ? CM_Locate_DevNodeW( node, p, 0 ) : CR_NO_SUCH_DEVNODE;
+    free( list );
+    return ret;
+}
+
 /***********************************************************************
  *             CM_Get_Child_Ex  (cfgmgr32.@)
  */
 CONFIGRET WINAPI CM_Get_Child_Ex( DEVINST *child, DEVINST node, ULONG flags, HMACHINE machine )
 {
-    FIXME( "child %p, node %#lx, flags %#lx, machine %p stub!\n", child, node, flags, machine );
-    return CR_SUCCESS;
+    struct device dev;
+
+    TRACE( "child %p, node %#lx, flags %#lx, machine %p\n", child, node, flags, machine );
+    if (machine) FIXME( "machine %p not implemented!\n", machine );
+
+    if (!child) return CR_INVALID_POINTER;
+    *child = 0;
+    if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
+    if (!is_root_device( &dev )) return CR_NO_SUCH_DEVNODE;
+    return next_present_device( NULL, child );
 }
 
 /***********************************************************************
@@ -2110,11 +2200,21 @@ CONFIGRET WINAPI CM_Create_DevNodeA( DEVINST *node, DEVINSTID_A instance_id, DEV
 
 /***********************************************************************
  *      CM_Get_DevNode_Status_Ex (cfgmgr32.@)
+ *
+ * Every device that Wine knows is started by its driver.
  */
 CONFIGRET WINAPI CM_Get_DevNode_Status_Ex( ULONG *status, ULONG *problem, DEVINST node, ULONG flags, HMACHINE machine )
 {
-    FIXME( "status %p, problem %p, node %#lx, flags %#lx, machine %p stub!\n", status, problem,
-           node, flags, machine );
+    struct device dev;
+
+    TRACE( "status %p, problem %p, node %#lx, flags %#lx, machine %p\n", status, problem, node, flags, machine );
+    if (machine) FIXME( "machine %p not implemented!\n", machine );
+
+    if (!status || !problem) return CR_INVALID_POINTER;
+    *status = *problem = 0;
+    if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
+    *status = DN_DRIVER_LOADED | DN_STARTED | DN_NT_ENUMERATOR | DN_NT_DRIVER;
+    *status |= is_root_device( &dev ) ? DN_ROOT_ENUMERATED : DN_DISABLEABLE;
     return CR_SUCCESS;
 }
 
@@ -2131,8 +2231,16 @@ CONFIGRET WINAPI CM_Get_DevNode_Status( ULONG *status, ULONG *problem, DEVINST n
  */
 CONFIGRET WINAPI CM_Get_Sibling_Ex( DEVINST *sibling, DEVINST node, ULONG flags, HMACHINE machine )
 {
-    FIXME( "sibling %p, node %#lx, flags %#lx, machine %p stub!\n", sibling, node, flags, machine );
-    return CR_FAILURE;
+    struct device dev;
+
+    TRACE( "sibling %p, node %#lx, flags %#lx, machine %p\n", sibling, node, flags, machine );
+    if (machine) FIXME( "machine %p not implemented!\n", machine );
+
+    if (!sibling) return CR_INVALID_POINTER;
+    *sibling = 0;
+    if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
+    if (is_root_device( &dev )) return CR_NO_SUCH_DEVNODE;
+    return next_present_device( &dev, sibling );
 }
 
 /***********************************************************************

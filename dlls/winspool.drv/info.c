@@ -6348,6 +6348,58 @@ DWORD WINAPI GetPrinterDataExA(HANDLE hPrinter, LPCSTR pKeyName,
     return ret;
 }
 
+/* The print server's own data (SPLREG_*), as a server handle gives them on Windows. */
+static DWORD server_data( const WCHAR *name, DWORD *type, BYTE *data, DWORD size, DWORD *needed )
+{
+    WCHAR string[MAX_PATH];
+    OSVERSIONINFOEXW version;
+    const void *value = string;
+    DWORD number, value_type = REG_SZ, len, dns = ARRAY_SIZE(string);
+
+    if (!name) return ERROR_FILE_NOT_FOUND;
+    if (!wcsicmp( name, SPLREG_ARCHITECTUREW ))
+#ifdef _WIN64
+        wcscpy( string, L"Windows x64" );
+#else
+        wcscpy( string, L"Windows NT x86" );
+#endif
+    else if (!wcsicmp( name, SPLREG_DEFAULT_SPOOL_DIRECTORYW ))
+    {
+        GetSystemDirectoryW( string, MAX_PATH - 20 );
+        wcscat( string, L"\\spool\\PRINTERS" );
+    }
+    else if (!wcsicmp( name, SPLREG_DNS_MACHINE_NAMEW ))
+    {
+        if (!GetComputerNameExW( ComputerNameDnsFullyQualified, string, &dns )) string[0] = 0;
+    }
+    else if (!wcsicmp( name, SPLREG_MAJOR_VERSIONW ) || !wcsicmp( name, SPLREG_MINOR_VERSIONW ) ||
+             !wcsicmp( name, SPLREG_DS_PRESENTW ))
+    {
+        number = !wcsicmp( name, SPLREG_MAJOR_VERSIONW ) ? 3 : 0;
+        value = &number;
+        value_type = REG_DWORD;
+    }
+    else if (!wcsicmp( name, SPLREG_OS_VERSIONW ) || !wcsicmp( name, SPLREG_OS_VERSIONEXW ))
+    {
+        memset( &version, 0, sizeof(version) );
+        version.dwOSVersionInfoSize = !wcsicmp( name, SPLREG_OS_VERSIONW ) ? sizeof(OSVERSIONINFOW)
+                                                                          : sizeof(OSVERSIONINFOEXW);
+        GetVersionExW( (OSVERSIONINFOW *)&version );
+        value = &version;
+        value_type = REG_BINARY;
+    }
+    else return ERROR_FILE_NOT_FOUND;
+
+    if (value_type == REG_SZ) len = (wcslen( string ) + 1) * sizeof(WCHAR);
+    else if (value_type == REG_DWORD) len = sizeof(DWORD);
+    else len = version.dwOSVersionInfoSize;
+    if (type) *type = value_type;
+    *needed = len;
+    if (!data || size < len) return ERROR_MORE_DATA;
+    memcpy( data, value, len );
+    return ERROR_SUCCESS;
+}
+
 /******************************************************************************
  *		GetPrinterDataExW   (WINSPOOL.@)
  */
@@ -6369,6 +6421,13 @@ DWORD WINAPI GetPrinterDataExW(HANDLE hPrinter, LPCWSTR pKeyName,
     if (ret) return ret;
 
     TRACE("printer->name: %s\n", debugstr_w(printer->name));
+
+    if (!printer->name && (ret = server_data( pValueName, pType, pData, nSize, pcbNeeded )) != ERROR_FILE_NOT_FOUND)
+    {
+        RegCloseKey( printers_key );
+        TRACE("server data --> %ld\n", ret);
+        return ret;
+    }
 
     if (printer->name)
     {
@@ -7953,6 +8012,8 @@ struct change_notification
     DWORD filter;
     DWORD changed;
     WCHAR *name;    /* the printer's, NULL for the print server */
+    WORD *fields;   /* the printer fields the options of FindFirstPrinterChangeNotification asked for */
+    DWORD nfields;
 };
 
 struct change_worker
@@ -8161,6 +8222,7 @@ BOOL WINAPI FindClosePrinterChangeNotification( HANDLE hChange )
         return FALSE;
     }
     CloseHandle( notification->event );
+    free( notification->fields );
     free( notification->name );
     free( notification );
     return TRUE;
@@ -8202,6 +8264,24 @@ HANDLE WINAPI FindFirstPrinterChangeNotification( HANDLE hPrinter,
         return INVALID_HANDLE_VALUE;
     }
     notification->filter = fdwFlags;
+    if (pPrinterNotifyOptions)
+    {
+        PRINTER_NOTIFY_OPTIONS *options = pPrinterNotifyOptions;
+        DWORD i, count = 0;
+
+        for (i = 0; i < options->Count; i++)
+            if (options->pTypes[i].Type == PRINTER_NOTIFY_TYPE) count += options->pTypes[i].Count;
+        if (count && (notification->fields = malloc( count * sizeof(WORD) )))
+        {
+            for (i = 0; i < options->Count; i++)
+            {
+                if (options->pTypes[i].Type != PRINTER_NOTIFY_TYPE) continue;
+                memcpy( notification->fields + notification->nfields, options->pTypes[i].pFields,
+                        options->pTypes[i].Count * sizeof(WORD) );
+                notification->nfields += options->pTypes[i].Count;
+            }
+        }
+    }
 
     if ((notification->event = CreateEventW( NULL, TRUE, FALSE, NULL )))
     {
@@ -8225,6 +8305,155 @@ HANDLE WINAPI FindFirstPrinterChangeNotification( HANDLE hPrinter,
     return event;
 }
 
+/* The value of a printer notification field from PRINTER_INFO_2: a string
+ * (STR), a DEVMODE (DEVMODE) or a number. */
+static const WCHAR *printer_field_string( const PRINTER_INFO_2W *pi, WORD field, const BYTE **data, DWORD *size )
+{
+    static const WCHAR empty[] = L"";
+    const WCHAR *str = NULL;
+
+    *data = NULL;
+    *size = 0;
+    switch (field)
+    {
+    case PRINTER_NOTIFY_FIELD_SERVER_NAME: str = pi->pServerName; break;
+    case PRINTER_NOTIFY_FIELD_PRINTER_NAME:
+    case PRINTER_NOTIFY_FIELD_FRIENDLY_NAME: str = pi->pPrinterName; break;
+    case PRINTER_NOTIFY_FIELD_SHARE_NAME: str = pi->pShareName; break;
+    case PRINTER_NOTIFY_FIELD_PORT_NAME: str = pi->pPortName; break;
+    case PRINTER_NOTIFY_FIELD_DRIVER_NAME: str = pi->pDriverName; break;
+    case PRINTER_NOTIFY_FIELD_COMMENT: str = pi->pComment; break;
+    case PRINTER_NOTIFY_FIELD_LOCATION: str = pi->pLocation; break;
+    case PRINTER_NOTIFY_FIELD_SEPFILE: str = pi->pSepFile; break;
+    case PRINTER_NOTIFY_FIELD_PRINT_PROCESSOR: str = pi->pPrintProcessor; break;
+    case PRINTER_NOTIFY_FIELD_PARAMETERS: str = pi->pParameters; break;
+    case PRINTER_NOTIFY_FIELD_DATATYPE: str = pi->pDatatype; break;
+    case PRINTER_NOTIFY_FIELD_STATUS_STRING:
+    case PRINTER_NOTIFY_FIELD_OBJECT_GUID: str = empty; break;
+    case PRINTER_NOTIFY_FIELD_DEVMODE:
+        if (pi->pDevMode)
+        {
+            *data = (const BYTE *)pi->pDevMode;
+            *size = pi->pDevMode->dmSize + pi->pDevMode->dmDriverExtra;
+        }
+        return NULL;
+    case PRINTER_NOTIFY_FIELD_SECURITY_DESCRIPTOR:
+        return NULL;
+    default:
+        return NULL;
+    }
+    if (!str) str = empty;
+    *data = (const BYTE *)str;
+    *size = (wcslen( str ) + 1) * sizeof(WCHAR);
+    return str;
+}
+
+static DWORD printer_field_number( const PRINTER_INFO_2W *pi, WORD field )
+{
+    switch (field)
+    {
+    case PRINTER_NOTIFY_FIELD_ATTRIBUTES: return pi->Attributes;
+    case PRINTER_NOTIFY_FIELD_PRIORITY: return pi->Priority;
+    case PRINTER_NOTIFY_FIELD_DEFAULT_PRIORITY: return pi->DefaultPriority;
+    case PRINTER_NOTIFY_FIELD_START_TIME: return pi->StartTime;
+    case PRINTER_NOTIFY_FIELD_UNTIL_TIME: return pi->UntilTime;
+    case PRINTER_NOTIFY_FIELD_STATUS: return pi->Status;
+    case PRINTER_NOTIFY_FIELD_CJOBS: return pi->cJobs;
+    case PRINTER_NOTIFY_FIELD_AVERAGE_PPM: return pi->AveragePPM;
+    }
+    return 0;
+}
+
+static BOOL printer_field_is_data( WORD field )
+{
+    return field <= PRINTER_NOTIFY_FIELD_SECURITY_DESCRIPTOR || field == PRINTER_NOTIFY_FIELD_STATUS_STRING ||
+           field == PRINTER_NOTIFY_FIELD_OBJECT_GUID || field == PRINTER_NOTIFY_FIELD_FRIENDLY_NAME;
+}
+
+/* The answer to a refresh: the fields that FindFirstPrinterChangeNotification
+ * asked for, of the printer or of every printer of the print server, in one
+ * block that FreePrinterNotifyInfo frees. */
+static PRINTER_NOTIFY_INFO *printer_notify_refresh( const struct change_notification *notification )
+{
+    PRINTER_INFO_2W *printers = NULL, *pi;
+    PRINTER_NOTIFY_INFO *info;
+    DWORD needed = 0, count = 0, i, j, items;
+    SIZE_T size;
+    BYTE *extra;
+
+    if (notification->nfields)
+    {
+        if (notification->name)
+        {
+            HANDLE printer;
+
+            if (OpenPrinterW( notification->name, &printer, NULL ))
+            {
+                GetPrinterW( printer, 2, NULL, 0, &needed );
+                if (needed && (printers = malloc( needed )) && GetPrinterW( printer, 2, (BYTE *)printers, needed, &needed ))
+                    count = 1;
+                ClosePrinter( printer );
+            }
+        }
+        else
+        {
+            EnumPrintersW( PRINTER_ENUM_LOCAL, NULL, 2, NULL, 0, &needed, &count );
+            count = 0;
+            if (needed && (printers = malloc( needed )) &&
+                !EnumPrintersW( PRINTER_ENUM_LOCAL, NULL, 2, (BYTE *)printers, needed, &needed, &count ))
+                count = 0;
+        }
+    }
+
+    items = count * notification->nfields;
+    size = FIELD_OFFSET( PRINTER_NOTIFY_INFO, aData[items] );
+    for (i = 0; i < count; i++)
+        for (j = 0; j < notification->nfields; j++)
+        {
+            const BYTE *data;
+            DWORD len;
+
+            printer_field_string( &printers[i], notification->fields[j], &data, &len );
+            size += (len + 7) & ~7;
+        }
+
+    if (!(info = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, size )))
+    {
+        free( printers );
+        return NULL;
+    }
+    info->Version = 2;
+    info->Count = items;
+    extra = (BYTE *)&info->aData[items];
+    for (i = 0, pi = printers; i < count; i++, pi++)
+        for (j = 0; j < notification->nfields; j++)
+        {
+            PRINTER_NOTIFY_INFO_DATA *item = &info->aData[i * notification->nfields + j];
+            WORD field = notification->fields[j];
+            const BYTE *data;
+            DWORD len;
+
+            item->Type = PRINTER_NOTIFY_TYPE;
+            item->Field = field;
+            item->Id = i;
+            if (printer_field_is_data( field ))
+            {
+                printer_field_string( pi, field, &data, &len );
+                item->NotifyData.Data.cbBuf = len;
+                if (len)
+                {
+                    memcpy( extra, data, len );
+                    item->NotifyData.Data.pBuf = extra;
+                    extra += (len + 7) & ~7;
+                }
+            }
+            else item->NotifyData.adwData[0] = printer_field_number( pi, field );
+        }
+    free( printers );
+    TRACE( "%lu printers, %lu fields\n", count, notification->nfields );
+    return info;
+}
+
 /*****************************************************************************
  *          FindNextPrinterChangeNotification [WINSPOOL.@]
  *
@@ -8234,18 +8463,46 @@ BOOL WINAPI FindNextPrinterChangeNotification( HANDLE hChange, PDWORD pdwChange,
 {
     struct change_notification *notification;
 
+    PRINTER_NOTIFY_OPTIONS *options = pPrinterNotifyOptions;
+    BOOL refresh = options && (options->Flags & PRINTER_NOTIFY_OPTIONS_REFRESH);
+    struct change_notification copy = { 0 };
+    PRINTER_NOTIFY_INFO *info = NULL;
+
     TRACE("(%p %p %p %p)\n", hChange, pdwChange, pPrinterNotifyOptions, ppPrinterNotifyInfo);
 
     EnterCriticalSection( &change_cs );
     if ((notification = find_change_notification( hChange )))
     {
+        /* The changes carry no data: the caller is told that it was discarded
+         * and asks for a refresh, which gives the printers' current state. */
+        if (ppPrinterNotifyInfo && refresh)
+        {
+            /* copied: the printers are read outside the lock */
+            copy.name = notification->name ? wcsdup( notification->name ) : NULL;
+            if ((copy.fields = malloc( notification->nfields * sizeof(WORD) + 1 )))
+            {
+                memcpy( copy.fields, notification->fields, notification->nfields * sizeof(WORD) );
+                copy.nfields = notification->nfields;
+            }
+        }
         if (pdwChange) *pdwChange = notification->changed;
-        if (ppPrinterNotifyInfo) *ppPrinterNotifyInfo = NULL;
         notification->changed = 0;
         ResetEvent( notification->event );
     }
     LeaveCriticalSection( &change_cs );
 
+    if (notification && ppPrinterNotifyInfo)
+    {
+        if (refresh) info = printer_notify_refresh( &copy );
+        else if ((info = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*info) )))
+        {
+            info->Version = 2;
+            info->Flags = PRINTER_NOTIFY_INFO_DISCARDED;
+        }
+        *ppPrinterNotifyInfo = info;
+    }
+    free( copy.fields );
+    free( copy.name );
     if (!notification) SetLastError( ERROR_INVALID_HANDLE );
     return notification != NULL;
 }
@@ -8256,8 +8513,9 @@ BOOL WINAPI FindNextPrinterChangeNotification( HANDLE hChange, PDWORD pdwChange,
  */
 BOOL WINAPI FreePrinterNotifyInfo( PPRINTER_NOTIFY_INFO pPrinterNotifyInfo )
 {
-    /* FindNextPrinterChangeNotification gives none */
-    if (pPrinterNotifyInfo) FIXME("Stub: %p\n", pPrinterNotifyInfo);
+    /* FindNextPrinterChangeNotification allocates it in one block */
+    TRACE("(%p)\n", pPrinterNotifyInfo);
+    HeapFree( GetProcessHeap(), 0, pPrinterNotifyInfo );
     return TRUE;
 }
 

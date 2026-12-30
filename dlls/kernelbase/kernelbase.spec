@@ -25,7 +25,7 @@
 @ stdcall AddMandatoryAce(ptr long long long ptr)
 @ stdcall AddRefActCtx(ptr)
 # @ stub AddResourceAttributeAce
-# @ stub AddSIDToBoundaryDescriptor
+@ stdcall AddSIDToBoundaryDescriptor(ptr ptr)
 # @ stub AddScopedPolicyIDAce
 @ stdcall AddVectoredContinueHandler(long ptr) ntdll.RtlAddVectoredContinueHandler
 @ stdcall AddVectoredExceptionHandler(long ptr) ntdll.RtlAddVectoredExceptionHandler
@@ -139,7 +139,7 @@
 # @ stub CloseGlobalizationUserSettingsKey
 @ stdcall CloseHandle(long)
 # @ stub ClosePackageInfo
-# @ stub ClosePrivateNamespace
+@ stdcall ClosePrivateNamespace(long long)
 @ stdcall ClosePseudoConsole(ptr)
 # @ stub CloseState
 # @ stub CloseStateAtom
@@ -207,7 +207,7 @@
 @ stdcall CreateMutexW(ptr long wstr)
 @ stdcall CreateNamedPipeW(wstr long long long long long long ptr)
 @ stdcall CreatePipe(ptr ptr ptr long)
-# @ stub CreatePrivateNamespaceW
+@ stdcall CreatePrivateNamespaceW(ptr ptr wstr)
 @ stdcall CreatePrivateObjectSecurity(ptr ptr ptr long long ptr)
 @ stdcall CreatePrivateObjectSecurityEx(ptr ptr ptr ptr long long long ptr)
 @ stdcall CreatePrivateObjectSecurityWithMultipleInheritance(ptr ptr ptr ptr long long long long ptr)
@@ -255,7 +255,7 @@
 @ stdcall DelayLoadFailureHook(str str)
 # @ stub DelayLoadFailureHookLookup
 @ stdcall DeleteAce(ptr long)
-# @ stub DeleteBoundaryDescriptor
+@ stdcall DeleteBoundaryDescriptor(long)
 @ stdcall DeleteCriticalSection(ptr) ntdll.RtlDeleteCriticalSection
 @ stdcall DeleteFiber(ptr)
 @ stdcall DeleteFileA(str)
@@ -1033,7 +1033,7 @@
 @ stdcall OpenMutexW(long long wstr)
 # @ stub OpenPackageInfoByFullName
 # @ stub OpenPackageInfoByFullNameForUser
-# @ stub OpenPrivateNamespaceW
+@ stdcall OpenPrivateNamespaceW(ptr wstr)
 @ stdcall OpenProcess(long long long)
 @ stdcall OpenProcessToken(long long ptr)
 @ stub OpenRegKey

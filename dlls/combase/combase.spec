@@ -75,7 +75,7 @@
 @ stub ClearCleanupFlag
 @ stdcall CoAddRefServerProcess()
 @ stub CoAllowUnmarshalerCLSID
-@ stub CoCancelCall
+@ stdcall CoCancelCall(long long)
 @ stdcall CoCopyProxy(ptr ptr)
 @ stdcall CoCreateErrorInfo(ptr) CreateErrorInfo
 @ stdcall CoCreateFreeThreadedMarshaler(ptr ptr)
@@ -88,7 +88,7 @@
 @ stdcall CoDecodeProxy(long int64 ptr)
 @ stdcall CoDecrementMTAUsage(ptr)
 @ stdcall CoDisableCallCancellation(ptr)
-@ stub CoDisconnectContext
+@ stdcall CoDisconnectContext(long)
 @ stdcall CoDisconnectObject(ptr long)
 @ stdcall CoEnableCallCancellation(ptr)
 @ stdcall CoFileTimeNow(ptr)

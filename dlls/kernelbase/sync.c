@@ -121,6 +121,118 @@ static BOOL get_open_object_attributes( OBJECT_ATTRIBUTES *attr, UNICODE_STRING 
 
 
 /***********************************************************************
+ * Private namespaces
+ *
+ * A boundary descriptor keeps its name only: Wine has no isolation for the
+ * SIDs to add. A private namespace is the directory ALIAS in the session's
+ * BaseNamedObjects, so that "ALIAS\name" of a named object is found in it,
+ * as Windows resolves it for the process that holds the namespace. Processes
+ * that share a namespace share its alias too: the same program on both sides.
+ */
+
+/***********************************************************************
+ *           CreateBoundaryDescriptorW    (kernelbase.@)
+ */
+HANDLE WINAPI CreateBoundaryDescriptorW( LPCWSTR name, ULONG flags )
+{
+    WCHAR *boundary;
+
+    TRACE( "%s %#lx\n", debugstr_w(name), flags );
+    if (!name)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return NULL;
+    }
+    if (!(boundary = HeapAlloc( GetProcessHeap(), 0, (lstrlenW( name ) + 1) * sizeof(WCHAR) )))
+    {
+        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+        return NULL;
+    }
+    lstrcpyW( boundary, name );
+    return boundary;
+}
+
+
+/***********************************************************************
+ *           AddSIDToBoundaryDescriptor    (kernelbase.@)
+ */
+BOOL WINAPI AddSIDToBoundaryDescriptor( HANDLE *boundary, PSID sid )
+{
+    TRACE( "%p %p\n", boundary, sid );
+    if (!boundary || !*boundary || !sid || !RtlValidSid( sid ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+
+/***********************************************************************
+ *           DeleteBoundaryDescriptor    (kernelbase.@)
+ */
+void WINAPI DeleteBoundaryDescriptor( HANDLE boundary )
+{
+    TRACE( "%p\n", boundary );
+    HeapFree( GetProcessHeap(), 0, boundary );
+}
+
+
+static HANDLE private_namespace( SECURITY_ATTRIBUTES *sa, void *boundary, const WCHAR *alias, BOOL create )
+{
+    OBJECT_ATTRIBUTES attr;
+    UNICODE_STRING nameW;
+    HANDLE dir, ret = NULL;
+    NTSTATUS status;
+
+    if (!boundary || !alias || !*alias)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return NULL;
+    }
+    RtlInitUnicodeString( &nameW, alias );
+    BaseGetNamedObjectDirectory( &dir );
+    InitializeObjectAttributes( &attr, &nameW, (sa && sa->bInheritHandle) ? OBJ_INHERIT : 0, dir,
+                                sa ? sa->lpSecurityDescriptor : NULL );
+    if (create) status = NtCreateDirectoryObject( &ret, DIRECTORY_ALL_ACCESS, &attr );
+    else status = NtOpenDirectoryObject( &ret, DIRECTORY_ALL_ACCESS, &attr );
+    /* An existing one is opened with OpenPrivateNamespace (ERROR_ALREADY_EXISTS). */
+    if (!set_ntstatus( status )) return NULL;
+    return ret;
+}
+
+
+/***********************************************************************
+ *           CreatePrivateNamespaceW    (kernelbase.@)
+ */
+HANDLE WINAPI CreatePrivateNamespaceW( SECURITY_ATTRIBUTES *sa, void *boundary, const WCHAR *alias )
+{
+    TRACE( "%p %p %s\n", sa, boundary, debugstr_w(alias) );
+    return private_namespace( sa, boundary, alias, TRUE );
+}
+
+
+/***********************************************************************
+ *           OpenPrivateNamespaceW    (kernelbase.@)
+ */
+HANDLE WINAPI OpenPrivateNamespaceW( void *boundary, const WCHAR *alias )
+{
+    TRACE( "%p %s\n", boundary, debugstr_w(alias) );
+    return private_namespace( NULL, boundary, alias, FALSE );
+}
+
+
+/***********************************************************************
+ *           ClosePrivateNamespace    (kernelbase.@)
+ */
+BOOLEAN WINAPI ClosePrivateNamespace( HANDLE handle, ULONG flags )
+{
+    TRACE( "%p %#lx\n", handle, flags );
+    return set_ntstatus( NtClose( handle ));
+}
+
+
+/***********************************************************************
  * Time functions
  ***********************************************************************/
 

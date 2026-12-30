@@ -3374,6 +3374,31 @@ ULONG WINAPI CoReleaseServerProcess(void)
 }
 
 /******************************************************************************
+ *            CoDisconnectContext        (combase.@)
+ *
+ * Disconnects the clients of every object that the current apartment
+ * exports. Wine has no contexts beside the apartments.
+ */
+HRESULT WINAPI CoDisconnectContext(DWORD timeout)
+{
+    struct stub_manager *manager;
+    struct apartment *apt;
+
+    TRACE("%lu\n", timeout);
+
+    if (!(apt = apartment_get_current_or_mta()))
+        return CO_E_NOTINITIALIZED;
+
+    EnterCriticalSection(&apt->cs);
+    LIST_FOR_EACH_ENTRY(manager, &apt->stubmgrs, struct stub_manager, entry)
+        stub_manager_disconnect(manager);
+    LeaveCriticalSection(&apt->cs);
+
+    apartment_release(apt);
+    return S_OK;
+}
+
+/******************************************************************************
  *            CoDisconnectObject    (combase.@)
  */
 HRESULT WINAPI CoDisconnectObject(IUnknown *object, DWORD reserved)
@@ -3465,6 +3490,18 @@ HRESULT WINAPI CoRegisterChannelHook(REFGUID guidExtension, IChannelHook *channe
     TRACE("%s, %p\n", debugstr_guid(guidExtension), channel_hook);
 
     return rpc_register_channel_hook(guidExtension, channel_hook);
+}
+
+/***********************************************************************
+ *           CoCancelCall    (combase.@)
+ *
+ * Wine's calls cannot be cancelled: the caller's call goes on as if the
+ * thread had not enabled cancellation.
+ */
+HRESULT WINAPI CoCancelCall(DWORD tid, ULONG timeout)
+{
+    FIXME("%#lx, %lu: calls cannot be cancelled\n", tid, timeout);
+    return CO_E_CANCEL_DISABLED;
 }
 
 /***********************************************************************

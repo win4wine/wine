@@ -1213,7 +1213,7 @@
 @ stdcall TpWaitForWork(ptr long)
 @ stdcall -ret64 VerSetConditionMask(int64 long long)
 @ stdcall WinSqmAddToStream(ptr long long ptr)
-@ stub WinSqmAddToStreamEx
+@ stdcall WinSqmAddToStreamEx(ptr long long ptr long)
 @ stdcall WinSqmEndSession(long)
 @ stdcall WinSqmEventEnabled(long ptr)
 @ stdcall WinSqmIncrementDWORD(long long long)

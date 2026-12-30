@@ -2923,16 +2923,16 @@ static void test_CM_Locate_DevNode(void)
 
     node = 0xdeadbeef;
     ret = CM_Locate_DevNodeW( &node, NULL, 0 );
-    todo_wine ok_x4( ret, ==, CR_SUCCESS );
-    todo_wine ok_x4( node, ==, next_devinst );
+    ok_x4( ret, ==, CR_SUCCESS );
+    ok_x4( node, ==, next_devinst );
     node = 0xdeadbeef;
     ret = CM_Locate_DevNodeW( &node, (WCHAR *)L"", 0 );
-    todo_wine ok_x4( ret, ==, CR_SUCCESS );
-    todo_wine ok_x4( node, ==, next_devinst );
+    ok_x4( ret, ==, CR_SUCCESS );
+    ok_x4( node, ==, next_devinst );
     node = 0xdeadbeef;
     ret = CM_Locate_DevNodeW( &node, (WCHAR *)L"HTREE\\ROOT\\0", 0 );
-    todo_wine ok_x4( ret, ==, CR_SUCCESS );
-    todo_wine ok_x4( node, ==, next_devinst );
+    ok_x4( ret, ==, CR_SUCCESS );
+    ok_x4( node, ==, next_devinst );
     if (node == next_devinst) root = next_devinst++;
 
     node = 0xdeadbeef;
@@ -2988,8 +2988,8 @@ static void test_CM_Locate_DevNode(void)
 
     len = 0xdeadbeef;
     ret = CM_Get_Device_ID_Size( &len, root, 0 );
-    todo_wine ok_x4( ret, ==, CR_SUCCESS );
-    todo_wine ok_u4( len, ==, 12 );
+    ok_x4( ret, ==, CR_SUCCESS );
+    ok_u4( len, ==, 12 );
     len = 0xdeadbeef;
     ret = CM_Get_Device_ID_Size( &len, node, 0 );
     ok_x4( ret, ==, CR_SUCCESS );
@@ -2999,14 +2999,14 @@ static void test_CM_Locate_DevNode(void)
     ret = CM_Get_Device_IDW( 0, path, ARRAY_SIZE(path), 0 );
     ok_x4( ret, ==, CR_INVALID_DEVNODE );
     ret = CM_Get_Device_IDW( root, path, 0, 0 );
-    todo_wine ok_x4( ret, ==, CR_INVALID_POINTER );
+    ok_x4( ret, ==, CR_INVALID_POINTER );
     ret = CM_Get_Device_IDW( root, NULL, ARRAY_SIZE(path), 0 );
     ok_x4( ret, ==, CR_INVALID_POINTER );
 
     memset( path, 0xcd, sizeof(path) );
     ret = CM_Get_Device_IDW( root, path, ARRAY_SIZE(path), 0 );
-    todo_wine ok_x4( ret, ==, CR_SUCCESS );
-    todo_wine ok_wcs( L"HTREE\\ROOT\\0", path );
+    ok_x4( ret, ==, CR_SUCCESS );
+    ok_wcs( L"HTREE\\ROOT\\0", path );
 
     len = wcslen( instance_id );
     memset( path, 0xcd, sizeof(path) );

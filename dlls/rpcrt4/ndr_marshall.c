@@ -552,6 +552,156 @@ static inline void SizeVariance(MIDL_STUB_MESSAGE *pStubMsg)
     pStubMsg->BufferLength += 8;
 }
 
+/* Correlation expressions (FC_EXPR): the descriptor's offset is an index into
+ * the stub descriptor's pExprInfo. An expression is a prefix list of tokens:
+ * FC_EXPR_CONST32 and FC_EXPR_CONST64 (a constant), FC_EXPR_VAR (a value at an
+ * offset from the same base as the descriptor's), FC_EXPR_OPER (an operator,
+ * with its cast type, followed by its operands) and FC_EXPR_NOOP (padding). */
+enum
+{
+    EXPR_CONST32 = 1, EXPR_CONST64, EXPR_VAR, EXPR_OPER, EXPR_NOOP, EXPR_END
+};
+
+enum
+{
+    EXPR_OP_UNARY_PLUS = 1, EXPR_OP_UNARY_MINUS, EXPR_OP_UNARY_NOT, EXPR_OP_UNARY_COMPLEMENT,
+    EXPR_OP_UNARY_INDIRECTION, EXPR_OP_UNARY_CAST, EXPR_OP_UNARY_AND, EXPR_OP_UNARY_SIZEOF,
+    EXPR_OP_UNARY_ALIGNOF, EXPR_OP_PRE_INCR, EXPR_OP_PRE_DECR, EXPR_OP_POST_INCR, EXPR_OP_POST_DECR,
+    EXPR_OP_PLUS, EXPR_OP_MINUS, EXPR_OP_STAR, EXPR_OP_SLASH, EXPR_OP_MOD, EXPR_OP_LEFT_SHIFT,
+    EXPR_OP_RIGHT_SHIFT, EXPR_OP_LESS, EXPR_OP_LESS_EQUAL, EXPR_OP_GREATER_EQUAL, EXPR_OP_GREATER,
+    EXPR_OP_EQUAL, EXPR_OP_NOT_EQUAL, EXPR_OP_AND, EXPR_OP_OR, EXPR_OP_XOR, EXPR_OP_LOGICAL_AND,
+    EXPR_OP_LOGICAL_OR
+};
+
+static LONG_PTR expr_value_of_type(const unsigned char *ptr, unsigned char type)
+{
+    switch (type)
+    {
+    case FC_CHAR:
+    case FC_SMALL: return *(const signed char *)ptr;
+    case FC_BYTE:
+    case FC_USMALL: return *ptr;
+    case FC_WCHAR:
+    case FC_USHORT: return *(const USHORT *)ptr;
+    case FC_SHORT: return *(const SHORT *)ptr;
+    case FC_LONG:
+    case FC_ENUM32: return *(const LONG *)ptr;
+    case FC_ULONG: return *(const ULONG *)ptr;
+    case FC_HYPER: return *(const LONGLONG *)ptr;
+    case FC_INT3264: return *(const INT_PTR *)ptr;
+    case FC_UINT3264: return *(const UINT_PTR *)ptr;
+    case FC_RP:
+    case FC_UP:
+    case FC_OP:
+    case FC_FP:
+    case FC_POINTER: return (LONG_PTR)*(void * const *)ptr;
+    }
+    FIXME("unknown expression variable type %#x\n", type);
+    return 0;
+}
+
+static LONG_PTR expr_cast(LONG_PTR value, unsigned char type)
+{
+    switch (type)
+    {
+    case FC_CHAR:
+    case FC_SMALL: return (signed char)value;
+    case FC_BYTE:
+    case FC_USMALL: return (unsigned char)value;
+    case FC_WCHAR:
+    case FC_USHORT: return (USHORT)value;
+    case FC_SHORT: return (SHORT)value;
+    case FC_LONG:
+    case FC_ENUM32: return (LONG)value;
+    case FC_ULONG: return (ULONG)value;
+    }
+    return value;
+}
+
+static LONG_PTR eval_expr(const unsigned char **expr, unsigned char *base, BOOL *ok)
+{
+    const unsigned char *p = *expr;
+    LONG_PTR a, b;
+
+    while (*p == EXPR_NOOP) p += p[1] ? p[1] : 4;
+    switch (*p)
+    {
+    case EXPR_CONST32:
+        *expr = p + 8;
+        return *(const LONG *)(p + 4);
+    case EXPR_CONST64:
+        *expr = p + 12;
+        return *(const LONGLONG *)(p + 4);
+    case EXPR_VAR:
+        *expr = p + 4;
+        return expr_value_of_type(base + *(const SHORT *)(p + 2), p[1]);
+    case EXPR_OPER:
+        break;
+    default:
+        FIXME("unknown expression token %#x\n", *p);
+        *ok = FALSE;
+        return 0;
+    }
+
+    *expr = p + 4;
+    a = eval_expr(expr, base, ok);
+    switch (p[1])
+    {
+    case EXPR_OP_UNARY_PLUS: return a;
+    case EXPR_OP_UNARY_MINUS: return -a;
+    case EXPR_OP_UNARY_NOT: return !a;
+    case EXPR_OP_UNARY_COMPLEMENT: return ~a;
+    case EXPR_OP_UNARY_INDIRECTION: return a ? expr_value_of_type((const unsigned char *)a, p[2]) : 0;
+    case EXPR_OP_UNARY_CAST: return expr_cast(a, p[2]);
+    }
+    if (p[1] < EXPR_OP_PLUS || p[1] > EXPR_OP_LOGICAL_OR)
+    {
+        FIXME("unknown expression operator %#x\n", p[1]);
+        *ok = FALSE;
+        return 0;
+    }
+    b = eval_expr(expr, base, ok);
+    switch (p[1])
+    {
+    case EXPR_OP_PLUS: return a + b;
+    case EXPR_OP_MINUS: return a - b;
+    case EXPR_OP_STAR: return a * b;
+    case EXPR_OP_SLASH: return b ? a / b : 0;
+    case EXPR_OP_MOD: return b ? a % b : 0;
+    case EXPR_OP_LEFT_SHIFT: return a << b;
+    case EXPR_OP_RIGHT_SHIFT: return a >> b;
+    case EXPR_OP_LESS: return a < b;
+    case EXPR_OP_LESS_EQUAL: return a <= b;
+    case EXPR_OP_GREATER_EQUAL: return a >= b;
+    case EXPR_OP_GREATER: return a > b;
+    case EXPR_OP_EQUAL: return a == b;
+    case EXPR_OP_NOT_EQUAL: return a != b;
+    case EXPR_OP_AND: return a & b;
+    case EXPR_OP_OR: return a | b;
+    case EXPR_OP_XOR: return a ^ b;
+    case EXPR_OP_LOGICAL_AND: return a && b;
+    default: return a || b;
+    }
+}
+
+static ULONG_PTR eval_correlation_expr(MIDL_STUB_MESSAGE *msg, unsigned char *base, unsigned short index)
+{
+    const NDR_EXPR_DESC *desc = msg->StubDesc->pExprInfo;
+    const unsigned char *expr;
+    BOOL ok = TRUE;
+    LONG_PTR value;
+
+    if (!desc || !base)
+    {
+        FIXME("no expression %u (descriptions %p, base %p)\n", index, desc, base);
+        return 0;
+    }
+    expr = desc->pFormatExpr + desc->pOffset[index];
+    value = eval_expr(&expr, base, &ok);
+    TRACE("expression %u: %Id%s\n", index, value, ok ? "" : " (not understood)");
+    return ok ? value : 0;
+}
+
 PFORMAT_STRING ComputeConformanceOrVariance(
     MIDL_STUB_MESSAGE *pStubMsg, unsigned char *pMemory,
     PFORMAT_STRING pFormat, ULONG_PTR def, ULONG_PTR *pCount)
@@ -603,6 +753,12 @@ PFORMAT_STRING ComputeConformanceOrVariance(
     break;
   default:
     FIXME("unknown conformance type %x, expect crash.\n", pFormat[0] & 0xf0);
+    goto finish_conf;
+  }
+
+  if (pFormat[1] == FC_EXPR)
+  {
+    *pCount = eval_correlation_expr(pStubMsg, ptr, (unsigned short)ofs);
     goto finish_conf;
   }
 

@@ -252,6 +252,7 @@ typedef enum
 
     FC_END, /* 0x5b */
     FC_PAD, /* 0x5c */
+    FC_EXPR, /* 0x5d */
 
     FC_HARD_STRUCT = 0xb1,
 

@@ -16,7 +16,9 @@
 @ stdcall CoCreateInstanceEx(ptr ptr long ptr long ptr) combase.CoCreateInstanceEx
 @ stdcall CoCreateInstanceFromApp(ptr ptr long ptr long ptr) combase.CoCreateInstanceFromApp
 @ stdcall CoDecrementMTAUsage(ptr) combase.CoDecrementMTAUsage
+@ stdcall CoCancelCall(long long) combase.CoCancelCall
 @ stdcall CoDisableCallCancellation(ptr) combase.CoDisableCallCancellation
+@ stdcall CoDisconnectContext(long) combase.CoDisconnectContext
 @ stdcall CoDisconnectObject(ptr long) combase.CoDisconnectObject
 @ stdcall CoDosDateTimeToFileTime(long long ptr) kernel32.DosDateTimeToFileTime
 @ stdcall CoEnableCallCancellation(ptr) combase.CoEnableCallCancellation
