@@ -357,14 +357,15 @@ static BOOL themed_tool_window(DWORD exstyle)
 /* The frame around a captioned window: the sizing frame's, or the dialog
  * frame's without WS_THICKFRAME, except in Windows 7, which gives every
  * top-level captioned window of a program made for Windows Vista and later
- * (subsystem version 6 or more) the sizing frame's (as win32u does). */
+ * (subsystem version 6 or more) the sizing frame's (as win32u does). Such a
+ * program's SM_CXFRAME leaves out the padded border, as on Windows 7. */
 static int frame_width(DWORD style, BOOL vertical)
 {
     static int wide = -1;
 
     if (wide < 0) wide = win4wine_shell() == WIN4WINE_SHELL_WIN7 && HIWORD(GetProcessVersion(0)) >= 6;
     if ((style & WS_THICKFRAME) || wide)
-        return GetSystemMetrics(vertical ? SM_CYFRAME : SM_CXFRAME);
+        return GetSystemMetrics(vertical ? SM_CYFRAME : SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
     return GetSystemMetrics(vertical ? SM_CYDLGFRAME : SM_CXDLGFRAME);
 }
 

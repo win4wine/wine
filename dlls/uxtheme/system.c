@@ -509,17 +509,20 @@ static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_
 
     if (bThemeActive && MSSTYLES_AppliedPaddedBorder() >= 0)
     {
-        /* SPI_GETNONCLIENTMETRICS counts the padded border in the border; the
-         * whole structure stores them apart (the style's 1 and 4 on Windows 7) */
+        /* SPI_GETNONCLIENTMETRICS counts the padded border in the border (or,
+         * for Windows 7's own programs, gives it apart); the whole structure
+         * stores them apart (the style's 1 and 4 on Windows 7) */
         NONCLIENTMETRICSW nm = metrics->non_client_metrics;
+        nm.iBorderWidth += nm.iPaddedBorderWidth - MSSTYLES_AppliedPaddedBorder();
         nm.iPaddedBorderWidth = MSSTYLES_AppliedPaddedBorder();
-        nm.iBorderWidth -= nm.iPaddedBorderWidth;
         SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(nm), &nm, SPIF_UPDATEINIFILE);
     }
     else
     {
         /* Without iPaddedBorderWidth: the saved border includes the padded
          * border, which stays as it is (as on Windows 7). */
+        metrics->non_client_metrics.iBorderWidth += metrics->non_client_metrics.iPaddedBorderWidth;
+        metrics->non_client_metrics.iPaddedBorderWidth = 0;
         metrics->non_client_metrics.cbSize = FIELD_OFFSET(NONCLIENTMETRICSW, iPaddedBorderWidth);
         SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, metrics->non_client_metrics.cbSize,
                               &metrics->non_client_metrics, SPIF_UPDATEINIFILE);

@@ -5553,6 +5553,18 @@ DWORD get_dialog_base_units(void)
                      muldiv( cy, get_system_dpi(), USER_DEFAULT_SCREEN_DPI ));
 }
 
+/* win4wine: Windows 7 gives programs made for Windows Vista and later
+ * (subsystem version 6 or more) the padded border apart in the whole
+ * NONCLIENTMETRICS (a border of 1 and a padded border of 4 with its styles),
+ * older ones the sum in the border. Its Personalization compares these with
+ * what a theme sets; summed, Windows 7 Basic never matched again ("Unsaved
+ * Theme"). Other shells keep the sum for all. */
+static BOOL padded_border_apart(void)
+{
+    return win4wine_shell() == WIN4WINE_SHELL_WIN7 &&
+           NtCurrentTeb()->Peb->ImageSubSystemMajorVersion >= 6;
+}
+
 /* adjust some of the raw values found in the registry */
 static void normalize_nonclientmetrics( NONCLIENTMETRICSW *pncm)
 {
@@ -5652,9 +5664,13 @@ static BOOL set_font_entry( union sysparam_all_entry *entry, UINT int_param, voi
     WCHAR *ptr;
 
     memcpy( &font, ptr_param, sizeof(font) );
-    /* zero pad the end of lfFaceName so we don't save uninitialised data */
+    /* zero pad the end of lfFaceName so we don't save uninitialised data.
+     * win4wine: Windows 7 keeps all of the font as given, bytes after the
+     * name's end too, and its Personalization compares a scheme's fonts with
+     * these byte for byte; zeroed, a high contrast theme never matched again
+     * ("Unsaved Theme"). */
     for (ptr = font.lfFaceName; ptr < font.lfFaceName + LF_FACESIZE && *ptr; ptr++);
-    if (ptr < font.lfFaceName + LF_FACESIZE)
+    if (ptr < font.lfFaceName + LF_FACESIZE && win4wine_shell() != WIN4WINE_SHELL_WIN7)
         memset( ptr, 0, (font.lfFaceName + LF_FACESIZE - ptr) * sizeof(WCHAR) );
     if (font.lfHeight < 0) font.lfHeight = font_height_to_store( font.lfHeight );
 
@@ -6470,8 +6486,13 @@ BOOL WINAPI NtUserSystemParametersInfo( UINT action, UINT val, void *ptr, UINT w
               get_entry( &entry_MESSAGELOGFONT, 0, &nm->lfMessageFont );
         if (ret)
         {
-            nm->iBorderWidth += padded_border;
-            if (nm->cbSize == sizeof(NONCLIENTMETRICSW)) nm->iPaddedBorderWidth = 0;
+            if (nm->cbSize == sizeof(NONCLIENTMETRICSW) && padded_border_apart())
+                nm->iPaddedBorderWidth = padded_border;
+            else
+            {
+                nm->iBorderWidth += padded_border;
+                if (nm->cbSize == sizeof(NONCLIENTMETRICSW)) nm->iPaddedBorderWidth = 0;
+            }
         }
         normalize_nonclientmetrics( nm );
         break;
@@ -7880,6 +7901,30 @@ ULONG_PTR WINAPI NtUserCallNoParam( ULONG code )
     }
 }
 
+/* win4wine: the frame metrics a program reads. Windows 7 gives programs made
+ * for Windows Vista and later (subsystem version 6 or more) the padded
+ * border apart, as in their NONCLIENTMETRICS: SM_CXFRAME without it (4 with
+ * Windows 7 Basic) and SM_CXPADDEDBORDER (4); older programs the sum (8)
+ * and 0. win32u's own frames keep the sum. DPI 0: the thread's. */
+static int program_system_metrics( int index, unsigned int dpi )
+{
+    int padded = 0;
+
+    switch (index)
+    {
+    case SM_CXFRAME:
+    case SM_CYFRAME:
+    case SM_CXPADDEDBORDER:
+        if (!padded_border_apart()) break;
+        if (dpi) get_entry_dpi( &entry_PADDEDBORDERWIDTH, 0, &padded, dpi );
+        else get_entry( &entry_PADDEDBORDERWIDTH, 0, &padded );
+        padded = max( padded, 0 );
+        if (index == SM_CXPADDEDBORDER) return padded;
+        return (dpi ? get_system_metrics_for_dpi( index, dpi ) : get_system_metrics( index )) - padded;
+    }
+    return dpi ? get_system_metrics_for_dpi( index, dpi ) : get_system_metrics( index );
+}
+
 /***********************************************************************
  *	     NtUserCallOneParam    (win32u.@)
  */
@@ -7917,7 +7962,7 @@ ULONG_PTR WINAPI NtUserCallOneParam( ULONG_PTR arg, ULONG code )
         return HandleToUlong( get_sys_color_pen(arg) );
 
     case NtUserCallOneParam_GetSystemMetrics:
-        return get_system_metrics( arg );
+        return program_system_metrics( arg, 0 );
 
     case NtUserCallOneParam_SetKeyboardAutoRepeat:
         return set_keyboard_auto_repeat( arg );
@@ -7958,7 +8003,7 @@ ULONG_PTR WINAPI NtUserCallTwoParam( ULONG_PTR arg1, ULONG_PTR arg2, ULONG code 
         return get_monitor_info( UlongToHandle(arg1), (MONITORINFO *)arg2, get_thread_dpi() );
 
     case NtUserCallTwoParam_GetSystemMetricsForDpi:
-        return get_system_metrics_for_dpi( arg1, arg2 );
+        return program_system_metrics( arg1, arg2 );
 
     case NtUserCallTwoParam_MonitorFromRect:
         return HandleToUlong( monitor_from_rect( (const RECT *)arg1, arg2, get_thread_dpi() ));
