@@ -53,6 +53,7 @@
 #include "winnls.h"
 #include "usp10.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 #include "gdi_private.h"
 #include "resource.h"
 
@@ -962,6 +963,39 @@ static BOOL is_bidi_format_control( WCHAR ch )
     return ch == 0x200e || ch == 0x200f || (ch >= 0x202a && ch <= 0x202e) || (ch >= 0x2066 && ch <= 0x2069);
 }
 
+/* win4wine: CR, LF and TAB, which Windows' language processing gives no width and
+ * does not draw. Bitmap fonts have their own glyphs for them, and keep these. */
+static BOOL is_blank_control( WCHAR ch )
+{
+    return ch == '\r' || ch == '\n' || ch == '\t';
+}
+
+static BOOL has_blank_controls( HDC hdc, const WCHAR *str, UINT count )
+{
+    TEXTMETRICW tm;
+    UINT i;
+
+    if (!win4wine_external_shell()) return FALSE;
+    for (i = 0; i < count; i++) if (is_blank_control( str[i] )) break;
+    return i < count && GetTextMetricsW( hdc, &tm ) && (tm.tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR));
+}
+
+/* without them, or with a space for each, which keeps the caller's distances */
+static WCHAR *replace_blank_controls( const WCHAR *str, UINT *count, BOOL spaces )
+{
+    WCHAR *ret;
+    UINT i, j;
+
+    if (!(ret = HeapAlloc( GetProcessHeap(), 0, *count * sizeof(WCHAR) ))) return NULL;
+    for (i = j = 0; i < *count; i++)
+    {
+        if (!is_blank_control( str[i] )) ret[j++] = str[i];
+        else if (spaces) ret[j++] = ' ';
+    }
+    *count = j;
+    return ret;
+}
+
 static WCHAR *strip_bidi_format_controls( const WCHAR *str, UINT *count )
 {
     WCHAR *ret;
@@ -978,7 +1012,7 @@ BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
                          const WCHAR *str, UINT count, const INT *dx )
 {
     WORD *glyphs = NULL;
-    WCHAR *stripped = NULL;
+    WCHAR *stripped = NULL, *replaced = NULL;
     DC_ATTR *dc_attr;
     BOOL ret;
 
@@ -993,6 +1027,9 @@ BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
     {
         UINT bidi_flags;
         int glyphs_count;
+
+        if (has_blank_controls( hdc, str, count ) && (replaced = replace_blank_controls( str, &count, dx != NULL )))
+            str = replaced;
 
         bidi_flags = (dc_attr->text_align & TA_RTLREADING) || (flags & ETO_RTLREADING)
             ? WINE_GCPW_FORCE_RTL : WINE_GCPW_FORCE_LTR;
@@ -1018,6 +1055,7 @@ BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
 
     HeapFree( GetProcessHeap(), 0, glyphs );
     HeapFree( GetProcessHeap(), 0, stripped );
+    HeapFree( GetProcessHeap(), 0, replaced );
     return ret;
 }
 
@@ -1399,11 +1437,8 @@ static int get_cluster_extent(const INT *dxs, WORD first_glyph, WORD last_glyph)
     return extent;
 }
 
-/***********************************************************************
- *           GetTextExtentExPointW    (GDI32.@)
- */
-BOOL WINAPI GetTextExtentExPointW( HDC hdc, const WCHAR *str, INT count, INT max_ext,
-                                   INT *nfit, INT *dxs, SIZE *size )
+static BOOL get_text_extent( HDC hdc, const WCHAR *str, INT count, INT max_ext,
+                             INT *nfit, INT *dxs, SIZE *size )
 {
     WORD *glyphs = NULL, *cluster_map = NULL;
     unsigned int i, j;
@@ -1472,6 +1507,43 @@ BOOL WINAPI GetTextExtentExPointW( HDC hdc, const WCHAR *str, INT count, INT max
 }
 
 /***********************************************************************
+ *           GetTextExtentExPointW    (GDI32.@)
+ */
+BOOL WINAPI GetTextExtentExPointW( HDC hdc, const WCHAR *str, INT count, INT max_ext,
+                                   INT *nfit, INT *dxs, SIZE *size )
+{
+    WCHAR *stripped = NULL;
+    INT *sums = NULL, fit = 0;
+    UINT i, j, len = count;
+    BOOL ret;
+
+    if (count <= 0 || !has_blank_controls( hdc, str, count ) ||
+        !(stripped = replace_blank_controls( str, &len, FALSE )))
+        return get_text_extent( hdc, str, count, max_ext, nfit, dxs, size );
+
+    if (dxs && !(sums = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, (len + 1) * sizeof(*sums) ))) ret = FALSE;
+    else ret = get_text_extent( hdc, stripped, len, max_ext, nfit ? &fit : NULL, sums, size );
+
+    if (ret && nfit)
+    {
+        for (i = j = 0; i < count && (is_blank_control( str[i] ) || j < fit); i++)
+            if (!is_blank_control( str[i] )) j++;
+        *nfit = i;
+    }
+    if (ret && dxs)
+    {
+        for (i = j = 0; i < count && (!nfit || i < *nfit); i++)
+        {
+            if (!is_blank_control( str[i] )) j++;
+            dxs[i] = j ? sums[j - 1] : 0;
+        }
+    }
+    HeapFree( GetProcessHeap(), 0, sums );
+    HeapFree( GetProcessHeap(), 0, stripped );
+    return ret;
+}
+
+/***********************************************************************
  *           GetTextExtentExPointI    (GDI32.@)
  */
 BOOL WINAPI GetTextExtentExPointI( HDC hdc, const WORD *indices, INT count, INT max_ext,
@@ -1500,7 +1572,7 @@ BOOL WINAPI GetTextExtentExPointA( HDC hdc, const char *str, INT count, INT max_
     }
 
     p = text_mbtowc( hdc, str, count, &wlen, NULL );
-    ret = GetTextExtentExPointW( hdc, p, wlen, max_ext, nfit, wdxs, size );
+    ret = get_text_extent( hdc, p, wlen, max_ext, nfit, wdxs, size );
     if (wdxs)
     {
         INT n = nfit ? *nfit : wlen;
