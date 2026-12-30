@@ -345,11 +345,11 @@
 @ stub SetupDiGetClassImageListExA
 @ stub SetupDiGetClassImageListExW
 @ stub SetupDiGetClassInstallParamsA
-@ stub SetupDiGetClassInstallParamsW
+@ stdcall SetupDiGetClassInstallParamsW(ptr ptr ptr long ptr)
 @ stdcall SetupDiGetClassRegistryPropertyW(ptr long ptr ptr long ptr wstr ptr)
 @ stdcall SetupDiGetCustomDevicePropertyA(ptr ptr str long ptr ptr long ptr)
 @ stdcall SetupDiGetCustomDevicePropertyW(ptr ptr wstr long ptr ptr long ptr)
-@ stub SetupDiGetDeviceInfoListClass
+@ stdcall SetupDiGetDeviceInfoListClass(ptr ptr)
 @ stdcall SetupDiGetDeviceInfoListDetailA(ptr ptr)
 @ stdcall SetupDiGetDeviceInfoListDetailW(ptr ptr)
 @ stdcall SetupDiGetDeviceInstallParamsA(ptr ptr ptr)
@@ -368,7 +368,7 @@
 @ stdcall SetupDiGetDriverInfoDetailA(ptr ptr ptr ptr long ptr)
 @ stdcall SetupDiGetDriverInfoDetailW(ptr ptr ptr ptr long ptr)
 @ stub SetupDiGetDriverInstallParamsA
-@ stub SetupDiGetDriverInstallParamsW
+@ stdcall SetupDiGetDriverInstallParamsW(ptr ptr ptr ptr)
 @ stub SetupDiGetHwProfileFriendlyNameA
 @ stub SetupDiGetHwProfileFriendlyNameExA
 @ stub SetupDiGetHwProfileFriendlyNameExW
@@ -416,7 +416,7 @@
 @ stdcall SetupDiSetDeviceRegistryPropertyA(ptr ptr long ptr long)
 @ stdcall SetupDiSetDeviceRegistryPropertyW(ptr ptr long ptr long)
 @ stub SetupDiSetDriverInstallParamsA
-@ stub SetupDiSetDriverInstallParamsW
+@ stdcall SetupDiSetDriverInstallParamsW(ptr ptr ptr ptr)
 @ stdcall SetupDiSetSelectedDevice(ptr ptr)
 @ stub SetupDiSetSelectedDriverA
 @ stub SetupDiSetSelectedDriverW
@@ -619,3 +619,8 @@
 @ stdcall pSetupStringTableSetExtraData(ptr long ptr long) StringTableSetExtraData
 @ stub pSetupVerifyCatalogFile
 @ stub pSetupVerifyQueuedCatalogs
+@ stdcall SetupGetThreadLogToken()
+@ stdcall SetupSetThreadLogToken(int64)
+@ varargs SetupWriteTextLog(int64 long long str)
+@ varargs SetupWriteTextLogError(int64 long long long str)
+@ stdcall pSetupLoadIndirectString(wstr ptr long ptr)

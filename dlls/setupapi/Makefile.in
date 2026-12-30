@@ -2,7 +2,7 @@ EXTRADEFS = -D_SETUPAPI_
 MODULE    = setupapi.dll
 IMPORTLIB = setupapi
 IMPORTS   = cfgmgr32 uuid advapi32 rpcrt4 kernelbase
-DELAYIMPORTS = cabinet shell32 wintrust ole32 comdlg32 user32 iphlpapi
+DELAYIMPORTS = cabinet shell32 wintrust ole32 comdlg32 user32 iphlpapi comctl32
 
 SOURCES = \
 	devinst.c \

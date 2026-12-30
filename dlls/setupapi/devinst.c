@@ -6367,3 +6367,74 @@ HRESULT WINAPI DriverStoreDeleteDriverPackageA(const char *inf_path, void *unk1,
     free(inf_pathW);
     return hr;
 }
+
+/***********************************************************************
+ *		SetupDiGetDeviceInfoListClass  (SETUPAPI.@)
+ */
+BOOL WINAPI SetupDiGetDeviceInfoListClass(HDEVINFO devinfo, GUID *class_guid)
+{
+    struct DeviceInfoSet *set;
+
+    TRACE("devinfo %p, class_guid %p.\n", devinfo, class_guid);
+
+    if (!(set = get_device_set(devinfo)))
+        return FALSE;
+    if (IsEqualGUID(&set->ClassGuid, &GUID_NULL))
+    {
+        SetLastError(ERROR_NO_ASSOCIATED_CLASS);
+        return FALSE;
+    }
+    *class_guid = set->ClassGuid;
+    return TRUE;
+}
+
+/***********************************************************************
+ *		SetupDiGetClassInstallParamsW  (SETUPAPI.@)
+ *
+ * Wine keeps no class install parameters: none were set.
+ */
+BOOL WINAPI SetupDiGetClassInstallParamsW(HDEVINFO devinfo, SP_DEVINFO_DATA *device_data,
+        SP_CLASSINSTALL_HEADER *params, DWORD size, DWORD *required)
+{
+    FIXME("devinfo %p, device_data %p, params %p, size %lu, required %p, semi-stub.\n",
+            devinfo, device_data, params, size, required);
+
+    if (!get_device_set(devinfo))
+        return FALSE;
+    SetLastError(ERROR_NO_CLASSINSTALL_PARAMS);
+    return FALSE;
+}
+
+/***********************************************************************
+ *		SetupDiGetDriverInstallParamsW  (SETUPAPI.@)
+ */
+BOOL WINAPI SetupDiGetDriverInstallParamsW(HDEVINFO devinfo, SP_DEVINFO_DATA *device_data,
+        SP_DRVINFO_DATA_W *driver_data, SP_DRVINSTALL_PARAMS *params)
+{
+    FIXME("devinfo %p, device_data %p, driver_data %p, params %p, semi-stub.\n",
+            devinfo, device_data, driver_data, params);
+
+    if (!get_device_set(devinfo))
+        return FALSE;
+    if (!params || params->cbSize != sizeof(*params))
+    {
+        SetLastError(ERROR_INVALID_USER_BUFFER);
+        return FALSE;
+    }
+    memset(&params->Rank, 0, sizeof(*params) - offsetof(SP_DRVINSTALL_PARAMS, Rank));
+    return TRUE;
+}
+
+/***********************************************************************
+ *		SetupDiSetDriverInstallParamsW  (SETUPAPI.@)
+ */
+BOOL WINAPI SetupDiSetDriverInstallParamsW(HDEVINFO devinfo, SP_DEVINFO_DATA *device_data,
+        SP_DRVINFO_DATA_W *driver_data, SP_DRVINSTALL_PARAMS *params)
+{
+    FIXME("devinfo %p, device_data %p, driver_data %p, params %p, stub.\n",
+            devinfo, device_data, driver_data, params);
+
+    if (!get_device_set(devinfo))
+        return FALSE;
+    return TRUE;
+}

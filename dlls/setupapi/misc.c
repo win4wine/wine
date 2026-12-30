@@ -1451,3 +1451,146 @@ BOOL WINAPI SetupLogErrorW(LPCWSTR message, LogSeverity severity)
     free(msg);
     return ret;
 }
+
+/***********************************************************************
+ *      SetupGetThreadLogToken  (SETUPAPI.@)
+ *
+ * Wine writes no setup log: no thread has a log token.
+ */
+DWORD64 WINAPI SetupGetThreadLogToken(void)
+{
+    TRACE("\n");
+    return 0; /* LOGTOKEN_UNSPECIFIED */
+}
+
+/***********************************************************************
+ *      SetupSetThreadLogToken  (SETUPAPI.@)
+ */
+void WINAPI SetupSetThreadLogToken(DWORD64 token)
+{
+    TRACE("%s\n", wine_dbgstr_longlong(token));
+}
+
+/***********************************************************************
+ *      SetupWriteTextLog  (SETUPAPI.@)
+ */
+void WINAPIV SetupWriteTextLog(DWORD64 token, DWORD category, DWORD flags, const char *format, ...)
+{
+    TRACE("%s %#lx %#lx %s\n", wine_dbgstr_longlong(token), category, flags, debugstr_a(format));
+}
+
+/***********************************************************************
+ *      SetupWriteTextLogError  (SETUPAPI.@)
+ */
+void WINAPIV SetupWriteTextLogError(DWORD64 token, DWORD category, DWORD flags, DWORD error,
+                                    const char *format, ...)
+{
+    TRACE("%s %#lx %#lx %lu %s\n", wine_dbgstr_longlong(token), category, flags, error, debugstr_a(format));
+}
+
+/* "@file.inf,%key%;default": the string KEY of the user's language
+ * ([Strings.LANGID] of DriverStore\<language>\file.inf_loc, as Windows 7
+ * keeps the translations, or of the INF itself), the INF's [Strings], or the
+ * default. */
+static BOOL load_inf_string( const WCHAR *spec, WCHAR *text, DWORD size )
+{
+    WCHAR file[MAX_PATH], key[128], section[16], locale[LOCALE_NAME_MAX_LENGTH], path[MAX_PATH];
+    const WCHAR *comma, *key_end, *fallback;
+    INFCONTEXT context;
+    HINF hinf;
+    BOOL found = FALSE;
+
+    if (!(comma = wcschr( spec, ',' )) || comma - spec >= MAX_PATH || comma[1] != '%') return FALSE;
+    if (!(key_end = wcschr( comma + 2, '%' )) || key_end - comma - 2 >= ARRAY_SIZE(key)) return FALSE;
+    lstrcpynW( file, spec, comma - spec + 1 );
+    lstrcpynW( key, comma + 2, key_end - comma - 1 );
+    fallback = wcschr( key_end, ';' );
+
+    swprintf( section, ARRAY_SIZE(section), L"Strings.%04x", GetUserDefaultUILanguage() );
+    /* the language's strings: DriverStore\<language>\<file>_loc */
+    if (LCIDToLocaleName( MAKELCID( GetUserDefaultUILanguage(), SORT_DEFAULT ), locale, ARRAY_SIZE(locale), 0 ))
+    {
+        GetSystemDirectoryW( path, ARRAY_SIZE(path) );
+        swprintf( path + wcslen( path ), ARRAY_SIZE(path) - wcslen( path ), L"\\DriverStore\\%s\\%s_loc", locale, file );
+        hinf = SetupOpenInfFileW( path, NULL, INF_STYLE_OLDNT, NULL );  /* it has no [Version] */
+        if (hinf != INVALID_HANDLE_VALUE)
+        {
+            if (SetupFindFirstLineW( hinf, section, key, &context ))
+                found = SetupGetStringFieldW( &context, 1, text, size, NULL );
+            SetupCloseInfFile( hinf );
+        }
+    }
+    if (!found && (hinf = SetupOpenInfFileW( file, NULL, INF_STYLE_WIN4, NULL )) != INVALID_HANDLE_VALUE)
+    {
+        if (SetupFindFirstLineW( hinf, section, key, &context ) || SetupFindFirstLineW( hinf, L"Strings", key, &context ))
+            found = SetupGetStringFieldW( &context, 1, text, size, NULL );
+        SetupCloseInfFile( hinf );
+    }
+    if (!found && fallback)
+    {
+        lstrcpynW( text, fallback + 1, size );
+        found = TRUE;
+    }
+    return found;
+}
+
+/* "@module,-id": the module's string ID. */
+static BOOL load_module_string( const WCHAR *spec, WCHAR *text, DWORD size )
+{
+    WCHAR file[MAX_PATH], expanded[MAX_PATH];
+    const WCHAR *comma = wcsrchr( spec, ',' );
+    HMODULE module;
+    int id, len;
+
+    if (!comma || comma[1] != '-' || comma - spec >= MAX_PATH) return FALSE;
+    lstrcpynW( file, spec, comma - spec + 1 );
+    id = wcstol( comma + 2, NULL, 10 );
+    if (!ExpandEnvironmentStringsW( file, expanded, ARRAY_SIZE(expanded) )) return FALSE;
+    if (!(module = LoadLibraryExW( expanded, NULL, LOAD_LIBRARY_AS_DATAFILE )))
+        return FALSE;
+    len = LoadStringW( module, id, text, size );
+    FreeLibrary( module );
+    return len > 0;
+}
+
+/***********************************************************************
+ *      pSetupLoadIndirectString  (SETUPAPI.@)
+ *
+ * An indirect string as network components' LocDescription has them:
+ * "@file.inf,%key%;default" or "@module,-id". Measured on Windows 7: TRUE
+ * and the length with the terminator in *required; FALSE with
+ * ERROR_INSUFFICIENT_BUFFER (and *required) when it does not fit, and
+ * ERROR_INVALID_DATA for a string that is not indirect.
+ */
+BOOL WINAPI pSetupLoadIndirectString( const WCHAR *source, WCHAR *buffer, DWORD size, DWORD *required )
+{
+    WCHAR text[1024];
+    DWORD len;
+    BOOL ok;
+
+    TRACE( "%s %p %lu %p\n", debugstr_w(source), buffer, size, required );
+
+    if (!source || source[0] != '@')
+    {
+        SetLastError( ERROR_INVALID_DATA );
+        return FALSE;
+    }
+    text[0] = 0;
+    if (wcschr( source, '%' )) ok = load_inf_string( source + 1, text, ARRAY_SIZE(text) );
+    else ok = load_module_string( source + 1, text, ARRAY_SIZE(text) );
+    if (!ok)
+    {
+        SetLastError( ERROR_INVALID_DATA );
+        return FALSE;
+    }
+    len = lstrlenW( text ) + 1;
+    if (required) *required = len;
+    if (!buffer || size < len)
+    {
+        SetLastError( ERROR_INSUFFICIENT_BUFFER );
+        return FALSE;
+    }
+    memcpy( buffer, text, len * sizeof(WCHAR) );
+    SetLastError( 0 );
+    return TRUE;
+}

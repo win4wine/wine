@@ -2,8 +2,10 @@
  * win4wine: the Linux network interfaces as Windows' network adapters
  *
  * ReactOS's Network Connections (its netshell.dll and netcfgx.dll, from the
- * user's ReactOS files) list the devices of the network adapters' class,
- * which Windows' class installer sets up when it installs an adapter:
+ * user's ReactOS files) and Windows 7's (netshell.dll through the connection
+ * manager, netman, and Windows 7's netcfgx.dll and tcpipcfg.dll) list the
+ * devices of the network adapters' class, which Windows' class installer
+ * sets up when it installs an adapter:
  *
  *   Enum\Root\NET\NNNN            the device: its class and driver key
  *   Control\Class\{4D36E972-...}\NNNN
@@ -16,14 +18,20 @@
  *                                 Internet Protocol (TCP/IP) Properties read
  *                                 and write
  *
- * Wine has no such devices. In the ReactOS shell's session, enumerating the
- * class writes them for the Linux system's Ethernet and wireless interfaces,
- * with their NetworkManager profiles' TCP/IP settings, as the session's
- * settings helper gives them (WIN4WINE_SETTINGS, "adapters"); a device whose
- * interface is gone is removed, its connection keeps its name. TCP/IP's
- * settings that a program changes then go to the profile ("ipv4-set"): a
- * thread waits for changes to them, as Windows' TCP/IP takes its settings
- * from there.
+ * Wine has no such devices. In the ReactOS and Windows 7 shells' sessions,
+ * enumerating the class writes them for the Linux system's Ethernet and
+ * wireless interfaces, with their NetworkManager profiles' TCP/IP settings,
+ * as the session's settings helper gives them (WIN4WINE_SETTINGS,
+ * "adapters"); a device whose interface is gone is removed, its connection
+ * keeps its name. TCP/IP's settings that a program changes then go to the
+ * profile ("ipv4-set"): a thread waits for changes to them, as Windows' TCP/IP
+ * takes its settings from there.
+ *
+ * Windows 7's netcfgx.dll also wants what the adapter's driver installation
+ * writes to the driver key (its interface type, media and binding
+ * interfaces) and keeps the network components and their bindings in
+ * Control\Network's Config, which it builds from the components' keys when
+ * there is none: when an adapter comes or goes, Config is removed.
  *
  * Copyright 2026 win4wine contributors
  *
@@ -87,6 +95,7 @@ struct adapter
     char  search[MAX_VALUES][128];
     int   addresses, gateways, servers, suffixes, metric;
     BOOL  dns_auto;
+    BOOL  wireless;
     WCHAR written[1024];         /* TCP/IP's settings as last written or sent */
 };
 
@@ -212,6 +221,7 @@ static unsigned int read_adapters( struct adapter *list )
                 lstrcpynA( adapter->search[adapter->suffixes++], value, sizeof(adapter->search[0]) );
             else if (!strcmp( line, "dns-auto" )) adapter->dns_auto = atoi( value );
             else if (!strcmp( line, "metric" )) adapter->metric = atoi( value );
+            else if (!strcmp( line, "wireless" )) adapter->wireless = atoi( value );
         }
         fclose( file );
     }
@@ -467,12 +477,27 @@ static void send_settings( struct adapter *adapter, const WCHAR *current )
     if ((status = run_helper( args ))) WARN( "settings helper failed: %d\n", status );
 }
 
-/* TCP/IP's settings that changed go to the profiles. */
+/* TCP/IP's settings that a program changed go to the profiles. */
+static void send_changes(void)
+{
+    WCHAR current[1024];
+    unsigned int i;
+
+    EnterCriticalSection( &section );
+    for (i = 0; i < adapter_count; i++)
+    {
+        read_settings( adapters[i].guid, current, ARRAY_SIZE(current) );
+        if (!wcscmp( current, adapters[i].written )) continue;
+        if (adapters[i].uuid[0]) send_settings( &adapters[i], current );
+        else WARN( "%s (%s) has no NetworkManager profile\n", debugstr_w(adapters[i].guid), adapters[i].name );
+        lstrcpynW( adapters[i].written, current, ARRAY_SIZE(current) );
+    }
+    LeaveCriticalSection( &section );
+}
+
 static DWORD WINAPI watch_settings( void *arg )
 {
     HANDLE event = CreateEventW( NULL, FALSE, FALSE, NULL );
-    WCHAR current[1024];
-    unsigned int i;
     HKEY key;
 
     if (!event || RegCreateKeyExW( HKEY_LOCAL_MACHINE, INTERFACES, 0, NULL, 0, KEY_NOTIFY, NULL, &key, NULL ))
@@ -486,37 +511,57 @@ static DWORD WINAPI watch_settings( void *arg )
         do RegNotifyChangeKeyValue( key, TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, event, TRUE );
         while (WaitForSingleObject( event, 1000 ) == WAIT_OBJECT_0);
 
-        EnterCriticalSection( &section );
-        for (i = 0; i < adapter_count; i++)
-        {
-            read_settings( adapters[i].guid, current, ARRAY_SIZE(current) );
-            if (!wcscmp( current, adapters[i].written )) continue;
-            if (adapters[i].uuid[0]) send_settings( &adapters[i], current );
-            else WARN( "%s (%s) has no NetworkManager profile\n", debugstr_w(adapters[i].guid), adapters[i].name );
-            lstrcpynW( adapters[i].written, current, ARRAY_SIZE(current) );
-        }
-        LeaveCriticalSection( &section );
+        send_changes();
     }
     RegCloseKey( key );
     return 0;
 }
 
-/* The connection's name for a new adapter, as ReactOS's netcfgx.dll names it. */
-static void connection_name( HKEY network, WCHAR *name, DWORD size )
+/* The connection's name for a new adapter, as ReactOS's netcfgx.dll names it
+ * (its string 8000, numbered from the second) or, in the Windows 7 shell, as
+ * Windows 7 does: "Local Area Connection" or "Wireless Network Connection"
+ * (netshell.dll's strings 1811 and 1813), numbered from the second of each. */
+static void connection_name( HKEY network, const struct adapter *adapter, WCHAR *name, DWORD size )
 {
-    WCHAR base[64] = L"Network Connection";
-    DWORD subkeys = 0;
-    HMODULE netcfgx;
+    WCHAR base[64] = L"Network Connection", text[64], sub[40], other[96];
+    BOOL win7 = win4wine_shell() == WIN4WINE_SHELL_WIN7;
+    DWORD subkeys = 0, len, i, used = 0;
+    HMODULE module;
+    HKEY key;
 
-    if ((netcfgx = LoadLibraryExW( L"netcfgx.dll", NULL, LOAD_LIBRARY_AS_DATAFILE )))
+    if (win7) lstrcpyW( base, adapter->wireless ? L"Wireless Network Connection" : L"Local Area Connection" );
+    if ((module = LoadLibraryExW( win7 ? L"netshell.dll" : L"netcfgx.dll", NULL, LOAD_LIBRARY_AS_DATAFILE )))
     {
-        WCHAR text[64];
-        if (LoadStringW( netcfgx, 8000, text, ARRAY_SIZE(text) )) lstrcpyW( base, text );
-        FreeLibrary( netcfgx );
+        if (LoadStringW( module, win7 ? (adapter->wireless ? 1813 : 1811) : 8000, text, ARRAY_SIZE(text) ))
+            lstrcpyW( base, text );
+        FreeLibrary( module );
     }
-    RegQueryInfoKeyW( network, NULL, NULL, NULL, &subkeys, NULL, NULL, NULL, NULL, NULL, NULL, NULL );
-    if (subkeys) swprintf( name, size, L"%s %lu", base, subkeys + 1 );
-    else lstrcpynW( name, base, size );
+    if (!win7)
+    {
+        RegQueryInfoKeyW( network, NULL, NULL, NULL, &subkeys, NULL, NULL, NULL, NULL, NULL, NULL, NULL );
+        if (subkeys) swprintf( name, size, L"%s %lu", base, subkeys + 1 );
+        else lstrcpynW( name, base, size );
+        return;
+    }
+    /* the first free of "base", "base 2", "base 3"... */
+    for (i = 0; len = ARRAY_SIZE(sub), !RegEnumKeyExW( network, i, sub, &len, NULL, NULL, NULL, NULL ); i++)
+    {
+        DWORD n, bytes = sizeof(other);
+        size_t base_len = wcslen( base );
+
+        swprintf( text, ARRAY_SIZE(text), L"%s\\Connection", sub );
+        if (RegOpenKeyExW( network, text, 0, KEY_QUERY_VALUE, &key )) continue;
+        if (!RegQueryValueExW( key, L"Name", NULL, NULL, (BYTE *)other, &bytes ) && !wcsncmp( other, base, base_len ))
+        {
+            if (!other[base_len]) used |= 1;
+            else if (other[base_len] == ' ' && (n = wcstoul( other + base_len + 1, NULL, 10 )) >= 2 && n < 32)
+                used |= 1u << (n - 1);
+        }
+        RegCloseKey( key );
+    }
+    for (i = 0; i < 32 && (used & (1u << i)); i++) ;
+    if (!i) lstrcpynW( name, base, size );
+    else swprintf( name, size, L"%s %lu", base, i + 1 );
 }
 
 /* The driver key's number of the adapter GUID, or of a free one. */
@@ -546,14 +591,47 @@ static int driver_number( HKEY class, const WCHAR *guid, BOOL *found )
     return free_number;
 }
 
-static void write_device( HKEY enum_key, HKEY class, HKEY network, const struct adapter *adapter )
+/* what Windows 7's netcfgx.dll reads of an adapter's driver key */
+static void write_win7_driver( HKEY key, const struct adapter *adapter, const WCHAR *instance )
+{
+    static const WCHAR upper_bind[] = L"Tcpip\0Tcpip6\0";
+    HKEY sub;
+
+    set_string( key, L"ComponentId", L"root\\linuxnet" );
+    set_string( key, L"MatchingDeviceId", L"root\\linuxnet" );
+    set_string( key, L"DeviceInstanceID", instance );
+    set_dword( key, L"*IfType", adapter->wireless ? 71 : 6 );  /* IF_TYPE_IEEE80211 or ETHERNET_CSMACD */
+    set_dword( key, L"*MediaType", adapter->wireless ? 16 : 0 );  /* NdisMediumNative802_11 or 802_3 */
+    set_dword( key, L"*PhysicalMediaType", adapter->wireless ? 9 : 14 );  /* Native802_11 or 802_3 */
+    if (!RegCreateKeyExW( key, L"Ndi\\Interfaces", 0, NULL, 0, KEY_SET_VALUE, NULL, &sub, NULL ))
+    {
+        set_string( sub, L"UpperRange", L"ndis5" );
+        set_string( sub, L"LowerRange", adapter->wireless ? L"wlan,ethernet" : L"ethernet" );
+        RegCloseKey( sub );
+    }
+    if (!RegCreateKeyExW( key, L"Ndi", 0, NULL, 0, KEY_SET_VALUE, NULL, &sub, NULL ))
+    {
+        set_string( sub, L"Service", L"linuxnet" );
+        RegCloseKey( sub );
+    }
+    if (!RegCreateKeyExW( key, L"Linkage", 0, NULL, 0, KEY_SET_VALUE, NULL, &sub, NULL ))
+    {
+        RegSetValueExW( sub, L"UpperBind", 0, REG_MULTI_SZ, (const BYTE *)upper_bind, sizeof(upper_bind) );
+        RegSetValueExW( sub, L"RootDevice", 0, REG_MULTI_SZ, (const BYTE *)adapter->guid,
+                        (lstrlenW( adapter->guid ) + 2) * sizeof(WCHAR) );
+        RegCloseKey( sub );
+    }
+}
+
+/* whether the adapter's device is new */
+static BOOL write_device( HKEY enum_key, HKEY class, HKEY network, const struct adapter *adapter )
 {
     WCHAR sub[16], driver[64], instance[32], path[64], name[96];
     BOOL found;
     int number = driver_number( class, adapter->guid, &found );
     HKEY key, linkage;
 
-    if (number < 0) return;
+    if (number < 0) return FALSE;
     swprintf( sub, ARRAY_SIZE(sub), L"%04d", number );
     swprintf( driver, ARRAY_SIZE(driver), NET_CLASS L"\\%s", sub );
     swprintf( instance, ARRAY_SIZE(instance), L"ROOT\\NET\\%s", sub );
@@ -580,22 +658,25 @@ static void write_device( HKEY enum_key, HKEY class, HKEY network, const struct 
             set_string( linkage, L"UpperBind", L"Tcpip" );
             RegCloseKey( linkage );
         }
+        if (win4wine_shell() == WIN4WINE_SHELL_WIN7) write_win7_driver( key, adapter, instance );
         RegCloseKey( key );
     }
     swprintf( path, ARRAY_SIZE(path), L"%s\\Connection", adapter->guid );
     if (RegOpenKeyExW( network, path, 0, KEY_SET_VALUE, &key ))
     {
-        connection_name( network, name, ARRAY_SIZE(name) );
-        if (RegCreateKeyExW( network, path, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL )) return;
+        connection_name( network, adapter, name, ARRAY_SIZE(name) );
+        if (RegCreateKeyExW( network, path, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL )) return !found;
         set_string( key, L"Name", name );
     }
     set_string( key, L"PnpInstanceID", instance );
     RegCloseKey( key );
+    return !found;
 }
 
-/* The devices of interfaces that are gone. */
-static void remove_devices( HKEY enum_key, HKEY class, const struct adapter *list, unsigned int count )
+/* The devices of interfaces that are gone; whether there were any. */
+static BOOL remove_devices( HKEY enum_key, HKEY class, const struct adapter *list, unsigned int count )
 {
+    BOOL removed = FALSE;
     WCHAR sub[16], value[40];
     DWORD len, size;
     unsigned int i, j;
@@ -614,8 +695,13 @@ static void remove_devices( HKEY enum_key, HKEY class, const struct adapter *lis
         }
         for (j = 0; j < count; j++) if (list[j].guid[0] && !wcsicmp( list[j].guid, value )) present = TRUE;
         if (present || RegDeleteTreeW( enum_key, sub )) i++;
-        else TRACE( "removed %s (%s)\n", debugstr_w(sub), debugstr_w(value) );
+        else
+        {
+            TRACE( "removed %s (%s)\n", debugstr_w(sub), debugstr_w(value) );
+            removed = TRUE;
+        }
     }
+    return removed;
 }
 
 void win4wine_net_adapters( const GUID *class_guid )
@@ -626,11 +712,15 @@ void win4wine_net_adapters( const GUID *class_guid )
     HKEY enum_key, class, network;
     char helper[4];
 
-    if (win4wine_shell() != WIN4WINE_SHELL_REACTOS) return;
+    if (win4wine_shell() != WIN4WINE_SHELL_REACTOS && win4wine_shell() != WIN4WINE_SHELL_WIN7) return;
     if (class_guid && !IsEqualGUID( class_guid, &net )) return;
     if (!GetEnvironmentVariableA( "WIN4WINE_SETTINGS", helper, sizeof(helper) )) return;
     if (!(list = calloc( MAX_ADAPTERS, sizeof(*list) ))) return;
 
+    /* changes the watch has not sent yet, before the profiles' settings are
+     * written again (Windows 7's Network Connections enumerates the adapters
+     * again as soon as their TCP/IP properties are applied) */
+    send_changes();
     count = read_adapters( list );
     match_guids( list, count );
 
@@ -641,8 +731,13 @@ void win4wine_net_adapters( const GUID *class_guid )
         {
             if (!RegCreateKeyExW( HKEY_LOCAL_MACHINE, NETWORK_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &network, NULL ))
             {
-                for (i = 0; i < count; i++) if (list[i].guid[0]) write_device( enum_key, class, network, &list[i] );
-                remove_devices( enum_key, class, list, count );
+                BOOL changed = FALSE;
+
+                for (i = 0; i < count; i++)
+                    if (list[i].guid[0] && write_device( enum_key, class, network, &list[i] )) changed = TRUE;
+                if (remove_devices( enum_key, class, list, count )) changed = TRUE;
+                if (changed && win4wine_shell() == WIN4WINE_SHELL_WIN7)
+                    RegDeleteKeyValueW( HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\Network", L"Config" );
                 RegCloseKey( network );
             }
             RegCloseKey( class );
