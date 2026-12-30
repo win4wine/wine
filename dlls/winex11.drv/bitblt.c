@@ -1859,6 +1859,9 @@ static BOOL x11drv_surface_flush( struct window_surface *window_surface, const R
             DWORD *colors = (DWORD *)color_info->bmiColors;
             alpha_bits = ~(colors[0] | colors[1] | colors[2]);
         }
+        /* win4wine: a window without an alpha channel ignores these bits, and
+         * setting them in each pixel took longer than sending the picture */
+        if (ximage->depth == 24 && win4wine_external_shell()) alpha_bits = 0;
     }
 
     if (src != dst)
