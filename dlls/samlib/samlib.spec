@@ -1,61 +1,63 @@
-@ stub SamAddMemberToAlias
+@ stdcall SamAddMemberToAlias(ptr ptr)
 @ stub SamAddMemberToGroup
 @ stub SamAddMultipleMembersToAlias
+@ stub SamChangePasswordUser
 @ stub SamChangePasswordUser2
 @ stub SamChangePasswordUser3
-@ stub SamChangePasswordUser
 @ stdcall SamCloseHandle(ptr)
 @ stdcall SamConnect(ptr ptr long ptr)
 @ stub SamConnectWithCreds
-@ stub SamCreateAliasInDomain
+@ stdcall SamCreateAliasInDomain(ptr ptr long ptr ptr)
 @ stub SamCreateGroupInDomain
 @ stub SamCreateUser2InDomain
-@ stub SamCreateUserInDomain
-@ stub SamDeleteAlias
+@ stdcall SamCreateUserInDomain(ptr ptr long ptr ptr)
+@ stdcall SamDeleteAlias(ptr)
 @ stub SamDeleteGroup
-@ stub SamDeleteUser
-@ stub SamEnumerateAliasesInDomain
+@ stdcall SamDeleteUser(ptr)
+@ stdcall SamEnumerateAliasesInDomain(ptr ptr ptr long ptr)
 @ stub SamEnumerateDomainsInSamServer
 @ stub SamEnumerateGroupsInDomain
-@ stub SamEnumerateUsersInDomain
+@ stdcall SamEnumerateUsersInDomain(ptr ptr long ptr long ptr)
 @ stdcall SamFreeMemory(ptr)
 @ stub SamGetAliasMembership
 @ stub SamGetCompatibilityMode
 @ stub SamGetDisplayEnumerationIndex
 @ stub SamGetGroupsForUser
-@ stub SamGetMembersInAlias
+@ stdcall SamGetMembersInAlias(ptr ptr ptr)
 @ stub SamGetMembersInGroup
 @ stub SamLookupDomainInSamServer
-@ stub SamLookupIdsInDomain
-@ stub SamLookupNamesInDomain
-@ stub SamOpenAlias
-@ stub SamOpenDomain
+@ stdcall SamLookupIdsInDomain(ptr long ptr ptr ptr)
+@ stdcall SamLookupNamesInDomain(ptr long ptr ptr ptr)
+@ stdcall SamOpenAlias(ptr long long ptr)
+@ stdcall SamOpenDomain(ptr long ptr ptr)
 @ stub SamOpenGroup
-@ stub SamOpenUser
+@ stdcall SamOpenUser(ptr long long ptr)
 @ stub SamQueryDisplayInformation
-@ stub SamQueryInformationAlias
+@ stdcall SamQueryInformationAlias(ptr long ptr)
 @ stub SamQueryInformationDomain
 @ stub SamQueryInformationGroup
-@ stub SamQueryInformationUser
+@ stdcall SamQueryInformationUser(ptr long ptr)
 @ stub SamQuerySecurityObject
-@ stub SamRemoveMemberFromAlias
+@ stdcall SamRegisterObjectChangeNotification(long ptr)
+@ stdcall SamRemoveMemberFromAlias(ptr ptr)
 @ stub SamRemoveMemberFromForeignDomain
 @ stub SamRemoveMemberFromGroup
 @ stub SamRemoveMultipleMembersFromAlias
-@ stub SamRidToSid
-@ stub SamSetInformationAlias
+@ stdcall SamRidToSid(ptr long ptr)
+@ stdcall SamSetInformationAlias(ptr long ptr)
 @ stub SamSetInformationDomain
 @ stub SamSetInformationGroup
-@ stub SamSetInformationUser
+@ stdcall SamSetInformationUser(ptr long ptr)
 @ stub SamSetMemberAttributesOfGroup
 @ stub SamSetSecurityObject
 @ stub SamShutdownSamServer
 @ stub SamTestPrivateFunctionsDomain
 @ stub SamTestPrivateFunctionsUser
+@ stdcall SamUnregisterObjectChangeNotification(long ptr)
 @ stub SamiChangeKeys
+@ stub SamiChangePasswordUser
 @ stub SamiChangePasswordUser2
 @ stub SamiChangePasswordUser3
-@ stub SamiChangePasswordUser
 @ stub SamiEncryptPasswords
 @ stub SamiGetBootKeyInformation
 @ stub SamiLmChangePasswordUser

@@ -1,4 +1,5 @@
 MODULE    = samlib.dll
+IMPORTS   = advapi32 netapi32
 
 EXTRADLLFLAGS = -Wb,--prefer-native
 
