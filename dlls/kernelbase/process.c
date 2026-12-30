@@ -30,6 +30,7 @@
 #include "processsnapshot.h"
 
 #include "kernelbase.h"
+#include "wine/win4wine.h"
 #include "wine/debug.h"
 #include "wine/condrv.h"
 
@@ -1145,14 +1146,19 @@ BOOL WINAPI DECLSPEC_HOTPATCH ProcessIdToSessionId( DWORD pid, DWORD *id )
     NTSTATUS status;
 
     if (pid == GetCurrentProcessId())
-    {
         *id = NtCurrentTeb()->Peb->SessionId;
-        return TRUE;
+    else
+    {
+        if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid ))) return FALSE;
+        status = NtQueryInformationProcess( process, ProcessSessionInformation, id, sizeof(*id), NULL );
+        CloseHandle( process );
+        if (!set_ntstatus( status )) return FALSE;
     }
-    if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid ))) return FALSE;
-    status = NtQueryInformationProcess( process, ProcessSessionInformation, id, sizeof(*id), NULL );
-    CloseHandle( process );
-    return set_ntstatus( status );
+    /* Windows 2000 numbers the console session 0 (Vista and later reserve
+     * session 0 for services and give the console 1, as Wine does). Its
+     * Power Options refuses to start in any other session. */
+    if (*id == 1 && win4wine_shell() == WIN4WINE_SHELL_WIN2K) *id = 0;
+    return TRUE;
 }
 
 
