@@ -2314,8 +2314,29 @@ typedef enum _SYSTEM_INFORMATION_CLASS {
     SystemHandleCountInformation = 253,
 #ifdef __WINESRC__
     SystemWineVersionInformation = 1000,
+    SystemWineUnixProcessInformation = 1001, /* win4wine */
 #endif
 } SYSTEM_INFORMATION_CLASS, *PSYSTEM_INFORMATION_CLASS;
+
+/* win4wine: SystemWineUnixProcessInformation. The query gives an array with the
+ * Unix processes that are no Wine processes of this session (nothing without
+ * WIN4WINE_EXTERNAL_SHELL); setting it with one of them ends that process. */
+typedef struct _SYSTEM_WINE_UNIX_PROCESS
+{
+    ULONGLONG StartTime;            /* since boot; with the id, names one process */
+    ULONGLONG KernelTime;           /* 100 ns, as the next */
+    ULONGLONG UserTime;
+    ULONGLONG WorkingSetSize;       /* bytes, as the next */
+    ULONGLONG VirtualSize;
+    ULONG     ProcessId;
+    ULONG     ParentProcessId;
+    ULONG     ThreadCount;
+    ULONG     BasePriority;
+    ULONG     PageFaultCount;
+    ULONG     OwnUser;              /* runs as the current user */
+    WCHAR     UserName[32];
+    WCHAR     ImageName[64];
+} SYSTEM_WINE_UNIX_PROCESS, *PSYSTEM_WINE_UNIX_PROCESS;
 
 typedef struct _SYSTEM_CODEINTEGRITY_INFORMATION
 {
