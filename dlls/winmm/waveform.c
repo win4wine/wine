@@ -3300,6 +3300,8 @@ UINT WINAPI waveOutMessage(HWAVEOUT hWaveOut, UINT uMessage,
         if(!dwParam1 || !dwParam2)
             return MMSYSERR_INVALPARAM;
 
+        /* the first call in a process may come before the devices are listed */
+        InitOnceExecuteOnce(&init_once, WINMM_InitMMDevices, NULL, NULL);
         if(g_outmmdevices_count > 0)
             /* Device 0 is always the default device */
             *(DWORD *)dwParam1 = 0;
@@ -3713,6 +3715,8 @@ UINT WINAPI waveInMessage(HWAVEIN hWaveIn, UINT uMessage,
         if(!dwParam1 || !dwParam2)
             return MMSYSERR_INVALPARAM;
 
+        /* the first call in a process may come before the devices are listed */
+        InitOnceExecuteOnce(&init_once, WINMM_InitMMDevices, NULL, NULL);
         if(g_inmmdevices_count > 0)
             /* Device 0 is always the default device */
             *(DWORD *)dwParam1 = 0;
