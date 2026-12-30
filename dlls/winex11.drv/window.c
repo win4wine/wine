@@ -2447,22 +2447,48 @@ void window_configure_notify( struct x11drv_win_data *data, unsigned long serial
     window_request_desired_state( data );
 }
 
+/* win4wine: whether the window manager has not shown HWND's window yet */
+static BOOL window_awaits_map( HWND hwnd )
+{
+    struct x11drv_win_data *data;
+    BOOL awaits;
+
+    if (!(data = get_win_data( hwnd ))) return FALSE;
+    awaits = data->current_state.wm_state != NormalState;
+    release_win_data( data );
+    return awaits;
+}
+
 void net_active_window_notify( unsigned long serial, Window value, Time time )
 {
     struct x11drv_thread_data *data = x11drv_thread_data();
     Window *desired = &data->desired_state.net_active_window, *pending = &data->pending_state.net_active_window, *current = &data->current_state.net_active_window;
     unsigned long *expect_serial = &data->net_active_window_serial;
-    const char *expected, *received;
+    const char *expected, *received, *reason = NULL;
     HWND current_hwnd, pending_hwnd;
 
     data->foreign_active_window = 0;
     current_hwnd = hwnd_from_window( data->display, value );
     pending_hwnd = hwnd_from_window( data->display, *pending );
 
+    /* win4wine: the window manager activates a window when it maps. When that
+     * window owns the one that is to be active and is not mapped yet (its
+     * request was skipped in set_net_active_window), this is not the answer
+     * to it, however late it comes: the owned window stays the foreground
+     * one. XP's log off dialog, shown over its dimmed screen, closes when it
+     * loses the activation. */
+    if (win4wine_external_shell() && *expect_serial && serial >= *expect_serial && current_hwnd && pending_hwnd &&
+        current_hwnd != pending_hwnd && window_awaits_map( pending_hwnd ))
+    {
+        HWND owner = pending_hwnd;
+        while ((owner = NtUserGetWindowRelative( owner, GW_OWNER )) && owner != current_hwnd) {}
+        if (owner) reason = "the owner's ";
+    }
+
     received = wine_dbg_sprintf( "_NET_ACTIVE_WINDOW %p/%lx serial %lu time %lu", current_hwnd, value, serial, time );
     expected = *expect_serial ? wine_dbg_sprintf( ", expected %p/%lx serial %lu", pending_hwnd, *pending, *expect_serial ) : "";
     if (!handle_state_change( serial, expect_serial, sizeof(value), &value, desired, pending,
-                              current, expected, "", received, NULL ))
+                              current, expected, "", received, reason ))
         return;
 
     NtUserPostMessage( NtUserGetForegroundWindow(), WM_WINE_WINDOW_STATE_CHANGED, 0, 0 );
