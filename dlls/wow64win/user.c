@@ -4800,7 +4800,16 @@ NTSTATUS WINAPI wow64_NtUserSetWindowLongPtr( UINT *args )
     LONG_PTR newval = get_ulong( &args );
     BOOL ansi = get_ulong( &args );
 
-    return NtUserSetWindowLongPtr( hwnd, offset, newval, ansi );
+    /* a 32-bit pointer is 4 bytes of the window's extra bytes: written as 8,
+     * a dialog's procedure (DWLP_DLGPROC, 4) clears its DWLP_USER (8) */
+    switch (offset)
+    {
+    case GWLP_HINSTANCE:
+    case GWLP_WNDPROC:
+        return NtUserSetWindowLongPtr( hwnd, offset, (ULONG)newval, ansi );
+    }
+
+    return NtUserSetWindowLong( hwnd, offset, newval, ansi );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetWindowPlacement( UINT *args )
