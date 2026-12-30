@@ -57,6 +57,7 @@
 #include "winnls.h"
 #include "wine/condrv.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 #include "unix_private.h"
 #include "locale_private.h"
 #include "error.h"
@@ -324,6 +325,17 @@ static void init_unix_codepage(void)
 
 #define STARTS_WITH(var,str) (!strncmp( var, str, sizeof(str) - 1 ))
 
+/* win4wine: DOTNET_ROOT, DOTNET_ROOT_X64 etc. with a Unix path are the Linux .NET's.
+ * Windows' .NET programs look for their runtime only there when it is set. */
+static BOOL is_unix_dotnet_root( const char *var )
+{
+    const char *value;
+
+    if (!STARTS_WITH( var, "DOTNET_ROOT" ) || !win4wine_external_shell()) return FALSE;
+    return (value = strchr( var, '=' )) && value[1] == '/';
+}
+
+
 /***********************************************************************
  *           is_special_env_var
  *
@@ -338,7 +350,8 @@ static BOOL is_special_env_var( const char *var )
             STARTS_WITH( var, "TEMP=" ) ||
             STARTS_WITH( var, "TMP=" ) ||
             STARTS_WITH( var, "TMPDIR=" ) ||
-            STARTS_WITH( var, "XDG_" ));
+            STARTS_WITH( var, "XDG_" ) ||
+            is_unix_dotnet_root( var ));
 }
 
 
