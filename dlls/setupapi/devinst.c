@@ -1858,8 +1858,9 @@ BOOL WINAPI SetupDiGetClassDescriptionExW(const GUID *class, WCHAR *buffer, DWOR
         memset(spec, 0, sizeof(spec));
         if (class) SETUPDI_GuidToString(class, path + wcslen(path));
         if (class && !RegGetValueW(HKEY_LOCAL_MACHINE, path, L"ClassDesc", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
-                                   NULL, spec, &size) &&
-            pSetupLoadIndirectString(spec, text, ARRAY_SIZE(text), &len))
+                                   NULL, spec, &size) && spec[0] &&
+            (spec[0] == '@' ? pSetupLoadIndirectString(spec, text, ARRAY_SIZE(text), &len)
+                            : (len = lstrlenW(lstrcpynW(text, spec, ARRAY_SIZE(text))) + 1) > 1))
         {
             if (required_len) *required_len = len;
             if (!buffer || buffer_len < len)

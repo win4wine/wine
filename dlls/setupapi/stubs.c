@@ -144,6 +144,7 @@ BOOL WINAPI SetupSetSourceListW(DWORD flags, PCWSTR *list, UINT count)
 
 struct class_images
 {
+    HMODULE comctl32; /* that made the image list */
     unsigned int count;
     GUID         classes[1];
 };
@@ -205,8 +206,12 @@ BOOL WINAPI SetupDiDestroyClassImageList(PSP_CLASSIMAGELIST_DATA ClassListImageD
     TRACE("(%p)\n", ClassListImageData);
     if (ClassListImageData && ClassListImageData->Reserved)
     {
-        ImageList_Destroy( ClassListImageData->ImageList );
-        free( (void *)ClassListImageData->Reserved );
+        struct class_images *images = (struct class_images *)ClassListImageData->Reserved;
+        BOOL (WINAPI *destroy)(HIMAGELIST) = (void *)GetProcAddress( images->comctl32, "ImageList_Destroy" );
+
+        destroy( ClassListImageData->ImageList );
+        FreeLibrary( images->comctl32 );
+        free( images );
         ClassListImageData->Reserved = 0;
     }
     return TRUE;
@@ -215,10 +220,14 @@ BOOL WINAPI SetupDiDestroyClassImageList(PSP_CLASSIMAGELIST_DATA ClassListImageD
 /***********************************************************************
  *      SetupDiGetClassImageList (SETUPAPI.@)
  *
- * The image list's first image is that of an unknown class.
+ * The image list's first image is that of an unknown class.  It is made with
+ * Windows 7's comctl32 if the program has it (win4wine), which its Device
+ * Manager's tree is of: that one does not take an image list of Wine's.
  */
 BOOL WINAPI SetupDiGetClassImageList(PSP_CLASSIMAGELIST_DATA ClassImageListData)
 {
+    HIMAGELIST (WINAPI *create)(INT, INT, UINT, INT, INT);
+    INT (WINAPI *replace_icon)(HIMAGELIST, INT, HICON);
     struct class_images *images;
     WCHAR name[40];
     DWORD i, subkeys = 0;
@@ -240,11 +249,20 @@ BOOL WINAPI SetupDiGetClassImageList(PSP_CLASSIMAGELIST_DATA ClassImageListData)
         SetLastError( ERROR_NOT_ENOUGH_MEMORY );
         return FALSE;
     }
-    ClassImageListData->ImageList = ImageList_Create( GetSystemMetrics( SM_CXSMICON ), GetSystemMetrics( SM_CYSMICON ),
-                                                      ILC_COLOR32 | ILC_MASK, subkeys + 1, 8 );
+    if (!GetModuleHandleExW( 0, L"C:\\w7\\comctl32.dll", &images->comctl32 ) &&
+        !(images->comctl32 = LoadLibraryW( L"comctl32.dll" )))
+    {
+        free( images );
+        RegCloseKey( key );
+        return FALSE;
+    }
+    create = (void *)GetProcAddress( images->comctl32, "ImageList_Create" );
+    replace_icon = (void *)GetProcAddress( images->comctl32, "ImageList_ReplaceIcon" );
+    ClassImageListData->ImageList = create( GetSystemMetrics( SM_CXSMICON ), GetSystemMetrics( SM_CYSMICON ),
+                                            ILC_COLOR32 | ILC_MASK, subkeys + 1, 8 );
     icon = LoadImageW( NULL, (const WCHAR *)IDI_APPLICATION, IMAGE_ICON, GetSystemMetrics( SM_CXSMICON ),
                        GetSystemMetrics( SM_CYSMICON ), LR_SHARED );
-    ImageList_AddIcon( ClassImageListData->ImageList, icon );
+    replace_icon( ClassImageListData->ImageList, -1, icon );
     for (i = 0; i < subkeys && !RegEnumKeyW( key, i, name, ARRAY_SIZE(name) ); i++)
     {
         UNICODE_STRING str;
@@ -252,7 +270,7 @@ BOOL WINAPI SetupDiGetClassImageList(PSP_CLASSIMAGELIST_DATA ClassImageListData)
         RtlInitUnicodeString( &str, name );
         if (RtlGUIDFromString( &str, &guid )) continue;
         if (!(icon = load_class_icon( &guid, GetSystemMetrics( SM_CXSMICON ) ))) continue;
-        if (ImageList_AddIcon( ClassImageListData->ImageList, icon ) != -1) images->classes[images->count++] = guid;
+        if (replace_icon( ClassImageListData->ImageList, -1, icon ) != -1) images->classes[images->count++] = guid;
         DestroyIcon( icon );
     }
     RegCloseKey( key );
