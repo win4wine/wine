@@ -1392,6 +1392,7 @@ enable_netapi32
 enable_netcfgx
 enable_netman
 enable_netio_sys
+enable_netjoin
 enable_netprofm
 enable_netutils
 enable_newdev
@@ -22656,6 +22657,7 @@ wine_fn_config_makefile dlls/netcfgx enable_netcfgx
 wine_fn_config_makefile dlls/netman enable_netman
 wine_fn_config_makefile dlls/netcfgx/tests enable_tests
 wine_fn_config_makefile dlls/netio.sys enable_netio_sys
+wine_fn_config_makefile dlls/netjoin enable_netjoin
 wine_fn_config_makefile dlls/netprofm enable_netprofm
 wine_fn_config_makefile dlls/netprofm/tests enable_tests
 wine_fn_config_makefile dlls/netutils enable_netutils
