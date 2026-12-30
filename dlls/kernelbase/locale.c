@@ -5715,6 +5715,31 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetCPInfo( UINT codepage, CPINFO *cpinfo )
 }
 
 
+/* The names as Windows writes them, "932   (ANSI/OEM - Japanese Shift-JIS)";
+ * in Japanese for the code pages that the console's property sheet shows there */
+static void win4wine_codepage_name( UINT cp, const WCHAR *name, WCHAR *buffer, size_t size )
+{
+    static const WCHAR *kinds[] = { L"ANSI/OEM ", L"ANSI ", L"OEM " };
+    unsigned int i, len;
+
+    if (PRIMARYLANGID( GetUserDefaultUILanguage() ) == LANG_JAPANESE)
+    {
+        if (cp == 437) name = L"OEM \x7c73\x56fd";
+        else if (cp == 932) name = L"ANSI/OEM \x65e5\x672c\x8a9e Shift-JIS";
+        else if (cp == 1252) name = L"ANSI \x30e9\x30c6\x30f3 I";
+    }
+    for (i = 0; i < ARRAY_SIZE(kinds); i++)
+    {
+        len = wcslen( kinds[i] );
+        if (wcsncmp( name, kinds[i], len )) continue;
+        swprintf( buffer, size, L"%-5u (%.*s - %s)", cp, len - 1, name, name + len );
+        return;
+    }
+    if (cp == CP_UTF7 || cp == CP_UTF8) wcscpy( buffer, name );
+    else swprintf( buffer, size, L"%-5u (%s)", cp, name );
+}
+
+
 /***********************************************************************
  *	GetCPInfoExW   (kernelbase.@)
  */
@@ -5744,7 +5769,10 @@ BOOL WINAPI GetCPInfoExW( UINT codepage, DWORD flags, CPINFOEXW *cpinfo )
         else if (codepage_names[pos].cp > cpinfo->CodePage) max = pos - 1;
         else
         {
-            wcscpy( cpinfo->CodePageName, codepage_names[pos].name );
+            if (win4wine_external_shell())
+                win4wine_codepage_name( cpinfo->CodePage, codepage_names[pos].name, cpinfo->CodePageName,
+                                        ARRAY_SIZE(cpinfo->CodePageName) );
+            else wcscpy( cpinfo->CodePageName, codepage_names[pos].name );
             break;
         }
     }
