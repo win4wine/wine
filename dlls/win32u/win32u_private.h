@@ -181,6 +181,7 @@ extern LONG get_char_dimensions( HDC hdc, TEXTMETRICW *metric, int *height );
 extern HBITMAP get_display_bitmap(void);
 extern void reload_desk_wallpaper( HWND hwnd );
 extern void reload_nc_metrics( HWND hwnd );
+extern void reload_sys_colors(void);
 extern INT get_display_depth( UNICODE_STRING *name );
 extern RECT get_display_rect( const WCHAR *display );
 extern UINT get_win_monitor_dpi( HWND hwnd );
