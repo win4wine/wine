@@ -2107,6 +2107,17 @@ static BOOL has_bitmap_strike( struct gdi_font *font )
  */
 static UINT freetype_get_aa_flags( struct gdi_font *font, UINT aa_flags, BOOL antialias_fakes )
 {
+    /* Windows 7 never smooths Marlett, not in ClearType text either and with
+       every quality; a copy of the same file under another name gets ClearType
+       (marlct.exe and ctfont.exe on the reference Windows 7 SP1 machine). The
+       shell draws the Windows Classic Start menu's arrows with it. */
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7)
+    {
+        FT_Face ft_face = get_ft_face( font );
+
+        if (ft_face->family_name && !strcmp( ft_face->family_name, "Marlett" )) return GGO_BITMAP;
+    }
+
     /* fixup the antialiasing flags for that font */
     switch (aa_flags)
     {
