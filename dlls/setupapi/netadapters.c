@@ -540,10 +540,15 @@ static void connection_name( HKEY network, const struct adapter *adapter, WCHAR 
     HKEY key;
 
     if (win7) lstrcpyW( base, adapter->wireless ? L"Wireless Network Connection" : L"Local Area Connection" );
+    /* Windows 2000's netshell.dll has its "Local Area Connection" as string
+     * 16022, and no name of its own for a wireless one. */
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN2K) lstrcpyW( base, L"Local Area Connection" );
     if ((module = LoadLibraryExW( win7 ? L"netshell.dll" : L"netcfgx.dll", NULL, LOAD_LIBRARY_AS_DATAFILE )))
     {
-        if (LoadStringW( module, win7 ? (adapter->wireless ? 1813 : 1811) : 8000, text, ARRAY_SIZE(text) ))
-            lstrcpyW( base, text );
+        UINT id = win7 ? (adapter->wireless ? 1813 : 1811) : 8000;
+
+        if (win4wine_shell() == WIN4WINE_SHELL_WIN2K) id = 16022;
+        if (LoadStringW( module, id, text, ARRAY_SIZE(text) )) lstrcpyW( base, text );
         FreeLibrary( module );
     }
     if (!win7)
