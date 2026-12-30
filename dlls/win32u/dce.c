@@ -1901,6 +1901,21 @@ void move_window_bits_surface( HWND hwnd, const RECT *window_rect, struct window
 }
 
 
+/* win4wine: whether the thread's caret is in a window (or it is for the server
+ * to say), without a request to the server: few painted windows have it. */
+static BOOL has_caret( HWND hwnd )
+{
+    struct object_lock lock = OBJECT_LOCK_INIT;
+    const input_shm_t *input_shm;
+    user_handle_t caret = 0;
+    UINT status;
+
+    if (!hwnd) return TRUE;
+    while ((status = get_shared_input( GetCurrentThreadId(), &lock, &input_shm )) == STATUS_PENDING)
+        caret = input_shm->caret;
+    return status || LOWORD( caret ) == LOWORD( HandleToUlong( hwnd ));
+}
+
 /***********************************************************************
  *           NtUserBeginPaint (win32u.@)
  */
@@ -1912,7 +1927,7 @@ HDC WINAPI NtUserBeginPaint( HWND hwnd, PAINTSTRUCT *ps )
     RECT rect;
     UINT flags = UPDATE_NONCLIENT | UPDATE_ERASE | UPDATE_PAINT | UPDATE_INTERNALPAINT | UPDATE_NOCHILDREN;
 
-    NtUserHideCaret( hwnd );
+    if (has_caret( hwnd )) NtUserHideCaret( hwnd );
 
     if (!(hrgn = send_ncpaint( hwnd, NULL, &flags ))) return 0;
 
@@ -1936,7 +1951,7 @@ HDC WINAPI NtUserBeginPaint( HWND hwnd, PAINTSTRUCT *ps )
  */
 BOOL WINAPI NtUserEndPaint( HWND hwnd, const PAINTSTRUCT *ps )
 {
-    NtUserShowCaret( hwnd );
+    if (has_caret( hwnd )) NtUserShowCaret( hwnd );
     flush_window_surfaces( FALSE );
     if (!ps) return FALSE;
     release_dc( hwnd, ps->hdc, TRUE );
