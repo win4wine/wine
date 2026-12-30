@@ -751,8 +751,11 @@ static HWND win7_stub_window(const struct applet_info *info)
     wc.hCursor = LoadCursorW(NULL, (LPWSTR)IDC_ARROW);
     wc.lpszClassName = class_name;
     RegisterClassExW(&wc);
+    /* At the next default position, which the applet's dialog takes (Windows 7:
+     * three applets opened one after another at (117,75), (156,100), (195,125),
+     * the dialogs too). */
     stub = CreateWindowExW(0, class_name, info->name, WS_OVERLAPPED | WS_CAPTION | WS_CLIPSIBLINGS,
-                           0, 0, 0, 0, NULL, NULL, shell32_hInstance, NULL);
+                           CW_USEDEFAULT, CW_USEDEFAULT, 0, 0, NULL, NULL, shell32_hInstance, NULL);
     if (small_icon && (dialog = CreateWindowExW(0, (LPCWSTR)WC_DIALOG, NULL, WS_POPUP, 0, 0, 0, 0,
                                            NULL, NULL, shell32_hInstance, NULL)))
     {

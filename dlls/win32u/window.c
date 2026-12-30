@@ -6518,18 +6518,24 @@ static BOOL is_default_coord( int x )
  * XP at 96 DPI: Luna and classic both step 22px right; down by
  * SM_CYSIZE + SM_CYFRAME (29px Luna, 22px classic); the next slot wraps to
  * the first one once it passes a quarter of the work area. The slot is shared
- * through the desktop window, as XP keeps one sequence per desktop. */
+ * through the desktop window, as XP keeps one sequence per desktop.
+ * Windows 7 (Basic, 96 DPI, 1280x770 work area) steps 39px right and 25px
+ * down; past a quarter of the work area its sequence starts again at 0, which
+ * takes the first slot's position, so that position comes twice: (273,175),
+ * (39,25), (39,25), (78,50). */
 static void external_cascade_position( const RECT *work, int *x, int *y )
 {
     static const WCHAR prop[] = {'_','_','w','i','n','4','w','i','n','e','_','c','a','s','c','a','d','e',0};
     HWND desktop = get_desktop_window();
-    int step_x = muldiv( 22, get_system_dpi(), 96 );
-    int step_y = get_system_metrics( SM_CYSIZE ) + get_system_metrics( SM_CYFRAME );
+    BOOL win7 = win4wine_shell() == WIN4WINE_SHELL_WIN7;
+    int step_x = muldiv( win7 ? 39 : 22, get_system_dpi(), 96 );
+    int step_y = win7 ? muldiv( 25, get_system_dpi(), 96 ) : get_system_metrics( SM_CYSIZE ) + get_system_metrics( SM_CYFRAME );
     int slot = HandleToUlong( NtUserGetProp( desktop, prop )) + 1;
 
     if (slot * step_x > (work->right - work->left) / 4 || slot * step_y > (work->bottom - work->top) / 4)
-        slot = 1;
+        slot = win7 ? 0 : 1;
     NtUserSetProp( desktop, prop, ULongToHandle( slot ));
+    if (!slot) slot = 1;
     *x = work->left + slot * step_x;
     *y = work->top + slot * step_y;
 }
@@ -6578,9 +6584,11 @@ static void fix_cs_coordinates( CREATESTRUCTW *cs, INT *sw )
             else if (win4wine_external_shell())
             {
                 /* XP: three quarters of the work area, independent of the
-                 * cascade slot, and 23px (96 DPI) shorter in both themes. */
+                 * cascade slot, and 23px (96 DPI) shorter in both themes;
+                 * Windows 7 Basic 20px shorter (960x557 of 1280x770). */
                 cs->cx = (mon_info.rcWork.right - mon_info.rcWork.left) * 3 / 4;
-                cs->cy = (mon_info.rcWork.bottom - mon_info.rcWork.top) * 3 / 4 - muldiv( 23, get_system_dpi(), 96 );
+                cs->cy = (mon_info.rcWork.bottom - mon_info.rcWork.top) * 3 / 4 -
+                         muldiv( win4wine_shell() == WIN4WINE_SHELL_WIN7 ? 20 : 23, get_system_dpi(), 96 );
             }
             else
             {
