@@ -929,12 +929,41 @@ static GpStatus alpha_blend_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
     return alpha_blend_pixels_hrgn(graphics, dst_x, dst_y, src, src_width, src_height, src_stride, NULL, fmt);
 }
 
-static ARGB blend_colors(ARGB start, ARGB end, REAL position)
+/* (INT)floorf(x) for the per-pixel loops, with a truncation only.
+ *
+ * On i386 the compiler expands floorf() and ceilf() inline, each with its own
+ * x87 control word (round down, round up), and the conversion to an integer
+ * with a third (truncate). Sampling one pixel with bilinear filtering loaded
+ * the control word about 30 times with four different values, which took most
+ * of the time of a scaled DrawImage in 32-bit programs. A truncation and a
+ * comparison give the same integer. */
+static inline INT floor_to_int(REAL x)
+{
+    INT i = (INT)x;
+
+    if (i == INT_MIN) return (INT)floorf(x); /* out of range, or exactly this */
+    if (i > x) i--;
+    return i;
+}
+
+/* Not inline: on i386 the callers round the position to a float by passing it. */
+static DECLSPEC_NOINLINE ARGB blend_colors(ARGB start, ARGB end, REAL position)
 {
     INT start_a, end_a, final_a;
     INT pos;
 
-    pos = gdip_round(position * 0xff);
+    pos = floor_to_int(position * 0xff + 0.5); /* gdip_round() */
+
+    if ((start & end) >= 0xff000000 && !(pos & ~0xff))
+    {
+        /* Both opaque: start_a + end_a below is 255 * 255, so the result is
+         * opaque and the channels divide by a constant. */
+        UINT rev = pos ^ 0xff;
+        return 0xff000000 |
+            ((((start >> 16) & 0xff) * rev + ((end >> 16) & 0xff) * pos) / 0xff) << 16 |
+            ((((start >> 8) & 0xff) * rev + ((end >> 8) & 0xff) * pos) / 0xff) << 8 |
+            (((start & 0xff) * rev + (end & 0xff) * pos) / 0xff);
+    }
 
     start_a = ((start >> 24) & 0xff) * (pos ^ 0xff);
     end_a = ((end >> 24) & 0xff) * pos;
@@ -1340,6 +1369,21 @@ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT wi
     return ((DWORD*)(bits))[(x - src_rect->X) + (y - src_rect->Y) * src_rect->Width];
 }
 
+/* floorf(x) and its value as an integer, see floor_to_int() */
+static inline INT floor_coord(REAL x, REAL *floor_x)
+{
+    INT i = (INT)x;
+
+    if (i == INT_MIN) /* out of range, or exactly this */
+    {
+        *floor_x = floorf(x);
+        return (INT)*floor_x;
+    }
+    if (i > x) i--;
+    *floor_x = i;
+    return i;
+}
+
 static ARGB resample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT width,
     UINT height, GpPointF *point, GDIPCONST GpImageAttributes *attributes,
     InterpolationMode interpolation, PixelOffsetMode offset_mode)
@@ -1360,12 +1404,10 @@ static ARGB resample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT 
         ARGB top, bottom;
         float x_offset;
 
-        leftxf = floorf(point->X);
-        leftx = (INT)leftxf;
-        rightx = (INT)ceilf(point->X);
-        topyf = floorf(point->Y);
-        topy = (INT)topyf;
-        bottomy = (INT)ceilf(point->Y);
+        leftx = floor_coord(point->X, &leftxf);
+        rightx = leftx + (point->X > leftxf);
+        topy = floor_coord(point->Y, &topyf);
+        bottomy = topy + (point->Y > topyf);
 
         if (leftx == rightx && topy == bottomy)
             return sample_bitmap_pixel(src_rect, bits, width, height,
@@ -1403,7 +1445,7 @@ static ARGB resample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT 
             break;
         }
         return sample_bitmap_pixel(src_rect, bits, width, height,
-            floorf(point->X + pixel_offset), floorf(point->Y + pixel_offset), attributes);
+            floor_to_int(point->X + pixel_offset), floor_to_int(point->Y + pixel_offset), attributes);
     }
 
     }
