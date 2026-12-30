@@ -30,6 +30,7 @@
 #include "wine/debug.h"
 #include "ntdll_misc.h"
 #include "ddk/wdm.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(ver);
 
@@ -363,6 +364,11 @@ static BOOL get_nt_registry_version( RTL_OSVERSIONINFOEXW *version )
         }
 
         /* FIXME: get wSuiteMask */
+        /* win4wine: Windows 7 (SP1, Professional) reports Single User
+         * Terminal Services; its shlwapi's IsOS(OS_FASTUSERSWITCHING), which
+         * the Start menu's Switch User needs, is FALSE without it. */
+        if (version->wProductType == VER_NT_WORKSTATION && win4wine_shell() == WIN4WINE_SHELL_WIN7)
+            version->wSuiteMask = VER_SUITE_SINGLEUSERTS;
     }
 
     NtClose( hkey );

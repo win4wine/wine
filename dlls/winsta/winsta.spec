@@ -25,7 +25,7 @@
 @ stub WinStationConnectA
 @ stub WinStationConnectCallback
 @ stub WinStationConnectW
-@ stub WinStationDisconnect
+@ stdcall WinStationDisconnect(long long long)
 @ stub WinStationEnumerateA
 @ stub WinStationEnumerateLicenses
 @ stub WinStationEnumerateProcesses

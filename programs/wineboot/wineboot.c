@@ -82,6 +82,7 @@
 #include <newdev.h>
 #include "wine/win4wine.h"
 #include "resource.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(wineboot);
 
@@ -371,6 +372,12 @@ static void create_user_shared_data(void)
     data->NtMajorVersion              = version.dwMajorVersion;
     data->NtMinorVersion              = version.dwMinorVersion;
     data->SuiteMask                   = version.wSuiteMask;
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7 && (version.wSuiteMask & VER_SUITE_SINGLEUSERTS))
+    {
+        /* Windows 7 SP1 Professional: SuiteMask 0x110 (GetVersionEx 0x100), console session 1 */
+        data->SuiteMask |= VER_SUITE_TERMINAL;
+        data->ActiveConsoleId = 1;
+    }
     wcscpy( data->NtSystemRoot, L"C:\\windows" );
 
     UnmapViewOfFile( data );

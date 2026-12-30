@@ -24,6 +24,7 @@
 #include "winternl.h"
 #include "wine/debug.h"
 #include "winsta.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(winsta);
 
@@ -128,4 +129,40 @@ BOOLEAN WINAPI WinStationIsSessionRemoteable( HANDLE server, ULONG logon_id, BOO
     TRACE( "%p %lu %p\n", server, logon_id, remoteable );
     if (remoteable) *remoteable = FALSE;
     return TRUE;
+}
+
+/* win4wine: in an external shell's session, disconnecting the console session
+ * (Windows 7's Start menu "Switch User") locks the screen and shows the display
+ * manager's logon screen: the session's supervisor reads the request (as
+ * LockWorkStation's, patch user32-lock-work-station-request) and the lock screen switches to the logon
+ * screen. As on Windows, it returns without waiting. */
+static BOOL request_switch_user(void)
+{
+    WCHAR path[MAX_PATH];
+    HANDLE file;
+    DWORD written;
+    BOOL ret;
+
+    if (!win4wine_external_shell() || GetEnvironmentVariableW( L"WIN4WINE_LOCK_REQUEST", path, MAX_PATH ) - 1 >= MAX_PATH - 1)
+        return FALSE;
+    file = CreateFileW( path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        ERR( "cannot record the request in %s\n", debugstr_w(path) );
+        return FALSE;
+    }
+    ret = WriteFile( file, "switch\n", 7, &written, NULL );
+    CloseHandle( file );
+    return ret;
+}
+
+BOOLEAN WINAPI WinStationDisconnect( HANDLE server, ULONG logon_id, BOOLEAN wait )
+{
+    TRACE( "%p %lu %d\n", server, logon_id, wait );
+    if (!server && logon_id == LOGONID_CURRENT
+        && request_switch_user())
+        return TRUE;
+    FIXME( "%p %lu %d: not supported\n", server, logon_id, wait );
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
 }
