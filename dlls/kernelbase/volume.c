@@ -607,13 +607,21 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetLogicalDrives(void)
     status = NtOpenDirectoryObject( &handle, FILE_LIST_DIRECTORY, &attr );
     if (!status)
     {
-        char data[1024];
-        DIRECTORY_BASIC_INFORMATION *info = (DIRECTORY_BASIC_INFORMATION *)data;
-        ULONG ctx = 0, len;
+        char data[8192];
+        DIRECTORY_BASIC_INFORMATION *info;
+        ULONG ctx = 0, len, start;
 
-        while (!NtQueryDirectoryObject( handle, info, sizeof(data), 1, 0, &ctx, &len ))
-            if(info->ObjectName.Length == 2*sizeof(WCHAR) && info->ObjectName.Buffer[1] == ':')
-                bitmask |= 1 << (info->ObjectName.Buffer[0] - 'A');
+        do
+        {
+            start = ctx;
+            status = NtQueryDirectoryObject( handle, (DIRECTORY_BASIC_INFORMATION *)data, sizeof(data),
+                                             FALSE, FALSE, &ctx, &len );
+            if (!NT_SUCCESS( status )) break;
+            for (info = (DIRECTORY_BASIC_INFORMATION *)data; info->ObjectName.Buffer; info++)
+                if (info->ObjectName.Length == 2*sizeof(WCHAR) && info->ObjectName.Buffer[1] == ':')
+                    bitmask |= 1 << (info->ObjectName.Buffer[0] - 'A');
+        }
+        while (status == STATUS_MORE_ENTRIES && ctx != start);
 
         NtClose( handle );
     }
