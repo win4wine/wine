@@ -194,6 +194,15 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, LPVOID *ppvOut)
         if (IsEqualCLSID(ClassesTable[i].clsid, clsid)) {
             return ClassFactory_Constructor(ClassesTable[i].ctor, ppvOut);
         }
+    if (IsEqualCLSID(clsid, &CLSID_AutoComplete))
+    {
+        /* Windows XP has it here, Wine in shell32. */
+        HRESULT (WINAPI *get_class_object)(REFCLSID, REFIID, LPVOID *);
+        HMODULE shell32 = LoadLibraryW(L"shell32.dll");
+
+        if ((get_class_object = (void *)GetProcAddress(shell32, "DllGetClassObject")))
+            return get_class_object(clsid, iid, ppvOut);
+    }
     FIXME("CLSID %s not supported\n", debugstr_guid(clsid));
     return CLASS_E_CLASSNOTAVAILABLE;
 }
