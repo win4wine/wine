@@ -463,6 +463,9 @@ static BOOL UXTHEME_StretchBlt(HDC hdcDst, int nXOriginDst, int nYOriginDst, int
  * button shows, where GDI's colour-keyed stretch keeps rows 1, 3 and 5. */
 static int xp_stretch_source(int d, int src, int dst)
 {
+    /* a 64-bit division takes a function call in 32-bit code */
+    if ((unsigned int)d < 0x4000 && (unsigned int)src < 0x4000 && (unsigned int)dst < 0x4000)
+        return (int)(((2u * d + 1) * src + 2u * dst - 1) / (2u * dst)) - 1;
     return (int)(((2LL * d + 1) * src + 2LL * dst - 1) / (2LL * dst)) - 1;
 }
 
@@ -474,6 +477,8 @@ static int xp_stretch_source(int d, int src, int dst)
 static int xp_stretch_column(int d, int src, int dst)
 {
     if (win4wine_shell() != WIN4WINE_SHELL_XP) return xp_stretch_source(d, src, dst);
+    if ((unsigned int)d < 0x4000 && (unsigned int)src < 0x4000 && (unsigned int)dst < 0x4000)
+        return (2u * d + 1) * src / (2u * dst);
     return (int)(((2LL * d + 1) * src) / (2LL * dst));
 }
 
@@ -1152,6 +1157,30 @@ struct piece
     BOOL tile;
 };
 
+/* Copy the given columns of a line of the image. Most pieces are copied as they
+ * are or stretch a few columns over many pixels. */
+static void copy_columns(DWORD *row, const DWORD *line, const int *columns, int count)
+{
+    int i = 0, end;
+
+    while (i < count)
+    {
+        int column = columns[i];
+        DWORD pixel = line[column];
+
+        end = i + 1;
+        if (end < count && columns[end] == column + 1)
+        {
+            while (end < count && columns[end] == column + end - i) end++;
+            memcpy(row + i, line + column, (end - i) * sizeof(*row));
+            i = end;
+            continue;
+        }
+        row[i++] = pixel;
+        while (i < count && columns[i] == column) row[i++] = pixel;
+    }
+}
+
 /* The pieces' pixels put together in one bitmap and drawn at once, instead of
  * two to four blits for each of the nine. The pixels are those of
  * UXTHEME_SizedBlt and xp_stretch. */
@@ -1189,6 +1218,7 @@ static BOOL draw_pieces(HDC hdc, const RECT *rect, const struct piece *pieces, u
     for (n = 0; n < count; n++)
     {
         const struct piece *p = &pieces[n];
+        const DWORD *last_line = NULL, *last_row = NULL;
 
         SetRect(&r, p->x, p->y, p->x + p->width, p->y + p->height);
         if (!IntersectRect(&r, &r, &box)) continue;
@@ -1204,7 +1234,11 @@ static BOOL draw_pieces(HDC hdc, const RECT *rect, const struct piece *pieces, u
             const DWORD *line = (const DWORD *)((const BYTE *)dib->dsBm.bmBits + dib->dsBm.bmWidthBytes *
                                                 (dib->dsBmih.biHeight > 0 ? dib->dsBm.bmHeight - 1 - y : y));
             DWORD *row = part->bits + (j - box.top) * part->width + r.left - box.left;
-            for (i = 0; i < r.right - r.left; i++) row[i] = line[columns[i]];
+
+            if (line == last_line) memcpy(row, last_row, (r.right - r.left) * sizeof(*row));
+            else copy_columns(row, line, columns, r.right - r.left);
+            last_line = line;
+            last_row = row;
         }
     }
 
