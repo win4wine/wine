@@ -296,14 +296,57 @@ DWORD WINAPI GetAppCompatFlags2( HTASK hTask )
 
 /***********************************************************************
  *           AlignRects   (USER32.@)
+ *
+ * Arranges monitor rectangles, as the display settings do before applying
+ * them. Measured on Windows 7: it always succeeds; the primary rectangle
+ * moves to the origin and the others with it; without flag 1 the others'
+ * positions snap to an 8-pixel grid, and without flag 2 a rectangle that
+ * overlaps or does not touch the primary is moved against its nearest side.
  */
-BOOL WINAPI AlignRects(LPRECT rect, DWORD b, DWORD c, DWORD d)
+BOOL WINAPI AlignRects( RECT *rects, DWORD count, DWORD primary, DWORD flags )
 {
-    FIXME("(%p, %ld, %ld, %ld): stub\n", rect, b, c, d);
-    if (rect)
-        FIXME("rect: %s\n", wine_dbgstr_rect(rect));
-    /* Calls OffsetRect */
-    return FALSE;
+    RECT *main;
+    DWORD i;
+
+    TRACE( "%p, %lu, %lu, %#lx\n", rects, count, primary, flags );
+
+    if (!rects || !count || primary >= count) return TRUE;
+
+    main = &rects[primary];
+    for (i = 0; i < count; i++)
+        if (i != primary) OffsetRect( &rects[i], -main->left, -main->top );
+    OffsetRect( main, -main->left, -main->top );
+
+    for (i = 0; i < count; i++)
+    {
+        RECT *r = &rects[i], inter;
+        BOOL touches;
+
+        if (i == primary) continue;
+        if (!(flags & 1))
+            OffsetRect( r, (r->left & ~7) - r->left, (r->top & ~7) - r->top );
+        if (flags & 2) continue;
+
+        touches = !IntersectRect( &inter, r, main ) &&
+                  ((r->left == main->right || r->right == main->left) ?
+                   r->top < main->bottom && r->bottom > main->top :
+                   (r->top == main->bottom || r->bottom == main->top) &&
+                   r->left < main->right && r->right > main->left);
+        if (touches) continue;
+
+        /* the side the rectangle's centre is furthest out of */
+        {
+            int cx = (r->left + r->right) / 2, cy = (r->top + r->bottom) / 2;
+            int out_x = cx < main->left ? main->left - cx : cx > main->right ? cx - main->right : 0;
+            int out_y = cy < main->top ? main->top - cy : cy > main->bottom ? cy - main->bottom : 0;
+
+            if (out_x >= out_y)
+                OffsetRect( r, cx < main->left ? main->left - r->right : main->right - r->left, 0 );
+            else
+                OffsetRect( r, 0, cy < main->top ? main->top - r->bottom : main->bottom - r->top );
+        }
+    }
+    return TRUE;
 }
 
 
