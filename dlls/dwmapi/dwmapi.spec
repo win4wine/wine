@@ -1,7 +1,8 @@
 100 stub DwmpDxGetWindowSharedSurface
 101 stub DwmpDxUpdateWindowSharedSurface
 102 stdcall DwmEnableComposition(long)
-103 stub -noname DwmpRestartComposition
+103 stdcall -noname -arch=win64 DwmpRestartComposition()
+103 stub -noname -arch=win32 DwmpRestartComposition
 104 stub -noname DwmpSetColorizationColor
 105 stub -noname DwmpStartOrStopFlip3D
 106 stdcall -noname DwmpIsCompositionCapable(ptr ptr)
@@ -16,7 +17,8 @@
 115 stub -noname DwmpStartupViaUserInit
 118 stub -noname DwmpGetAssessment
 119 stub -noname DwmpGetAssessmentUsage
-120 stub -noname DwmpSetAssessmentUsage
+120 stdcall -noname -arch=win64 DwmpSetAssessmentUsage()
+120 stub -noname -arch=win32 DwmpSetAssessmentUsage
 121 stub -noname DwmpIsSessionDWM
 124 stdcall -noname -arch=win64 DwmpRegisterThumbnail()
 124 stub -noname -arch=win32 DwmpRegisterThumbnail

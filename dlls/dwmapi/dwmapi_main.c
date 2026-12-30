@@ -440,6 +440,27 @@ HRESULT WINAPI DwmpActivateLivePreview(void)
 }
 
 /**********************************************************************
+ *           DwmpRestartComposition         (DWMAPI.103)
+ *           DwmpSetAssessmentUsage         (DWMAPI.120)
+ *
+ * Windows 7's Personalization (themeui.dll) calls them when it applies a
+ * theme. There is no desktop window manager to restart or tell anything;
+ * their arguments have no public description and are not read (see
+ * DwmpActivateLivePreview).
+ */
+HRESULT WINAPI DwmpRestartComposition(void)
+{
+    TRACE( "\n" );
+    return S_OK;
+}
+
+HRESULT WINAPI DwmpSetAssessmentUsage(void)
+{
+    TRACE( "\n" );
+    return S_OK;
+}
+
+/**********************************************************************
  *           DwmpRegisterThumbnail         (DWMAPI.124)
  *
  * Windows 7's taskbar calls it for the thumbnail of a window when a button
