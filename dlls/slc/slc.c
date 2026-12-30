@@ -60,3 +60,54 @@ HRESULT WINAPI SLGetWindowsInformationDWORD(LPCWSTR lpszValueName, LPDWORD pdwVa
 
     return status ? E_FAIL : S_OK;
 }
+
+HRESULT WINAPI SLGetSLIDList(HSLC handle, SLIDTYPE query_type, const SLID *query, SLIDTYPE return_type,
+                             UINT *count, SLID **ids)
+{
+    FIXME("(%p %u %s %u %p %p) stub\n", handle, query_type, debugstr_guid(query), return_type, count, ids );
+
+    if (!count || !ids)
+        return E_INVALIDARG;
+    *count = 0;
+    *ids = NULL;
+    return SL_E_RIGHT_NOT_GRANTED;
+}
+
+HRESULT WINAPI SLGetPKeyInformation(HSLC handle, const SLID *pkey, LPCWSTR name, SLDATATYPE *type,
+                                    UINT *size, PBYTE *value)
+{
+    FIXME("(%p %s %s %p %p %p) stub\n", handle, debugstr_guid(pkey), debugstr_w(name), type, size, value );
+
+    return SL_E_RIGHT_NOT_GRANTED;
+}
+
+HRESULT WINAPI SLGetProductSkuInformation(HSLC handle, const SLID *sku, LPCWSTR name, SLDATATYPE *type,
+                                          UINT *size, PBYTE *value)
+{
+    FIXME("(%p %s %s %p %p %p) stub\n", handle, debugstr_guid(sku), debugstr_w(name), type, size, value );
+
+    return SL_E_RIGHT_NOT_GRANTED;
+}
+
+HRESULT WINAPI SLIsWindowsGenuineLocal(const SLID *app, SL_GENUINE_STATE *state, SL_NONGENUINE_UI_OPTIONS *options)
+{
+    FIXME("(%s %p %p) stub\n", debugstr_guid(app), state, options );
+
+    if (!app || !state)
+        return E_INVALIDARG;
+    return SL_E_RIGHT_NOT_GRANTED;
+}
+
+HRESULT WINAPI SLRegisterEvent(HSLC handle, LPCWSTR name, const SLID *app, HANDLE event)
+{
+    FIXME("(%p %s %s %p) stub\n", handle, debugstr_w(name), debugstr_guid(app), event );
+
+    return S_OK;
+}
+
+HRESULT WINAPI SLUnregisterEvent(HSLC handle, LPCWSTR name, const SLID *app, HANDLE event)
+{
+    FIXME("(%p %s %s %p) stub\n", handle, debugstr_w(name), debugstr_guid(app), event );
+
+    return S_OK;
+}
