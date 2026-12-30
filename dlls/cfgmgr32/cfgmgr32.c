@@ -2141,6 +2141,40 @@ CONFIGRET WINAPI CM_Get_DevNode_Property_Keys( DEVINST node, DEVPROPKEY *keys, U
     return CM_Get_DevNode_Property_Keys_Ex( node, keys, count, flags, NULL );
 }
 
+static LSTATUS find_present_interface( HKEY hkey, const void *object, const WCHAR *path, UINT path_len, void *context )
+{
+    const struct device_interface *iface = object;
+    DEVPROP_BOOLEAN *present = context;
+
+    if (!hkey) return ERROR_SUCCESS;
+    /* any interface at all: absent, unless one of them is enabled */
+    if (*present != DEVPROP_TRUE) *present = device_interface_enabled( hkey, iface );
+    return ERROR_SUCCESS;
+}
+
+/* Wine keeps the keys of the devices that were removed, and does not mark them.
+ * The interfaces of such a device are all disabled. */
+static BOOL is_removed_device( const struct device *dev )
+{
+    static const DEVPROP_BOOLEAN no_interface = 1;
+    DEVPROP_BOOLEAN present = no_interface;
+    WCHAR instance_id[MAX_PATH];
+    struct device_interface iface;
+    HKEY root, class_key;
+
+    if ((root = cache_root_key( HKEY_LOCAL_MACHINE, device_classesW, NULL )) == (HKEY)-1) return FALSE;
+    swprintf( instance_id, ARRAY_SIZE(instance_id), L"%s\\%s\\%s", dev->enumerator, dev->device, dev->instance );
+
+    for (UINT i = 0; present != DEVPROP_TRUE && !RegEnumKeyW( root, i, iface.class, ARRAY_SIZE(iface.class) ); i++)
+    {
+        if (guid_from_string( iface.class, &iface.class_guid )) continue;
+        if (open_key( root, iface.class, KEY_ENUMERATE_SUB_KEYS, TRUE, &class_key )) continue;
+        enum_class_device_interfaces( class_key, &iface, instance_id, TRUE, find_present_interface, &present );
+        RegCloseKey( class_key );
+    }
+    return present == DEVPROP_FALSE;
+}
+
 /* The device after AFTER (the first one for NULL) among the present devices. */
 static CONFIGRET next_present_device( const struct device *after, DEVINST *node )
 {
@@ -2160,7 +2194,11 @@ static CONFIGRET next_present_device( const struct device *after, DEVINST *node 
     for (p = list; !ret && *p; p += wcslen( p ) + 1)
     {
         if (init_device( &dev, p ) || is_root_device( &dev )) continue;
-        if (!after) break;
+        if (!after)
+        {
+            if (is_removed_device( &dev )) continue;
+            break;
+        }
         if (!wcsicmp( dev.enumerator, after->enumerator ) && !wcsicmp( dev.device, after->device ) &&
             !wcsicmp( dev.instance, after->instance )) after = NULL;
     }
@@ -2227,6 +2265,7 @@ CONFIGRET WINAPI CM_Get_DevNode_Status_Ex( ULONG *status, ULONG *problem, DEVINS
     if (!status || !problem) return CR_INVALID_POINTER;
     *status = *problem = 0;
     if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
+    if (!is_root_device( &dev ) && is_removed_device( &dev )) return CR_NO_SUCH_DEVNODE;
     *status = DN_DRIVER_LOADED | DN_STARTED | DN_NT_ENUMERATOR | DN_NT_DRIVER;
     if (is_root_device( &dev )) *status |= DN_ROOT_ENUMERATED;
     else if (!is_input_device( &dev )) *status |= DN_DISABLEABLE;
