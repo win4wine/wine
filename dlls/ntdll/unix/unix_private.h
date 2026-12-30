@@ -118,6 +118,7 @@ struct thread_data
     int          wait_fd[2];        /* fd for sleeping server requests */
     int          alert_fd;          /* inproc sync fd for user apc alerts */
     DWORD        tid;               /* thread id */
+    BOOL         impersonating;     /* the thread may have another token than the process */
     BOOL         allow_writes;      /* ThreadAllowWrites flags */
     BOOL         suspend;           /* suspend on startup */
     BOOL         filesys_redir;     /* WOW64_TLS_FILESYSREDIR before the TEB is created */
@@ -326,6 +327,11 @@ extern NTSTATUS virtual_clear_tls_index( ULONG index );
 extern NTSTATUS virtual_alloc_thread_stack( INITIAL_TEB *stack, ULONG_PTR limit_low, ULONG_PTR limit_high,
                                             SIZE_T reserve_size, SIZE_T commit_size, BOOL guard_page );
 extern void virtual_map_user_shared_data(void);
+extern void missing_keys_forget_root( HANDLE handle );
+extern void forget_key_handle( HANDLE handle );
+extern BOOL is_key_aside( HANDLE handle );
+extern void set_impersonating( HANDLE thread, BOOL impersonating );
+extern BOOL set_key_aside( HANDLE *handle, NTSTATUS *status );
 extern void virtual_init_user_shared_data(void);
 extern NTSTATUS virtual_handle_fault( struct thread_data *data, EXCEPTION_RECORD *rec, void *stack );
 extern unsigned int virtual_locked_server_call( void *req_ptr );

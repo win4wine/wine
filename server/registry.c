@@ -51,6 +51,8 @@
 #include "security.h"
 
 #include "winternl.h"
+#include "ddk/wdm.h"
+#include "wine/shared_changes.h"
 
 struct notify
 {
@@ -178,6 +180,8 @@ static void key_dump( struct object *obj, int verbose );
 static bool key_init( struct object *obj, const void *init_data );
 static unsigned int key_map_access( struct object *obj, unsigned int access );
 static struct security_descriptor *key_get_sd( struct object *obj );
+static int key_set_sd( struct object *obj, const struct security_descriptor *sd, unsigned int set_info );
+static void key_names_changed(void);
 static WCHAR *key_get_full_name( struct object *obj, data_size_t max, data_size_t *len );
 static struct object *key_lookup_name( struct object *obj, struct unicode_str *name,
                                        unsigned int attr, struct object *root );
@@ -194,6 +198,7 @@ static const struct object_ops key_ops =
     .init          = key_init,
     .map_access    = key_map_access,
     .get_sd        = key_get_sd,
+    .set_sd        = key_set_sd,
     .get_full_name = key_get_full_name,
     .lookup_name   = key_lookup_name,
     .link_name     = key_link_name,
@@ -500,6 +505,13 @@ static struct security_descriptor *key_get_sd( struct object *obj )
     return key_default_sd;
 }
 
+static int key_set_sd( struct object *obj, const struct security_descriptor *sd, unsigned int set_info )
+{
+    /* a key that was opened before may not be opened now */
+    key_names_changed();
+    return default_set_sd( obj, sd, set_info );
+}
+
 static WCHAR *key_get_full_name( struct object *obj, data_size_t max, data_size_t *ret_len )
 {
     struct key *key = (struct key *) obj;
@@ -616,6 +628,21 @@ static struct object *key_lookup_name( struct object *obj, struct unicode_str *n
     return grab_object( found );
 }
 
+/* What clients remember of values is void (uxtheme's font-profile.c). */
+static void key_values_changed(void)
+{
+    if (user_shared_data)
+        __atomic_add_fetch( &get_shared_changes( user_shared_data )->registry_values, 1, __ATOMIC_SEQ_CST );
+}
+
+/* A name in the registry may now stand for another key, or for one at all:
+ * what clients remember of missing keys is void (ntdll's NtOpenKeyEx). */
+static void key_names_changed(void)
+{
+    if (user_shared_data)
+        __atomic_add_fetch( &get_shared_changes( user_shared_data )->registry_keys, 1, __ATOMIC_SEQ_CST );
+}
+
 static int key_link_name( struct object *obj, struct object_name *name, struct object *parent )
 {
     struct key *key = (struct key *)obj;
@@ -648,6 +675,7 @@ static int key_link_name( struct object *obj, struct object_name *name, struct o
         parent_key != hkcu_software)
         parent_key->wow6432node = key;
     name->parent = parent;
+    key_names_changed();
     return 1;
 }
 
@@ -671,6 +699,7 @@ static void key_unlink_name( struct object *obj, struct object_name *name )
     parent->last_subkey--;
     name->parent = NULL;
     if (parent->wow6432node == key) parent->wow6432node = NULL;
+    key_names_changed();
     release_object( key );
 
     /* try to shrink the array */
@@ -996,6 +1025,7 @@ static void rename_key( struct key *key, struct unicode_str new_name )
 
     free( key->obj.name );
     key->obj.name = new_name_ptr;
+    key_names_changed();
 
     if (debug_level > 1) dump_operation( key, NULL, "Rename" );
     touch_key( key, REG_NOTIFY_CHANGE_NAME );
@@ -1164,6 +1194,8 @@ static void set_value( struct key *key, struct unicode_str name,
     value->type  = type;
     value->len   = len;
     value->data  = ptr;
+    if (key->flags & KEY_SYMLINK) key_names_changed();
+    key_values_changed();
     touch_key( key, REG_NOTIFY_CHANGE_LAST_SET );
     if (debug_level > 1) dump_operation( key, value, "Set" );
 }
@@ -1273,6 +1305,8 @@ static void delete_value( struct key *key, struct unicode_str name )
     free( value->data );
     for (i = index; i < key->last_value; i++) key->values[i] = key->values[i + 1];
     key->last_value--;
+    if (key->flags & KEY_SYMLINK) key_names_changed();
+    key_values_changed();
     touch_key( key, REG_NOTIFY_CHANGE_LAST_SET );
 
     /* try to shrink the array */
@@ -2200,6 +2234,7 @@ DECL_HANDLER(open_key)
         if (key->flags & KEY_PREDEF) set_error( STATUS_PREDEFINED_HANDLE );
         reply->hkey = alloc_handle( current->process, key, access, req->attributes );
         if (debug_level > 1) dump_operation( key, NULL, "Open" );
+        reply->hive = get_parent( key ) && get_parent( get_parent( key )) == root_key;
         release_object( key );
     }
     if (parent) release_object( parent );
@@ -2327,6 +2362,7 @@ DECL_HANDLER(load_registry)
     if ((key = create_named_object( &params )))
     {
         load_registry( key, req->file );
+        key_values_changed();
         release_object( key );
     }
     if (parent) release_object( parent );

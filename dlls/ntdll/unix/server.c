@@ -1137,6 +1137,8 @@ static int remove_fd_from_cache( HANDLE handle )
     unsigned int entry, idx = handle_to_index( handle, &entry );
     int fd = -1;
 
+    missing_keys_forget_root( handle );
+
     if (entry < FD_CACHE_ENTRIES && fd_cache[entry])
     {
         union fd_cache_entry cache;
@@ -1175,7 +1177,7 @@ int server_get_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd,
         SERVER_START_REQ( get_handle_fd )
         {
             req->handle = wine_server_obj_handle( handle );
-            if (!(ret = wine_server_call( req )))
+            if (!(ret = server_call_unlocked( req )))
             {
                 if (type) *type = reply->type;
                 if (options) *options = reply->options;
@@ -1957,6 +1959,8 @@ NTSTATUS WINAPI NtDuplicateObject( HANDLE source_process, HANDLE source, HANDLE 
         return result.dup_handle.status;
     }
 
+    if (source_process == NtCurrentProcess() && is_key_aside( source )) return STATUS_INVALID_HANDLE;
+
     /* hold fd_cache_mutex to prevent the fd from being added again between the
      * call to remove_fd_from_cache and close_handle */
     server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
@@ -1965,6 +1969,7 @@ NTSTATUS WINAPI NtDuplicateObject( HANDLE source_process, HANDLE source, HANDLE 
      * retrieve it again */
     if (options & DUPLICATE_CLOSE_SOURCE)
     {
+        forget_key_handle( source );
         fd = remove_fd_from_cache( source );
         close_inproc_sync( source );
     }
@@ -1977,7 +1982,7 @@ NTSTATUS WINAPI NtDuplicateObject( HANDLE source_process, HANDLE source, HANDLE 
         req->access      = access;
         req->attributes  = attributes;
         req->options     = options;
-        if (!(ret = wine_server_call( req )))
+        if (!(ret = server_call_unlocked( req )))
         {
             if (dest) *dest = wine_server_ptr_handle( reply->handle );
         }
@@ -2027,11 +2032,19 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
 {
     sigset_t sigset;
     HANDLE port;
+    NTSTATUS status;
     unsigned int ret;
     int fd;
 
     if (HandleToLong( handle ) >= ~5 && HandleToLong( handle ) <= ~0)
         return STATUS_SUCCESS;
+
+    if (set_key_aside( &handle, &status ))
+    {
+        if (!status) return status;
+        ret = status;
+        goto done;
+    }
 
     /* hold fd_cache_mutex to prevent the fd from being added again between the
      * call to remove_fd_from_cache and close_handle */
@@ -2045,7 +2058,7 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
     SERVER_START_REQ( close_handle )
     {
         req->handle = wine_server_obj_handle( handle );
-        ret = wine_server_call( req );
+        ret = server_call_unlocked( req );
     }
     SERVER_END_REQ;
 
@@ -2053,6 +2066,7 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
 
     if (fd != -1) close( fd );
 
+done:
     if (ret != STATUS_INVALID_HANDLE || !handle) return ret;
     if (!peb || !peb->BeingDebugged) return ret;
     if (!NtQueryInformationProcess( NtCurrentProcess(), ProcessDebugPort, &port, sizeof(port), NULL) && port)

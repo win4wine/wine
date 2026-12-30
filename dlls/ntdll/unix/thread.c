@@ -2542,6 +2542,7 @@ NTSTATUS WINAPI NtSetInformationThread( HANDLE handle, THREADINFOCLASS class,
 
         if (length != sizeof(HANDLE)) return STATUS_INVALID_PARAMETER;
         TRACE("Setting ThreadImpersonationToken handle to %p\n", *token );
+        if (*token) set_impersonating( handle, TRUE );
         SERVER_START_REQ( set_thread_info )
         {
             req->handle   = wine_server_obj_handle( handle );
@@ -2550,6 +2551,7 @@ NTSTATUS WINAPI NtSetInformationThread( HANDLE handle, THREADINFOCLASS class,
             status = wine_server_call( req );
         }
         SERVER_END_REQ;
+        if (!*token && !status) set_impersonating( handle, FALSE );
         return status;
     }
 

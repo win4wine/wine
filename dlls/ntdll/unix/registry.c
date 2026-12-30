@@ -25,13 +25,19 @@
 #pragma makedep unix
 #endif
 
+#include <pthread.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "ntstatus.h"
 #include "winternl.h"
+#include "ddk/wdm.h"
 #include "unix_private.h"
 #include "wine/debug.h"
+#include "wine/shared_changes.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(reg);
 
@@ -127,12 +133,319 @@ NTSTATUS WINAPI NtCreateKeyTransacted( HANDLE *key, ACCESS_MASK access, const OB
 }
 
 
+/* Keys that were not there (win4wine)
+ *
+ * XP's Explorer opens the same few hundred keys that do not exist over and
+ * over (policies, shell extensions of each folder): more than half of the keys
+ * it asks for while a folder window opens. In the external shells they are
+ * remembered until wineserver reports that some key appeared, disappeared or
+ * got another name, or the root's handle is closed. */
+
+#define MISSING_KEYS     1024
+#define MISSING_KEY_NAME 124
+#define MISSING_KEY_ROOTS 4096
+
+struct missing_key
+{
+    HANDLE       root;
+    unsigned int root_use;    /* missing_key_roots of the root's handle */
+    LONG         changes;     /* the server's count of changes before the key was asked for */
+    ACCESS_MASK  access;
+    ULONG        attributes;
+    ULONG        len;         /* of the name in bytes, 0 for a free entry */
+    WCHAR        name[MISSING_KEY_NAME];
+};
+
+static struct missing_key missing_keys[MISSING_KEYS];
+static unsigned int missing_key_roots[MISSING_KEY_ROOTS];  /* counts a handle's closes */
+/* Only ever tried: a thread may be suspended while it holds it. */
+static pthread_mutex_t missing_keys_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/* handle is about to be closed, and may stand for another key afterwards */
+void missing_keys_forget_root( HANDLE handle )
+{
+    UINT_PTR index = (UINT_PTR)handle >> 2;
+
+    if (index < MISSING_KEY_ROOTS) __atomic_add_fetch( &missing_key_roots[index], 1, __ATOMIC_SEQ_CST );
+}
+
+/* What a thread with another token may open differs from what the others may:
+ * it neither uses nor adds to what is remembered of keys. */
+static LONG other_impersonated;  /* one that is not the calling thread got a token */
+
+void set_impersonating( HANDLE thread, BOOL impersonating )
+{
+    if (thread == GetCurrentThread()) get_thread_data()->impersonating = impersonating;
+    else if (impersonating) WriteNoFence( &other_impersonated, TRUE );
+}
+
+static struct missing_key *missing_key_entry( const struct missing_key *key )
+{
+    unsigned int i, hash = HandleToULong( key->root ) ^ key->access;
+
+    for (i = 0; i < key->len / sizeof(WCHAR); i++) hash = hash * 31 + key->name[i];
+    return &missing_keys[(hash ^ (hash >> 16)) % MISSING_KEYS];
+}
+
+/* fill what the key is known by; FALSE for one that is not remembered */
+static BOOL missing_key_init( struct missing_key *key, const OBJECT_ATTRIBUTES *attr, ACCESS_MASK access,
+                              ULONG attributes )
+{
+    UINT_PTR index = (UINT_PTR)attr->RootDirectory >> 2;
+
+    if (!win4wine_external_shell()) return FALSE;
+    if (get_thread_data()->impersonating || ReadNoFence( &other_impersonated )) return FALSE;
+    if (index >= MISSING_KEY_ROOTS) return FALSE;
+    if (!attr->ObjectName->Length || attr->ObjectName->Length > sizeof(key->name)) return FALSE;
+    key->changes    = __atomic_load_n( &get_shared_changes( user_shared_data )->registry_keys, __ATOMIC_SEQ_CST );
+    key->root       = attr->RootDirectory;
+    key->root_use   = __atomic_load_n( &missing_key_roots[index], __ATOMIC_SEQ_CST );
+    key->access     = access;
+    key->attributes = attributes;
+    key->len        = attr->ObjectName->Length;
+    memcpy( key->name, attr->ObjectName->Buffer, key->len );
+    return TRUE;
+}
+
+static BOOL is_missing_key( const struct missing_key *key )
+{
+    const struct missing_key *entry = missing_key_entry( key );
+    BOOL ret;
+
+    if (pthread_mutex_trylock( &missing_keys_mutex )) return FALSE;
+    ret = !memcmp( entry, key, offsetof( struct missing_key, name )) && !memcmp( entry->name, key->name, key->len );
+    pthread_mutex_unlock( &missing_keys_mutex );
+    return ret;
+}
+
+static void add_missing_key( const struct missing_key *key )
+{
+    if (pthread_mutex_trylock( &missing_keys_mutex )) return;
+    memcpy( missing_key_entry( key ), key, offsetof( struct missing_key, name ) + key->len );
+    pthread_mutex_unlock( &missing_keys_mutex );
+}
+
+/* Closed keys that wait to be opened again (win4wine)
+ *
+ * Explorer opens, reads and closes the same keys, dozens of times each. A
+ * handle from NtOpenKeyEx is not closed but set aside, and the next caller who
+ * opens the same key in the same way gets it. It has one owner at a time. To
+ * the process it is closed: closing it again fails. A handle whose fate matters
+ * beyond that is not set aside (forget_key_handle). */
+
+#define KEY_HANDLES MISSING_KEY_ROOTS
+
+enum key_handle_state { KEY_HANDLE_UNKNOWN, KEY_HANDLE_OPEN, KEY_HANDLE_ASIDE };
+
+static LONG key_handle_states[KEY_HANDLES];
+static struct missing_key opened_keys[KEY_HANDLES];  /* what an open or set aside handle was opened by */
+static HANDLE keys_aside[MISSING_KEYS];              /* by the same hash as missing_keys */
+
+static HANDLE *key_aside_entry( const struct missing_key *key )
+{
+    return &keys_aside[missing_key_entry( key ) - missing_keys];
+}
+
+/* a new handle, which may be set aside when it is closed */
+static void add_key_handle( HANDLE handle, const struct missing_key *key )
+{
+    UINT_PTR index = (UINT_PTR)handle >> 2;
+
+    if (index >= KEY_HANDLES) return;
+    memcpy( &opened_keys[index], key, offsetof( struct missing_key, name ) + key->len );
+    __atomic_store_n( &key_handle_states[index], KEY_HANDLE_OPEN, __ATOMIC_SEQ_CST );
+}
+
+/* the handle has to be closed when it is closed */
+void forget_key_handle( HANDLE handle )
+{
+    UINT_PTR index = (UINT_PTR)handle >> 2;
+    LONG expected = KEY_HANDLE_OPEN;
+
+    if (index < KEY_HANDLES)
+        __atomic_compare_exchange_n( &key_handle_states[index], &expected, KEY_HANDLE_UNKNOWN, FALSE,
+                                     __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST );
+}
+
+/* whether the handle is closed, as far as the process should know */
+BOOL is_key_aside( HANDLE handle )
+{
+    UINT_PTR index = (UINT_PTR)handle >> 2;
+
+    return index < KEY_HANDLES &&
+           __atomic_load_n( &key_handle_states[index], __ATOMIC_SEQ_CST ) == KEY_HANDLE_ASIDE;
+}
+
+static HANDLE take_key_aside( const struct missing_key *key )
+{
+    HANDLE handle, *entry = key_aside_entry( key );
+    const struct missing_key *opened;
+
+    if (pthread_mutex_trylock( &missing_keys_mutex )) return 0;
+    if ((handle = *entry))
+    {
+        opened = &opened_keys[(UINT_PTR)handle >> 2];
+        if (!memcmp( opened, key, offsetof( struct missing_key, name )) && !memcmp( opened->name, key->name, key->len ))
+        {
+            *entry = 0;
+            __atomic_store_n( &key_handle_states[(UINT_PTR)handle >> 2], KEY_HANDLE_OPEN, __ATOMIC_SEQ_CST );
+        }
+        else handle = 0;
+    }
+    pthread_mutex_unlock( &missing_keys_mutex );
+    return handle;
+}
+
+/* NtClose: TRUE if there is nothing to close, with the status to return.
+ * *handle becomes the one that had the place, which has to be closed. */
+BOOL set_key_aside( HANDLE *handle, NTSTATUS *status )
+{
+    UINT_PTR index = (UINT_PTR)*handle >> 2;
+    HANDLE *entry, former;
+    struct missing_key *key;
+
+    if (index >= KEY_HANDLES) return FALSE;
+    *handle = (HANDLE)(index << 2);  /* the server ignores the low bits too */
+    switch (__atomic_load_n( &key_handle_states[index], __ATOMIC_SEQ_CST ))
+    {
+    case KEY_HANDLE_UNKNOWN:
+        return FALSE;
+    case KEY_HANDLE_ASIDE:
+        *status = STATUS_INVALID_HANDLE;
+        return TRUE;
+    }
+    key = &opened_keys[index];
+    if (key->changes != __atomic_load_n( &get_shared_changes( user_shared_data )->registry_keys, __ATOMIC_SEQ_CST ) ||
+        pthread_mutex_trylock( &missing_keys_mutex ))
+    {
+        forget_key_handle( *handle );
+        return FALSE;
+    }
+    if (key_handle_states[index] != KEY_HANDLE_OPEN)  /* another thread closes it too */
+    {
+        pthread_mutex_unlock( &missing_keys_mutex );
+        *status = STATUS_INVALID_HANDLE;
+        return TRUE;
+    }
+    entry = key_aside_entry( key );
+    former = *entry;
+    *entry = *handle;
+    __atomic_store_n( &key_handle_states[index], KEY_HANDLE_ASIDE, __ATOMIC_SEQ_CST );
+    if (former) __atomic_store_n( &key_handle_states[(UINT_PTR)former >> 2], KEY_HANDLE_UNKNOWN, __ATOMIC_SEQ_CST );
+    pthread_mutex_unlock( &missing_keys_mutex );
+    *status = STATUS_SUCCESS;
+    *handle = former;
+    return !former;
+}
+
+/* close what is set aside: a hive cannot be unloaded while keys in it are open */
+static void close_keys_aside(void)
+{
+    unsigned int i, tries = 0;
+    HANDLE handle;
+
+    for (i = 0; i < MISSING_KEYS; i++)
+    {
+        while (pthread_mutex_trylock( &missing_keys_mutex ))
+        {
+            if (++tries > 1000) return;  /* a thread ended while it had the lock */
+            usleep( 100 );
+        }
+        if ((handle = keys_aside[i]))
+        {
+            keys_aside[i] = 0;
+            __atomic_store_n( &key_handle_states[(UINT_PTR)handle >> 2], KEY_HANDLE_UNKNOWN, __ATOMIC_SEQ_CST );
+        }
+        pthread_mutex_unlock( &missing_keys_mutex );
+        if (handle) NtClose( handle );
+    }
+}
+
+/* Values read before (win4wine), by the handle they were read with, until some
+ * value or key changes anywhere. */
+
+#define KNOWN_VALUES     1024
+#define KNOWN_VALUE_NAME 48
+#define KNOWN_VALUE_DATA 136
+
+struct known_value
+{
+    HANDLE       handle;
+    unsigned int use;       /* missing_key_roots of the handle */
+    LONG         keys;      /* the server's counts of changes before the value was asked for */
+    LONG         values;
+    ULONG        len;       /* of the name in bytes */
+    NTSTATUS     status;    /* success or STATUS_OBJECT_NAME_NOT_FOUND */
+    int          type;
+    ULONG        total;     /* length of the data */
+    WCHAR        name[KNOWN_VALUE_NAME];
+    BYTE         data[KNOWN_VALUE_DATA];
+};
+
+static struct known_value known_values[KNOWN_VALUES];
+
+static struct known_value *known_value_entry( const struct known_value *value )
+{
+    unsigned int i, hash = HandleToULong( value->handle ) + value->use;
+
+    for (i = 0; i < value->len / sizeof(WCHAR); i++) hash = hash * 31 + value->name[i];
+    return &known_values[(hash ^ (hash >> 16)) % KNOWN_VALUES];
+}
+
+/* fill what the value is known by; FALSE for one that is not remembered */
+static BOOL known_value_init( struct known_value *value, HANDLE handle, const UNICODE_STRING *name )
+{
+    UINT_PTR index = (UINT_PTR)handle >> 2;
+    volatile struct shared_changes *changes;
+
+    if (!win4wine_external_shell()) return FALSE;
+    if (!index || index >= KEY_HANDLES || ((UINT_PTR)handle & 3)) return FALSE;
+    if (name->Length > sizeof(value->name)) return FALSE;
+    /* closed, as far as the caller should know */
+    if (__atomic_load_n( &key_handle_states[index], __ATOMIC_SEQ_CST ) != KEY_HANDLE_OPEN) return FALSE;
+    changes = get_shared_changes( user_shared_data );
+    value->handle = handle;
+    value->use    = __atomic_load_n( &missing_key_roots[index], __ATOMIC_SEQ_CST );
+    value->keys   = __atomic_load_n( &changes->registry_keys, __ATOMIC_SEQ_CST );
+    value->values = __atomic_load_n( &changes->registry_values, __ATOMIC_SEQ_CST );
+    value->len    = name->Length;
+    memcpy( value->name, name->Buffer, name->Length );
+    return TRUE;
+}
+
+/* fill the rest */
+static BOOL get_known_value( struct known_value *value )
+{
+    const struct known_value *entry = known_value_entry( value );
+    BOOL ret;
+
+    if (pthread_mutex_trylock( &missing_keys_mutex )) return FALSE;
+    if ((ret = !memcmp( entry, value, offsetof( struct known_value, status )) &&
+               !memcmp( entry->name, value->name, value->len )))
+        *value = *entry;
+    pthread_mutex_unlock( &missing_keys_mutex );
+    return ret;
+}
+
+static void add_known_value( struct known_value *value, NTSTATUS status, int type, ULONG total, const void *data )
+{
+    value->status = status;
+    value->type   = type;
+    value->total  = total;
+    if (total) memcpy( value->data, data, total );
+    if (pthread_mutex_trylock( &missing_keys_mutex )) return;
+    memcpy( known_value_entry( value ), value, offsetof( struct known_value, data ) + total );
+    pthread_mutex_unlock( &missing_keys_mutex );
+}
+
 /******************************************************************************
  *              NtOpenKeyEx  (NTDLL.@)
  */
 NTSTATUS WINAPI NtOpenKeyEx( HANDLE *key, ACCESS_MASK access, const OBJECT_ATTRIBUTES *attr, ULONG options )
 {
+    struct missing_key missing;
     unsigned int ret;
+    BOOL remember, hive;
     ULONG attributes;
 
     *key = 0;
@@ -145,6 +458,17 @@ NTSTATUS WINAPI NtOpenKeyEx( HANDLE *key, ACCESS_MASK access, const OBJECT_ATTRI
 
     attributes = attr->Attributes | OBJ_CASE_INSENSITIVE;
 
+    if ((remember = missing_key_init( &missing, attr, access, attributes )) && is_missing_key( &missing ))
+    {
+        TRACE( "<- still missing\n" );
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    if (remember && (*key = take_key_aside( &missing )))
+    {
+        TRACE( "<- %p again\n", *key );
+        return STATUS_SUCCESS;
+    }
+
     SERVER_START_REQ( open_key )
     {
         req->parent     = wine_server_obj_handle( attr->RootDirectory );
@@ -153,8 +477,11 @@ NTSTATUS WINAPI NtOpenKeyEx( HANDLE *key, ACCESS_MASK access, const OBJECT_ATTRI
         wine_server_add_data( req, attr->ObjectName->Buffer, attr->ObjectName->Length );
         ret = wine_server_call( req );
         *key = wine_server_ptr_handle( reply->hkey );
+        hive = reply->hive;  /* others may want to unload it: it has to be closed */
     }
     SERVER_END_REQ;
+    if (remember && ret == STATUS_OBJECT_NAME_NOT_FOUND) add_missing_key( &missing );
+    if (remember && !ret && !hive && !(attributes & OBJ_INHERIT)) add_key_handle( *key, &missing );
     TRACE("<- %p\n", *key);
     return ret;
 }
@@ -493,6 +820,8 @@ NTSTATUS WINAPI NtQueryValueKey( HANDLE handle, const UNICODE_STRING *name,
     unsigned int ret;
     UCHAR *data_ptr;
     unsigned int fixed_size, min_size;
+    struct known_value value;
+    BOOL remember;
 
     TRACE( "(%p,%s,%d,%p,%d)\n", handle, debugstr_us(name), info_class, info, length );
 
@@ -538,6 +867,16 @@ NTSTATUS WINAPI NtQueryValueKey( HANDLE handle, const UNICODE_STRING *name,
         return STATUS_INVALID_PARAMETER;
     }
 
+    if ((remember = known_value_init( &value, handle, name )) && get_known_value( &value ))
+    {
+        if (value.status) return value.status;
+        if (length > fixed_size && data_ptr) memcpy( data_ptr, value.data, min( length - fixed_size, value.total ));
+        copy_key_value_info( info_class, info, length, value.type, name->Length, value.total );
+        *result_len = fixed_size + (info_class == KeyValueBasicInformation ? 0 : value.total);
+        if (length < min_size) return STATUS_BUFFER_TOO_SMALL;
+        return length < *result_len ? STATUS_BUFFER_OVERFLOW : STATUS_SUCCESS;
+    }
+
     SERVER_START_REQ( get_key_value )
     {
         req->hkey = wine_server_obj_handle( handle );
@@ -550,7 +889,10 @@ NTSTATUS WINAPI NtQueryValueKey( HANDLE handle, const UNICODE_STRING *name,
             *result_len = fixed_size + (info_class == KeyValueBasicInformation ? 0 : reply->total);
             if (length < min_size) ret = STATUS_BUFFER_TOO_SMALL;
             else if (length < *result_len) ret = STATUS_BUFFER_OVERFLOW;
+            if (remember && !ret && data_ptr && reply->total <= sizeof(value.data))
+                add_known_value( &value, ret, reply->type, reply->total, data_ptr );
         }
+        else if (remember && ret == STATUS_OBJECT_NAME_NOT_FOUND) add_known_value( &value, ret, 0, 0, NULL );
     }
     SERVER_END_REQ;
     return ret;
@@ -640,6 +982,8 @@ NTSTATUS WINAPI NtNotifyChangeMultipleKeys( HANDLE key, ULONG count, OBJECT_ATTR
         ret = NtCreateEvent( &event, EVENT_ALL_ACCESS, &attr, SynchronizationEvent, FALSE );
         if (ret) return ret;
     }
+
+    forget_key_handle( key );  /* closing it ends the notification */
 
     SERVER_START_REQ( set_registry_notification )
     {
@@ -771,6 +1115,8 @@ NTSTATUS WINAPI NtUnloadKey( OBJECT_ATTRIBUTES *attr )
     if (!attr || !attr->ObjectName) return STATUS_ACCESS_VIOLATION;
     if (attr->Length != sizeof(*attr)) return STATUS_INVALID_PARAMETER;
     if (attr->ObjectName->Length & 1) return STATUS_OBJECT_NAME_INVALID;
+
+    close_keys_aside();
 
     SERVER_START_REQ( unload_registry )
     {

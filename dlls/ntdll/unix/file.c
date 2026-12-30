@@ -6822,6 +6822,7 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
     {
     case FSCTL_PIPE_IMPERSONATE:
         FIXME("FSCTL_PIPE_IMPERSONATE: impersonating self\n");
+        set_impersonating( GetCurrentThread(), TRUE );
         return server_ioctl_file( handle, event, apc, apc_context, io, code,
                                   in_buffer, in_size, out_buffer, out_size );
 
@@ -8071,6 +8072,8 @@ NTSTATUS WINAPI NtSetInformationObject( HANDLE handle, OBJECT_INFORMATION_CLASS 
 
         if (len < sizeof(*p)) return STATUS_INVALID_BUFFER_SIZE;
 
+        if (is_key_aside( handle )) return STATUS_INVALID_HANDLE;
+        forget_key_handle( handle );
         SERVER_START_REQ( set_handle_info )
         {
             req->handle = wine_server_obj_handle( handle );
