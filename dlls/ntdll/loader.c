@@ -1133,6 +1133,19 @@ void * WINAPI RtlFindExportedRoutineByName( HMODULE module, const char *name )
 }
 
 
+/* The Windows 2000 Explorer creates the notification toolbar's image
+ * list without a colour depth. Its version of comctl32 then uses 4 bpp. */
+static HANDLE (WINAPI *win2k_create_image_list)( int, int, UINT, int, int );
+
+static HANDLE WINAPI win2k_taskbar_image_list( int width, int height, UINT flags, int count, int grow )
+{
+    /* ILC_COLORDDB covers the depth field, including ILC_COLOR24. */
+    const UINT color_mask = 0xfe, color24 = 0x18;
+
+    if (!(flags & color_mask)) flags |= color24;
+    return win2k_create_image_list( width, height, flags, count, grow );
+}
+
 /*************************************************************************
  *		import_dll
  *
@@ -1154,6 +1167,7 @@ static BOOL import_dll( WINE_MODREF *wm, const IMAGE_IMPORT_DESCRIPTOR *descr, L
     SIZE_T protect_size = 0;
     DWORD protect_old;
     struct import_context context = { .load_path = load_path, .importer = wm };
+    BOOL win2k_taskbar;
 
     thunk_list = get_rva( module, (DWORD)descr->FirstThunk );
     if (descr->OriginalFirstThunk)
@@ -1181,6 +1195,11 @@ static BOOL import_dll( WINE_MODREF *wm, const IMAGE_IMPORT_DESCRIPTOR *descr, L
                 name, debugstr_w(wm->ldr.FullDllName.Buffer), status);
         return FALSE;
     }
+
+    win2k_taskbar = module == NtCurrentTeb()->Peb->ImageBaseAddress &&
+                   !wcsicmp( wm->ldr.BaseDllName.Buffer, L"w2k-explorer.exe" ) &&
+                   !wcsicmp( wmImp->ldr.BaseDllName.Buffer, L"comctl32.dll" ) &&
+                   win4wine_shell() == WIN4WINE_SHELL_WIN2K;
 
     /* unprotect the import address table since it can be located in
      * readonly section */
@@ -1244,6 +1263,11 @@ static BOOL import_dll( WINE_MODREF *wm, const IMAGE_IMPORT_DESCRIPTOR *descr, L
                 WARN("No implementation for %s.%s imported from %s, setting to %p\n",
                      name, pe_name->Name, debugstr_w(wm->ldr.FullDllName.Buffer),
                      (void *)thunk_list->u1.Function );
+            }
+            else if (win2k_taskbar && !strcmp( (const char *)pe_name->Name, "ImageList_Create" ))
+            {
+                win2k_create_image_list = (void *)thunk_list->u1.Function;
+                thunk_list->u1.Function = (ULONG_PTR)win2k_taskbar_image_list;
             }
             TRACE_(imports)("--- %s %s.%d = %p\n",
                             pe_name->Name, name, pe_name->Hint, (void *)thunk_list->u1.Function);
