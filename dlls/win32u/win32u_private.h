@@ -183,7 +183,7 @@ extern HBITMAP get_display_bitmap(void);
 extern void reload_desk_wallpaper( HWND hwnd );
 extern void reload_nc_metrics( HWND hwnd );
 extern void reload_sys_colors(void);
-extern void update_window_surface_region( HWND hwnd );
+extern void update_window_surface_region( HWND hwnd, BOOL child );
 extern BOOL replace_cursor( HCURSOR target, HCURSOR source );
 extern INT get_display_depth( UNICODE_STRING *name );
 extern RECT get_display_rect( const WCHAR *display );

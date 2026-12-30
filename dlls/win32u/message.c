@@ -2325,7 +2325,7 @@ static LRESULT handle_internal_message( HWND hwnd, UINT msg, WPARAM wparam, LPAR
         reload_sys_colors();
         return 0;
     case WM_WINE_SURFACEREGION:
-        update_window_surface_region( hwnd );
+        update_window_surface_region( hwnd, !wparam );
         return 0;
     case WM_WINE_SETPIXELFORMAT:
         set_window_pixel_format( hwnd, wparam, lparam );

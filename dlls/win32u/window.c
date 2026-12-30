@@ -2282,6 +2282,33 @@ static BOOL alpha_zero_window( HWND hwnd )
     return (flags & LWA_ALPHA) && !alpha;
 }
 
+/* win4wine: with more than one monitor, Windows (since Vista) does not show the
+ * borders of a maximized window, which lie outside its monitor, on the one beside
+ * it. GetWindowRgn does not tell of it. SHAPE may be 0, for the whole window. */
+static void clip_to_monitor( HWND hwnd, const WND *win, HRGN *shape )
+{
+    MONITORINFO info;
+    HRGN region;
+    RECT rect;
+
+    if (!win4wine_external_shell() || win->parent != get_desktop_window()) return;
+    if ((win->dwStyle & (WS_MAXIMIZE | WS_MINIMIZE)) != WS_MAXIMIZE) return;
+    if (get_system_metrics( SM_CMONITORS ) < 2) return;
+
+    info = monitor_info_from_rect( win->rects.window, get_dpi_for_window( hwnd ) );
+    if (!intersect_rect( &rect, &info.rcMonitor, &win->rects.visible )) return;
+    if (EqualRect( &rect, &win->rects.visible )) return;
+    /* the shape is relative to the visible rectangle */
+    OffsetRect( &rect, -win->rects.visible.left, -win->rects.visible.top );
+    region = NtGdiCreateRectRgn( rect.left, rect.top, rect.right, rect.bottom );
+    if (*shape)
+    {
+        NtGdiCombineRgn( *shape, *shape, region, RGN_AND );
+        NtGdiDeleteObjectApp( region );
+    }
+    else *shape = region;
+}
+
 /***********************************************************************
  *           update_surface_region
  */
@@ -2310,6 +2337,7 @@ static void update_surface_region( HWND hwnd )
         if (win->dwExStyle & WS_EX_LAYOUTRTL) NtUserMirrorRgn( hwnd, shape );
         NtGdiDeleteObjectApp( region );
     }
+    clip_to_monitor( hwnd, win, &shape );
     window_surface_set_shape( win->surface, shape );
 
     if (get_window_region( hwnd, TRUE, &region, &visible )) goto done;
@@ -2349,13 +2377,14 @@ done:
     release_win_ptr( win );
 }
 
-/* WM_WINE_SURFACEREGION (win4wine), in the toplevel's thread */
-void update_window_surface_region( HWND hwnd )
+/* WM_WINE_SURFACEREGION (win4wine), in the toplevel's thread; CHILD: for a
+ * child of another process, else for a change of the monitors */
+void update_window_surface_region( HWND hwnd, BOOL child )
 {
     WND *win = get_win_ptr( hwnd );
 
     if (!win || win == WND_DESKTOP || win == WND_OTHER_PROCESS) return;
-    win->flags |= WIN_OTHER_PROCESS_CHILD;
+    if (child) win->flags |= WIN_OTHER_PROCESS_CHILD;
     release_win_ptr( win );
     update_surface_region( hwnd );
 }

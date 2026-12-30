@@ -4637,6 +4637,8 @@ static void move_windows_to_monitors( const struct monitor_places *before )
         int width, height, len;
 
         if (!(style & WS_VISIBLE) || (style & WS_MINIMIZE)) continue;
+        /* its borders are cut off at its monitor's edges (clip_to_monitor) */
+        if (style & WS_MAXIMIZE) send_notify_message( list[i], WM_WINE_SURFACEREGION, 1, 0, FALSE );
         if (!get_window_rect( list[i], &rect, get_thread_dpi() )) continue;
         if (!(old = find_monitor_place( before, &rect )) || find_monitor_place( &now, &rect )) continue;
         /* the frames of Linux windows follow them, which the window manager moves */
