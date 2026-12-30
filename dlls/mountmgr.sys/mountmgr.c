@@ -595,6 +595,7 @@ NTSTATUS WINAPI DriverEntry( DRIVER_OBJECT *driver, UNICODE_STRING *path )
 
     driver->MajorFunction[IRP_MJ_CREATE] = mountmgr_create;
     driver->MajorFunction[IRP_MJ_DEVICE_CONTROL] = mountmgr_ioctl;
+    init_drive_changes();
 
     if (!(status = IoCreateDevice( driver, 0, &device_mount_point_manager, 0, 0, FALSE, &device )))
         status = IoCreateSymbolicLink( &object_mount_point_manager, &device_mount_point_manager );

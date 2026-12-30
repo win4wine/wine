@@ -65,6 +65,9 @@ enum mountmgr_fs_type
     MOUNTMGR_FS_TYPE_UDF,
 };
 
+/* a section with a LONG that counts the changes to the drives (win4wine) */
+#define MOUNTMGR_DRIVE_CHANGES_NAME L"Global\\__wine_drive_changes"
+
 struct mountmgr_unix_drive
 {
     ULONG     size;

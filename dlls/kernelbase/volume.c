@@ -38,6 +38,7 @@
 #include "ddk/wdm.h"
 #include "kernelbase.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(volume);
 
@@ -107,11 +108,34 @@ static BOOL open_device_root( LPCWSTR root, HANDLE *handle )
     return set_ntstatus( status );
 }
 
+/* The mount manager's count of the changes to the drives; NULL before it runs. */
+static const LONG *get_drive_changes(void)
+{
+    static const LONG *drive_changes;
+    const LONG *ptr = ReadPointerAcquire( (void **)&drive_changes );
+    HANDLE mapping;
+
+    if (ptr || !(mapping = OpenFileMappingW( FILE_MAP_READ, FALSE, MOUNTMGR_DRIVE_CHANGES_NAME ))) return ptr;
+    if ((ptr = MapViewOfFile( mapping, FILE_MAP_READ, 0, 0, sizeof(*ptr) )) &&
+        InterlockedCompareExchangePointer( (void **)&drive_changes, (void *)ptr, NULL ))
+    {
+        UnmapViewOfFile( ptr );
+        ptr = ReadPointerAcquire( (void **)&drive_changes );
+    }
+    CloseHandle( mapping );
+    return ptr;
+}
+
 /* query the type of a drive from the mount manager */
 static DWORD get_mountmgr_drive_type( LPCWSTR root )
 {
+    static LONG64 types[26];  /* the count of changes and the type + 1 */
     HANDLE mgr;
     struct mountmgr_unix_drive data;
+    const LONG *drive_changes;
+    LONG changes = 0;
+    LONG64 known = 0;
+    int drive;
     DWORD br;
 
     memset( &data, 0, sizeof(data) );
@@ -124,6 +148,18 @@ static DWORD get_mountmgr_drive_type( LPCWSTR root )
         data.letter = curdir[0];
     }
 
+    /* XP's Explorer asks more than a hundred times while a folder window opens */
+    drive = (data.letter | 0x20) - 'a';
+    if ((drive_changes = get_drive_changes()))
+    {
+        changes = ReadAcquire( drive_changes );
+        if (drive >= 0 && drive < ARRAY_SIZE(types))
+        {
+            known = InterlockedCompareExchange64( &types[drive], 0, 0 );
+            if ((DWORD)known && (LONG)(known >> 32) == changes) return (DWORD)known - 1;
+        }
+    }
+
     mgr = CreateFileW( MOUNTMGR_DOS_DEVICE_NAME, GENERIC_READ,
                        FILE_SHARE_READ|FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, 0 );
     if (mgr == INVALID_HANDLE_VALUE) return DRIVE_UNKNOWN;
@@ -131,6 +167,8 @@ static DWORD get_mountmgr_drive_type( LPCWSTR root )
     if (!DeviceIoControl( mgr, IOCTL_MOUNTMGR_QUERY_UNIX_DRIVE, &data, sizeof(data), &data,
                           sizeof(data), &br, NULL ) && GetLastError() != ERROR_MORE_DATA)
         data.type = DRIVE_UNKNOWN;
+    else if (drive_changes && drive >= 0 && drive < ARRAY_SIZE(types))
+        InterlockedCompareExchange64( &types[drive], ((LONG64)changes << 32) | (data.type + 1), known );
 
     CloseHandle( mgr );
     return data.type;
@@ -556,7 +594,45 @@ static BOOL is_volume_guid_path( LPCWSTR root )
 /***********************************************************************
  *           GetDriveTypeW   (kernelbase.@)
  */
+static UINT get_drive_type( LPCWSTR root );
+
+/* win4wine: XP's Explorer asks for the types of all drives again and again
+ * while a folder window opens, and the answer takes opening the root. A known
+ * type stands while the mount manager reports no change, the root is there,
+ * and for a second: what is mounted there by hand is not the mount manager's. */
 UINT WINAPI DECLSPEC_HOTPATCH GetDriveTypeW( LPCWSTR root )
+{
+    static struct { LONG64 type; DWORD tick; } known[26];  /* the count of changes and the type + 1 */
+    const LONG *drive_changes;
+    DWORD tick = GetTickCount();
+    LONG changes;
+    LONG64 last;
+    int drive;
+    UINT ret;
+
+    if (!win4wine_external_shell() || !root || root[0] >= 0x80 || root[1] != ':' || root[2] != '\\' || root[3])
+        return get_drive_type( root );
+    drive = (root[0] | 0x20) - 'a';
+    if (drive < 0 || drive >= ARRAY_SIZE(known) || !(drive_changes = get_drive_changes()))
+        return get_drive_type( root );
+
+    changes = ReadAcquire( drive_changes );
+    last = InterlockedCompareExchange64( &known[drive].type, 0, 0 );
+    if ((DWORD)last && (LONG)(last >> 32) == changes && tick - known[drive].tick < 1000 &&
+        GetFileAttributesW( root ) != INVALID_FILE_ATTRIBUTES)
+        return (DWORD)last - 1;
+
+    ret = get_drive_type( root );
+    if (ret != DRIVE_NO_ROOT_DIR && ret != DRIVE_UNKNOWN && GetFileAttributesW( root ) != INVALID_FILE_ATTRIBUTES)
+    {
+        InterlockedCompareExchange64( &known[drive].type, 0, last );
+        known[drive].tick = tick;
+        InterlockedCompareExchange64( &known[drive].type, ((LONG64)changes << 32) | (ret + 1), 0 );
+    }
+    return ret;
+}
+
+static UINT get_drive_type( LPCWSTR root )
 {
     FILE_FS_DEVICE_INFORMATION info;
     WCHAR mount_points[MAX_PATH];

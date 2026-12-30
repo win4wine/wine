@@ -129,6 +129,24 @@ static CRITICAL_SECTION_DEBUG critsect_debug =
 };
 static CRITICAL_SECTION device_section = { &critsect_debug, -1, 0, 0, 0, 0 };
 
+static LONG *drive_changes;  /* read by kernelbase's GetDriveType */
+
+/* The count of the changes to the drives, in a section that every process can
+ * see: a drive's type need not be asked for again while it stays the same. */
+void init_drive_changes(void)
+{
+    HANDLE mapping = CreateFileMappingW( INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(*drive_changes),
+                                         MOUNTMGR_DRIVE_CHANGES_NAME );
+    /* the handle stays open: the name goes with it */
+    if (mapping) drive_changes = MapViewOfFile( mapping, FILE_MAP_WRITE, 0, 0, 0 );
+}
+
+/* Within device_section, after a change */
+static void drives_changed(void)
+{
+    if (drive_changes) InterlockedIncrement( drive_changes );
+}
+
 static const GUID *get_default_uuid( int letter )
 {
     static GUID guid;
@@ -1332,6 +1350,7 @@ found:
     if (!status) status = set_volume_info( volume, NULL, unix_device, mount_point, type, guid, label, disk_serial );
     if (!status && scsi_info) create_scsi_entry( volume, scsi_info );
     if (volume) release_volume( volume );
+    drives_changed();
     LeaveCriticalSection( &device_section );
     return status;
 }
@@ -1350,6 +1369,7 @@ NTSTATUS remove_volume( const char *udi )
         status = STATUS_SUCCESS;
         break;
     }
+    drives_changed();
     LeaveCriticalSection( &device_section );
     return status;
 }
@@ -1484,6 +1504,7 @@ found:
 
 done:
     if (volume) release_volume( volume );
+    drives_changed();
     LeaveCriticalSection( &device_section );
     if (notify != -1) send_notify( notify, event, flags );
     return status;
@@ -1535,6 +1556,7 @@ NTSTATUS remove_dos_device( int letter, const char *udi )
         status = STATUS_SUCCESS;
         break;
     }
+    drives_changed();
     LeaveCriticalSection( &device_section );
     /* Without DBTF_MEDIA: the drive is gone, not only what was in it. XP's
      * Explorer keeps the drive otherwise. */

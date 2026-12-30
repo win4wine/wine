@@ -98,6 +98,7 @@ extern NTSTATUS add_dos_device( int letter, const char *udi, const char *device,
                                 const char *disk_serial, const char *label, const struct scsi_info *info,
                                 const struct hotplug_info *hotplug );
 extern NTSTATUS remove_dos_device( int letter, const char *udi );
+extern void init_drive_changes(void);
 extern NTSTATUS query_unix_drive( void *buff, SIZE_T insize, SIZE_T outsize,
                                   IO_STATUS_BLOCK *iosb );
 
