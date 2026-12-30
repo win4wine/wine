@@ -48,6 +48,7 @@
 #include "xcomposite.h"
 #include "wine/server.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 #include "wine/list.h"
 #include "wine/vulkan.h"
 #include "wine/vulkan_driver.h"
@@ -771,6 +772,14 @@ struct x11drv_thread_data *x11drv_init_thread_data(void)
  */
 BOOL X11DRV_SystemParametersInfo( UINT action, UINT int_param, void *ptr_param, UINT flags )
 {
+    /* win4wine: the XP, Windows 7 and Windows 2000 sessions start the screen
+     * savers themselves, so whether one is active is the user's setting, not
+     * the X server's blanking timer. */
+    if ((win4wine_shell() == WIN4WINE_SHELL_XP || win4wine_shell() == WIN4WINE_SHELL_WIN7 ||
+         win4wine_shell() == WIN4WINE_SHELL_WIN2K) &&
+        (action == SPI_GETSCREENSAVEACTIVE || action == SPI_SETSCREENSAVEACTIVE))
+        return FALSE;  /* win32u keeps ScreenSaveActive in the registry */
+
     switch (action)
     {
     case SPI_GETSCREENSAVEACTIVE:
