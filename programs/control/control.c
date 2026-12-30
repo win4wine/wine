@@ -116,6 +116,21 @@ static void launch_folder(const WCHAR *folder)
 
 #define CONTROL_PANEL L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\::{21EC2020-3AEA-1069-A2DD-08002B30309D}"
 
+/* In the Windows 7 shell's session, "control system" (the Computer's
+ * Properties in the Start menu) opens Windows 7's System page in the shell's
+ * Control Panel window, as on Windows 7, when its systemcpl.dll is there. */
+static void launch_system_page(void)
+{
+    WCHAR path[MAX_PATH];
+    UINT length = GetSystemDirectoryW(path, ARRAY_SIZE(path));
+
+    if (win4wine_shell() != WIN4WINE_SHELL_WIN7) return;
+    if (!length || length + ARRAY_SIZE(L"\\systemcpl.dll") > ARRAY_SIZE(path)) return;
+    lstrcatW(path, L"\\systemcpl.dll");
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return;
+    launch_folder(L"shell:::{BB06C0E4-D293-4f75-8A90-CB05B6477EEE}");
+}
+
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpszCmdLine, INT nCmdShow)
 {
     InitCommonControls();
@@ -142,6 +157,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpszCmdLine, INT nC
         launch(L"main.cpl @1");
     if (!lstrcmpiW(lpszCmdLine, L"MOUSE"))
         launch(L"main.cpl");
+    if (!lstrcmpiW(lpszCmdLine, L"SYSTEM"))
+        launch_system_page();
     if (!lstrcmpiW(lpszCmdLine, L"PORTS"))
         launch(L"sysdm.cpl,,1");
     if (!lstrcmpiW(lpszCmdLine, L"PRINTERS"))
