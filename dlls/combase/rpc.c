@@ -669,22 +669,23 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, DWORD clscontext, REFIID rii
     IStream *stream = NULL;
     ULARGE_INTEGER newpos;
     LARGE_INTEGER seekto;
-    int tries = 0;
+    BOOL first = TRUE;
     ULONG length;
     HRESULT hr;
     struct server_start start = { .mutex = NULL }, *cur;
     struct tlsdata *tlsdata;
-    static const int MAXTRIES = 30; /* 30 seconds */
+    static const DWORD MAXWAIT = 30000; /* 30 seconds */
+    DWORD first_ticks = 0, waited, delay;
+    HANDLE process = 0;
 
     TRACE("clsid %s, riid %s\n", debugstr_guid(rclsid), debugstr_guid(riid));
 
     if (FAILED(hr = com_get_tlsdata(&tlsdata)))
         return hr;
 
-    while (tries++ < MAXTRIES)
+    for (;;)
     {
         DWORD index, start_ticks;
-        HANDLE process = 0;
         BOOL nested = FALSE;
 
         if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, &objref)))
@@ -692,11 +693,11 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, DWORD clscontext, REFIID rii
 
         /* A call that arrives on this thread while it waits for the server it
          * started (its messages are dispatched) waits for that server too. */
-        if (tries == 1)
+        if (first)
             for (cur = tlsdata->server_start; cur; cur = cur->next)
                 if (IsEqualCLSID(&cur->clsid, rclsid)) nested = TRUE;
 
-        if (tries == 1 && !nested)
+        if (first && !nested)
         {
             /* One server for the class: activations made at the same time (the
              * thumbnails of a folder, each asking for the surrogate) wait for
@@ -707,7 +708,7 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, DWORD clscontext, REFIID rii
             StringFromGUID2(rclsid, name + wcslen(name), CHARS_IN_GUID);
             if ((start.mutex = CreateMutexW(NULL, FALSE, name)))
             {
-                CoWaitForMultipleHandles(0, MAXTRIES * 1000, 1, &start.mutex, &index);
+                CoWaitForMultipleHandles(0, MAXWAIT, 1, &start.mutex, &index);
                 start.clsid = *rclsid;
                 start.next = tlsdata->server_start;
                 tlsdata->server_start = &start;
@@ -722,25 +723,37 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, DWORD clscontext, REFIID rii
             }
         }
 
-        /* Wait for one second, even if messages arrive. */
+        if (first) first_ticks = GetTickCount();
+        first = FALSE;
+        if ((waited = GetTickCount() - first_ticks) >= MAXWAIT) break;
+
+        /* Ask often at first: most servers are there within a fraction of a
+         * second. Wait for the whole time, even if messages arrive. */
+        delay = min(max(waited / 8, 20), 1000);
         start_ticks = GetTickCount();
         do
         {
-            if (SUCCEEDED(CoWaitForMultipleHandles(0, 1000, (process != 0), &process, &index)) && process && !index)
+            if (SUCCEEDED(CoWaitForMultipleHandles(0, delay, (process != 0), &process, &index)) && process && !index)
             {
                 WARN("Server for %s failed to start.\n", debugstr_guid(rclsid));
                 CloseHandle(process);
                 end_server_start(&start);
                 return E_NOINTERFACE;
             }
-        } while (GetTickCount() - start_ticks < 1000);
+        } while (GetTickCount() - start_ticks < delay);
 
-        if (process) CloseHandle(process);
+        /* One that ends later may have started another process. */
+        if (process && GetTickCount() - first_ticks >= 1000)
+        {
+            CloseHandle(process);
+            process = 0;
+        }
     }
 
+    if (process) CloseHandle(process);
     end_server_start(&start);
 
-    if (!objref || tries >= MAXTRIES)
+    if (!objref)
         return E_NOINTERFACE;
 
     if (SUCCEEDED(hr = CreateStreamOnHGlobal(0, TRUE, &stream)))
