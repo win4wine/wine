@@ -762,6 +762,20 @@ static HWND win7_stub_window(const struct applet_info *info)
     return stub;
 }
 
+/* win4wine: opens Windows 7's Power Options page (powercpl.dll's Control
+ * Panel item) in the shell's Control Panel window, when it is registered. */
+static BOOL win7_power_options_page(void)
+{
+    HKEY key;
+
+    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, L"CLSID\\{025A5937-A6BE-4686-A844-36FE4BEC8B6D}\\Instance", 0,
+                      KEY_READ, &key))
+        return FALSE;
+    RegCloseKey(key);
+    return (INT_PTR)ShellExecuteW(NULL, NULL, L"explorer.exe", L"shell:::{025A5937-A6BE-4686-A844-36FE4BEC8B6D}",
+                                  NULL, SW_SHOWNORMAL) > 32;
+}
+
 static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
    /* forms to parse:
     *	foo.cpl,@sp,str
@@ -883,7 +897,20 @@ static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
              * no parameters, which Windows 7's applets do not expect). */
             BOOL handled = FALSE;
 
-            if (extraPmts)
+            /* win4wine: Power Options without parameters is its Control Panel
+             * page on Windows 7 ("control powercfg.cpl"), which the applet does
+             * not open: the shell's Control Panel window opens it, when
+             * powercpl.dll's page is there. Without it, the session opens the
+             * advanced settings, as "powercfg.cpl,,3". */
+            if ((!extraPmts || !*extraPmts) && !wcsicmp(PathFindFileNameW(buffer), L"powercfg.cpl"))
+            {
+                if (win7_power_options_page())
+                    handled = TRUE;
+                else
+                    extraPmts = (WCHAR *)L"3";
+            }
+
+            if (!handled && extraPmts)
             {
                 handled = applet->proc(applet->hWnd, CPL_STARTWPARMSW, sp, (LPARAM)extraPmts);
                 if (!handled)
