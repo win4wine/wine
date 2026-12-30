@@ -354,6 +354,20 @@ static BOOL themed_tool_window(DWORD exstyle)
         && (MSSTYLES_ActiveThemeFormat4() || win4wine_shell() == WIN4WINE_SHELL_XP);
 }
 
+/* The frame around a captioned window: the sizing frame's, or the dialog
+ * frame's without WS_THICKFRAME, except in Windows 7, which gives every
+ * top-level captioned window of a program made for Windows Vista and later
+ * (subsystem version 6 or more) the sizing frame's (as win32u does). */
+static int frame_width(DWORD style, BOOL vertical)
+{
+    static int wide = -1;
+
+    if (wide < 0) wide = win4wine_shell() == WIN4WINE_SHELL_WIN7 && HIWORD(GetProcessVersion(0)) >= 6;
+    if ((style & WS_THICKFRAME) || wide)
+        return GetSystemMetrics(vertical ? SM_CYFRAME : SM_CXFRAME);
+    return GetSystemMetrics(vertical ? SM_CYDLGFRAME : SM_CXDLGFRAME);
+}
+
 /* Caption button assets are independent of the classic SM_CXSIZE values.
  * Share their true geometry between painting and hit testing. */
 static void themed_caption_geometry(HWND hwnd, HTHEME theme, RECT *caption, RECT buttons[3])
@@ -362,7 +376,7 @@ static void themed_caption_geometry(HWND hwnd, HTHEME theme, RECT *caption, RECT
     SIZE image;
     UINT dpi = GetDpiForWindow(hwnd);
     DWORD style = GetWindowLongW(hwnd, GWL_STYLE);
-    int border_x = GetSystemMetrics(style & WS_THICKFRAME ? SM_CXFRAME : SM_CXDLGFRAME);
+    int border_x = frame_width(style, FALSE);
     /* XP keeps 2px between the buttons and to the frame at every DPI. */
     int gap = 2, padding = 2;
     int width = GetSystemMetrics(SM_CXSIZE), height = GetSystemMetrics(SM_CYSIZE) - 2;
@@ -370,7 +384,7 @@ static void themed_caption_geometry(HWND hwnd, HTHEME theme, RECT *caption, RECT
     GetWindowRect(hwnd, &window);
     OffsetRect(&window, -window.left, -window.top);
     *caption = window;
-    caption->bottom = GetSystemMetrics(style & WS_THICKFRAME ? SM_CYFRAME : SM_CYDLGFRAME)
+    caption->bottom = frame_width(style, TRUE)
         + GetSystemMetrics(SM_CYCAPTION) - 1;
     /* XP's caption is SM_CYCAPTION high also when the style's image is lower,
      * and its buttons are two pixels below the frame: Luna's 29 rows with
@@ -393,8 +407,7 @@ static void themed_caption_geometry(HWND hwnd, HTHEME theme, RECT *caption, RECT
      * 13x13 for 17x17 on the reference XP machine) */
     if (themed_tool_window(GetWindowLongW(hwnd, GWL_EXSTYLE)))
     {
-        caption->bottom = GetSystemMetrics(style & WS_THICKFRAME ? SM_CYFRAME : SM_CYDLGFRAME)
-            + GetSystemMetrics(SM_CYSMCAPTION) - 1;
+        caption->bottom = frame_width(style, TRUE) + GetSystemMetrics(SM_CYSMCAPTION) - 1;
         width = GetSystemMetrics(SM_CXSMSIZE) - 4;
         height = GetSystemMetrics(SM_CYSMSIZE) - 4;
     }
@@ -427,8 +440,8 @@ LRESULT WINAPI Win4WineNcHitTest(HWND hwnd, LPARAM coordinates, LRESULT original
     CloseThemeData(theme);
     GetWindowRect(hwnd, &window);
     point.x -= window.left; point.y -= window.top;
-    border_x = GetSystemMetrics(style & WS_THICKFRAME ? SM_CXFRAME : SM_CXDLGFRAME);
-    border_y = GetSystemMetrics(style & WS_THICKFRAME ? SM_CYFRAME : SM_CYDLGFRAME);
+    border_x = frame_width(style, FALSE);
+    border_y = frame_width(style, TRUE);
     if (original == HTSYSMENU && point.x >= border_x + GetSystemMetrics(SM_CXSMICON)
         + MulDiv(3, GetDpiForWindow(hwnd), 96)) return HTCAPTION;
     /* XP's public NC hit regions include caption padding around the images.
@@ -486,7 +499,7 @@ BOOL WINAPI Win4WineCaptionBand(HWND hwnd, RECT *band)
     GetClientRect(hwnd, &client);
     ClientToScreen(hwnd, &origin);
     OffsetRect(&client, origin.x - window.left, origin.y - window.top);
-    border_y = GetSystemMetrics(style & WS_THICKFRAME ? SM_CYFRAME : SM_CYDLGFRAME);
+    border_y = frame_width(style, TRUE);
     themed_caption_geometry(hwnd, theme, band, buttons);
     /* As draw_non_client stretches the caption image. */
     band->bottom = max(band->bottom, min(border_y + GetSystemMetrics(themed_tool_window(exstyle) ? SM_CYSMCAPTION
@@ -532,8 +545,8 @@ static BOOL draw_non_client(HWND hwnd, HDC target, BOOL paint)
         saved = SaveDC(dc);
         GetWindowRect(hwnd, &part);
         OffsetRect(&part, -part.left, -part.top);
-        border_x = GetSystemMetrics(style & WS_THICKFRAME ? SM_CXFRAME : SM_CXDLGFRAME);
-        border_y = GetSystemMetrics(style & WS_THICKFRAME ? SM_CYFRAME : SM_CYDLGFRAME);
+        border_x = frame_width(style, FALSE);
+        border_y = frame_width(style, TRUE);
         part.right -= border_x + GetSystemMetrics(SM_CXSIZE);
         part.left = part.right - GetSystemMetrics(SM_CXSIZE);
         part.top = border_y + 2;
@@ -568,8 +581,8 @@ static BOOL draw_non_client(HWND hwnd, HDC target, BOOL paint)
     active = caption_active(hwnd);
     maximized = IsZoomed(hwnd) || !!GetPropW(hwnd, L"Win4WineMaximized");
     state = active ? CS_ACTIVE : CS_INACTIVE;
-    border_x = GetSystemMetrics(style & WS_THICKFRAME ? SM_CXFRAME : SM_CXDLGFRAME);
-    border_y = GetSystemMetrics(style & WS_THICKFRAME ? SM_CYFRAME : SM_CYDLGFRAME);
+    border_x = frame_width(style, FALSE);
+    border_y = frame_width(style, TRUE);
     caption_height = GetSystemMetrics(tool ? SM_CYSMCAPTION : SM_CYCAPTION) - 1;
     themed_caption_geometry(hwnd, theme, &caption, buttons);
     /* The buttons and title are placed against the raw caption height, but XP

@@ -51,6 +51,49 @@ static BOOL has_thick_frame( UINT style, UINT ex_style )
     return (style & WS_THICKFRAME) && (style & (WS_DLGFRAME|WS_BORDER)) != WS_DLGFRAME;
 }
 
+/* Whether a visual style is active (uxtheme's ThemeActive), read again at
+ * most twice a second */
+static BOOL visual_style_active(void)
+{
+    static const WCHAR theme_activeW[] = {'T','h','e','m','e','A','c','t','i','v','e',0};
+    static DWORD last;
+    static BOOL active;
+    DWORD now = NtGetTickCount();
+
+    if (!last || now - last > 500)
+    {
+        char buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[4 * sizeof(WCHAR)])];
+        KEY_VALUE_PARTIAL_INFORMATION *value = (void *)buffer;
+        HKEY key;
+
+        active = FALSE;
+        if ((key = reg_open_hkcu_key( "Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager" )))
+        {
+            if (query_reg_value( key, theme_activeW, value, sizeof(buffer) ) && value->Type == REG_SZ)
+                active = ((WCHAR *)value->Data)[0] != '0';
+            NtClose( key );
+        }
+        last = now ? now : 1;
+    }
+    return active;
+}
+
+/* Windows 7's visual styles (Basic and Aero) give every top-level window
+ * with a caption of a program made for Windows Vista and later (subsystem
+ * version 6 or more) the sizing frame's width, padded border included (8
+ * pixels at 96 DPI), with or without WS_THICKFRAME; only WS_THICKFRAME's
+ * frame resizes. An older program's windows without WS_THICKFRAME, and all
+ * with the classic look, keep the dialog frame (3 pixels; probes linked for
+ * 6.1 and 4.0 on Windows 7 SP1). */
+static BOOL has_wide_frame( UINT style, UINT ex_style )
+{
+    static int win7 = -1;
+    if ((style & WS_CAPTION) != WS_CAPTION || (style & WS_CHILD) || (ex_style & WS_EX_MDICHILD)) return FALSE;
+    if (win7 < 0) win7 = win4wine_shell() == WIN4WINE_SHELL_WIN7 &&
+                         NtCurrentTeb()->Peb->ImageSubSystemMajorVersion >= 6;
+    return win7 && visual_style_active();
+}
+
 static BOOL has_thin_frame( UINT style )
 {
     return (style & WS_BORDER) || !(style & (WS_CHILD | WS_POPUP));
@@ -264,7 +307,7 @@ BOOL adjust_window_rect( RECT *rect, DWORD style, BOOL menu, DWORD ex_style, UIN
     else if ((ex_style & WS_EX_DLGMODALFRAME) || (style & (WS_THICKFRAME|WS_DLGFRAME)))
         adjust = 2; /* outer */
 
-    if (style & WS_THICKFRAME)
+    if ((style & WS_THICKFRAME) || has_wide_frame( style, ex_style ))
         adjust += ncm.iBorderWidth + ncm.iPaddedBorderWidth; /* The resize border */
 
     if ((style & (WS_BORDER|WS_DLGFRAME)) || (ex_style & WS_EX_DLGMODALFRAME))
@@ -1166,7 +1209,7 @@ static void get_inside_rect( HWND hwnd, enum coords_relative relative, RECT *rec
     get_window_rect_rel( hwnd, relative, rect, get_thread_dpi() );
 
     /* Remove frame from rectangle */
-    if (has_thick_frame( style, ex_style ))
+    if (has_thick_frame( style, ex_style ) || has_wide_frame( style, ex_style ))
     {
         InflateRect( rect, -get_system_metrics( SM_CXFRAME ), -get_system_metrics( SM_CYFRAME ));
     }
@@ -1210,7 +1253,7 @@ static void draw_nc_frame( HDC  hdc, RECT  *rect, BOOL  active, DWORD style, DWO
 {
     INT width, height;
 
-    if (style & WS_THICKFRAME)
+    if ((style & WS_THICKFRAME) || has_wide_frame( style, ex_style ))
     {
         width  = get_system_metrics( SM_CXFRAME ) - get_system_metrics( SM_CXDLGFRAME );
         height = get_system_metrics( SM_CYFRAME ) - get_system_metrics( SM_CYDLGFRAME );
@@ -2186,7 +2229,10 @@ LRESULT handle_nc_hit_test( HWND hwnd, POINT pt )
     }
     else  /* No thick frame */
     {
-        if (has_dialog_frame( style, ex_style ))
+        if (has_wide_frame( style, ex_style ))
+            InflateRect( &rects.window, -get_system_metrics( SM_CXFRAME ),
+                         -get_system_metrics( SM_CYFRAME ));
+        else if (has_dialog_frame( style, ex_style ))
             InflateRect( &rects.window, -get_system_metrics( SM_CXDLGFRAME ),
                          -get_system_metrics( SM_CYDLGFRAME ));
         else if (has_thin_frame( style ))
