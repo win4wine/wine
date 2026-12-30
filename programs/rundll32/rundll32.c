@@ -36,6 +36,7 @@
 /* Exclude rarely-used stuff from Windows headers */
 #define WIN32_LEAN_AND_MEAN
 #include "windows.h"
+#include "cpl.h"
 #include "wine/winbase16.h"
 #include "wine/asm.h"
 #include "wine/debug.h"
@@ -317,6 +318,202 @@ static void reexec_self( WCHAR *args, WORD machine )
     Wow64RevertWow64FsRedirection(cookie);
 }
 
+/* What a console tells its property sheet, Windows' console.dll, and gets back
+ * (XP, 2000 and ReactOS: in a section whose handle is CPlApplet's window). */
+#pragma pack(push,4)
+struct console_state
+{
+    ULONG    size;
+    COORD    buffer_size;
+    COORD    window_size;
+    POINT    window_pos;
+    COORD    font_size;
+    ULONG    font_family;
+    ULONG    font_weight;
+    WCHAR    face_name[LF_FACESIZE];
+    ULONG    cursor_size;
+    BOOL     full_screen;
+    BOOL     quick_edit;
+    BOOL     auto_position;
+    BOOL     insert_mode;
+    USHORT   screen_attr;
+    USHORT   popup_attr;
+    BOOL     history_no_dup;
+    ULONG    history_size;
+    ULONG    history_buffers;
+    COLORREF color_table[16];
+    ULONG    code_page;
+    ULONG    window;
+    WCHAR    title[1];
+};
+#pragma pack(pop)
+
+/* The same for Windows 7's, which the console calls in its own process:
+ * CONSOLE_STATE_INFO in winconp.h of Microsoft's published console sources. */
+struct console_state_win7
+{
+    COORD    buffer_size;
+    COORD    window_size;
+    int      window_x;
+    int      window_y;
+    COORD    font_size;
+    UINT     font_family;
+    UINT     font_weight;
+    WCHAR    face_name[LF_FACESIZE];
+    UINT     cursor_size;
+    UINT     full_screen : 1;
+    UINT     quick_edit : 1;
+    UINT     auto_position : 1;
+    UINT     insert_mode : 1;
+    UINT     history_no_dup : 1;
+    UINT     full_screen_supported : 1;
+    UINT     update_values : 1;
+    UINT     defaults : 1;
+    WORD     screen_attr;
+    WORD     popup_attr;
+    UINT     history_size;
+    UINT     history_buffers;
+    COLORREF color_table[16];
+    HWND     window;
+    HICON    icon;
+    WCHAR   *title;
+    WCHAR   *link_title;
+    UINT     code_page;
+    UINT     reserved[32];
+};
+
+#define WM_CONSOLE_PROPERTIES_UPDATE (WM_USER + 201)
+#define WM_CONSOLE_PROPERTIES_END    (WM_USER + 202)
+
+static void console_properties_win7( APPLET_PROC applet, HWND window, HANDLE section )
+{
+    struct console_state_win7 info = { .window = window, .defaults = !section };
+    struct console_state *state = NULL;
+
+    if (section)
+    {
+        if (!(state = MapViewOfFile( section, FILE_MAP_ALL_ACCESS, 0, 0, 0 ))) return;
+        info.buffer_size     = state->buffer_size;
+        info.window_size     = state->window_size;
+        info.window_x        = state->window_pos.x;
+        info.window_y        = state->window_pos.y;
+        info.font_size       = state->font_size;
+        info.font_family     = state->font_family;
+        info.font_weight     = state->font_weight;
+        info.cursor_size     = state->cursor_size;
+        info.quick_edit      = !!state->quick_edit;
+        info.auto_position   = !!state->auto_position;
+        info.insert_mode     = !!state->insert_mode;
+        info.history_no_dup  = !!state->history_no_dup;
+        info.screen_attr     = state->screen_attr;
+        info.popup_attr      = state->popup_attr;
+        info.history_size    = state->history_size;
+        info.history_buffers = state->history_buffers;
+        info.title           = wcsdup( state->title );
+        info.code_page       = state->code_page;
+        memcpy( info.face_name, state->face_name, sizeof(info.face_name) );
+        memcpy( info.color_table, state->color_table, sizeof(info.color_table) );
+    }
+    info.icon = (HICON)SendMessageW( window, WM_GETICON, ICON_SMALL, 0 );
+
+    applet( window, CPL_DBLCLK, (LPARAM)&info, 0 );
+
+    if (!state || !info.update_values) return;
+    state->buffer_size     = info.buffer_size;
+    state->window_size     = info.window_size;
+    state->window_pos.x    = info.window_x;
+    state->window_pos.y    = info.window_y;
+    state->font_size       = info.font_size;
+    state->font_family     = info.font_family;
+    state->font_weight     = info.font_weight;
+    state->cursor_size     = info.cursor_size;
+    state->quick_edit      = info.quick_edit;
+    state->auto_position   = info.auto_position;
+    state->insert_mode     = info.insert_mode;
+    state->history_no_dup  = info.history_no_dup;
+    state->screen_attr     = info.screen_attr;
+    state->popup_attr      = info.popup_attr;
+    state->history_size    = info.history_size;
+    state->history_buffers = info.history_buffers;
+    memcpy( state->face_name, info.face_name, sizeof(info.face_name) );
+    memcpy( state->color_table, info.color_table, sizeof(info.color_table) );
+    SendMessageW( window, WM_CONSOLE_PROPERTIES_UPDATE, (WPARAM)section, 0 );
+}
+
+/* The values that Windows' setup gives the console: its TrueType fonts by code
+ * page (* for no bold face) and its languages. The property sheets stop without
+ * them, and Wine does not have them; what is there already stays. */
+static void set_default_values(void)
+{
+    static const WCHAR fontsW[] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Console\\TrueTypeFont";
+    static const WCHAR nlsW[] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Console\\Nls";
+    static const struct { const WCHAR *key, *name, *value; } values[] =
+    {
+        { fontsW, L"0", L"Lucida Console" },
+        { fontsW, L"932", L"*\xff2d\xff33 \x30b4\x30b7\x30c3\x30af" }, /* MS Gothic */
+        { fontsW, L"936", L"*\x65b0\x5b8b\x4f53" },                    /* NSimSun */
+        { fontsW, L"949", L"*\xad74\xb9bc\xccb4" },                    /* GulimChe */
+        { fontsW, L"950", L"*\x7d30\x660e\x9ad4" },                    /* MingLiU */
+        { nlsW, L"00000404", L"" }, { nlsW, L"00000409", L"" }, { nlsW, L"00000411", L"" },
+        { nlsW, L"00000412", L"" }, { nlsW, L"00000804", L"" },
+    };
+    unsigned int i;
+    HKEY key;
+
+    for (i = 0; i < ARRAY_SIZE(values); i++)
+    {
+        if (RegCreateKeyExW( HKEY_LOCAL_MACHINE, values[i].key, 0, NULL, 0,
+                             KEY_READ | KEY_WRITE, NULL, &key, NULL )) continue;
+        if (RegQueryValueExW( key, values[i].name, NULL, NULL, NULL, NULL ) == ERROR_FILE_NOT_FOUND)
+            RegSetValueExW( key, values[i].name, 0, REG_SZ, (const BYTE *)values[i].value,
+                            (wcslen( values[i].value ) + 1) * sizeof(WCHAR) );
+        RegCloseKey( key );
+    }
+}
+
+/* The console's raster fonts in all their sizes: Windows loads them at startup
+ * ([386Enh] in system.ini), they are not in the registry's list of fonts. */
+static void load_raster_fonts(void)
+{
+    static const WCHAR *names[] = { L"app932.fon", L"dosapp.fon", L"cga40woa.fon", L"cga80woa.fon",
+                                    L"ega40woa.fon", L"ega80woa.fon" };
+    BOOL japanese = GetOEMCP() == 932;
+    WCHAR path[MAX_PATH + 24];
+    unsigned int i, len = GetWindowsDirectoryW( path, MAX_PATH );
+
+    for (i = japanese ? 0 : 1; i < (japanese ? 1 : ARRAY_SIZE(names)); i++)
+    {
+        swprintf( path + len, ARRAY_SIZE(path) - len, L"\\Fonts\\%s", names[i] );
+        if (GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES) AddFontResourceExW( path, FR_PRIVATE, NULL );
+    }
+}
+
+/* rundll32 --console-properties WINDOW SECTION: a console's Properties, or its
+ * Defaults with no section, with the shell's own console.dll (conhost starts it) */
+static void console_properties( const WCHAR *args )
+{
+    HWND window;
+    HANDLE section;
+    WCHAR *end;
+    HMODULE module;
+    APPLET_PROC applet;
+
+    window = LongToHandle( wcstoul( args, &end, 0 ));
+    section = LongToHandle( wcstoul( end, NULL, 0 ));
+    set_default_values();
+    load_raster_fonts();
+
+    if ((module = LoadLibraryW( L"console.dll" )) && (applet = (void *)GetProcAddress( module, "CPlApplet" )) &&
+        applet( window, CPL_INIT, 0, 0 ))
+    {
+        if (win4wine_shell() == WIN4WINE_SHELL_WIN7) console_properties_win7( applet, window, section );
+        else applet( section ? (HWND)section : window, CPL_DBLCLK, 0, 0 );
+        applet( window, CPL_EXIT, 0, 0 );
+    }
+    else ERR( "no property sheet in console.dll, error %lu\n", GetLastError() );
+    SendMessageW( window, WM_CONSOLE_PROPERTIES_END, 0, 0 );
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE hOldInstance, LPWSTR szCmdLine, int nCmdShow)
 {
     HWND hWnd;
@@ -328,6 +525,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE hOldInstance, LPWSTR szCmdLine
     STARTUPINFOW info;
     ULONG_PTR cookie;
     ACTCTXW ctx;
+
+    if (win4wine_external_shell() && !wcsncmp( szCmdLine, L"--console-properties ", 21 ))
+    {
+        console_properties( szCmdLine + 21 );
+        return 0;
+    }
 
     /* Initialize the rundll32 class */
     register_class();
