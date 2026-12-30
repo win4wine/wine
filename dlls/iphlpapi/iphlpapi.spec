@@ -23,7 +23,7 @@
 @ stdcall ConvertInterfaceNameToLuidA( str ptr )
 @ stdcall ConvertInterfaceNameToLuidW( wstr ptr )
 #@ stub ConvertInterfacePhysicalAddressToLuid
-#@ stub ConvertIpv4MaskToLength
+@ stdcall ConvertIpv4MaskToLength(long ptr)
 @ stdcall ConvertLengthToIpv4Mask( long ptr )
 #@ stub ConvertRemoteInterfaceAliasToLuid
 #@ stub ConvertRemoteInterfaceGuidToLuid
@@ -163,31 +163,31 @@
 @ stdcall IcmpSendEcho(ptr long ptr long ptr ptr long long)
 @ stdcall if_indextoname(long ptr) IPHLP_if_indextoname
 @ stdcall if_nametoindex(str) IPHLP_if_nametoindex
-#@ stub InitializeIpForwardEntry
-#@ stub InitializeIpInterfaceEntry
-#@ stub InitializeUnicastIpAddressEntry
-#@ stub InternalCleanupPersistentStore
+@ stdcall InitializeIpForwardEntry(ptr)
+@ stdcall InitializeIpInterfaceEntry(ptr)
+@ stdcall InitializeUnicastIpAddressEntry(ptr)
+@ stdcall InternalCleanupPersistentStore(ptr ptr)
 #@ stub InternalCreateAnycastIpAddressEntry
 @ stub InternalCreateIpForwardEntry
-#@ stub InternalCreateIpForwardEntry2
+@ stdcall InternalCreateIpForwardEntry2(long ptr)
 @ stub InternalCreateIpNetEntry
 #@ stub InternalCreateIpNetEntry2
-#@ stub InternalCreateUnicastIpAddressEntry
+@ stdcall InternalCreateUnicastIpAddressEntry(long ptr)
 #@ stub InternalDeleteAnycastIpAddressEntry
 @ stub InternalDeleteIpForwardEntry
-#@ stub InternalDeleteIpForwardEntry2
+@ stdcall InternalDeleteIpForwardEntry2(long ptr)
 @ stub InternalDeleteIpNetEntry
 #@ stub InternalDeleteIpNetEntry2
-#@ stub InternalDeleteUnicastIpAddressEntry
+@ stdcall InternalDeleteUnicastIpAddressEntry(long ptr)
 #@ stub InternalFindInterfaceByAddress
 #@ stub InternalGetAnycastIpAddressEntry
 #@ stub InternalGetAnycastIpAddressTable
-#@ stub InternalGetForwardIpTable2
+@ stdcall InternalGetForwardIpTable2(long long ptr)
 #@ stub InternalGetIfEntry2
 @ stub InternalGetIfTable
 #@ stub InternalGetIfTable2
 @ stub InternalGetIpAddrTable
-#@ stub InternalGetIpForwardEntry2
+@ stdcall InternalGetIpForwardEntry2(long ptr)
 @ stub InternalGetIpForwardTable
 #@ stub InternalGetIpInterfaceEntry
 #@ stub InternalGetIpInterfaceTable
@@ -212,11 +212,11 @@
 #@ stub InternalGetUdpTableWithOwnerModule
 #@ stub InternalGetUdpTableWithOwnerPid
 #@ stub InternalGetUnicastIpAddressEntry
-#@ stub InternalGetUnicastIpAddressTable
+@ stdcall InternalGetUnicastIpAddressTable(long long ptr)
 @ stub InternalSetIfEntry
 @ stub InternalSetIpForwardEntry
 #@ stub InternalSetIpForwardEntry2
-#@ stub InternalSetIpInterfaceEntry
+@ stdcall InternalSetIpInterfaceEntry(long ptr)
 @ stub InternalSetIpNetEntry
 #@ stub InternalSetIpNetEntry2
 @ stub InternalSetIpStats
