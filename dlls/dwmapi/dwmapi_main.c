@@ -33,23 +33,24 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(dwmapi);
 
-/* Windows 7's shell (w7-explorer.exe) in win4wine's session: as on Windows 7
- * Basic, there is no desktop composition, so it chooses its basic looks (the
- * taskbar's window list shows as "BasicMenuMode", not over glass). */
-static BOOL win7_shell_process(void)
+/* Windows 7's shell and programs in win4wine's session: as on Windows 7
+ * Basic, there is no desktop composition, so they choose their basic looks
+ * (the taskbar's window list shows as "BasicMenuMode", not over glass; a
+ * ribbon leaves no room for a glass title bar). A program that declares
+ * support for Windows 8.1 or later, where composition is always on, keeps
+ * Wine's answer: GetVersionEx tells the others 6.2 at most. */
+static BOOL win7_basic_process(void)
 {
-    static int shell = -1;
+    static int basic = -1;
 
-    if (shell < 0)
+    if (basic < 0)
     {
-        WCHAR path[MAX_PATH];
-        DWORD len = GetModuleFileNameW( NULL, path, MAX_PATH );
-        const WCHAR *name = path + len;
+        OSVERSIONINFOW version = {sizeof(version)};
 
-        while (name > path && name[-1] != '\\' && name[-1] != '/') name--;
-        shell = win4wine_shell() == WIN4WINE_SHELL_WIN7 && !wcsicmp( name, L"w7-explorer.exe" );
+        basic = win4wine_shell() == WIN4WINE_SHELL_WIN7 && GetVersionExW( &version ) &&
+                (version.dwMajorVersion < 6 || (version.dwMajorVersion == 6 && version.dwMinorVersion < 3));
     }
-    return shell;
+    return basic;
 }
 
 /**********************************************************************
@@ -65,7 +66,7 @@ HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)
         return E_INVALIDARG;
 
     *enabled = FALSE;
-    if (win7_shell_process())
+    if (win7_basic_process())
         return S_OK;
     version.dwOSVersionInfoSize = sizeof(version);
     if (!RtlGetVersion(&version))
