@@ -7441,6 +7441,10 @@ ULONG_PTR WINAPI NtUserCallHwndParam( HWND hwnd, DWORD_PTR param, DWORD code )
         hold_window_frame( hwnd, param );
         return 0;
 
+    case NtUserCallHwndParam_FlushSurface:
+        flush_window_surface( hwnd );
+        return 0;
+
     case NtUserCallHwndParam_ClientToScreen:
         return client_to_screen( hwnd, (POINT *)param );
 

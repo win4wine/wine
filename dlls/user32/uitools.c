@@ -1649,8 +1649,19 @@ static LRESULT CALLBACK animation_proc( HWND hwnd, UINT msg, WPARAM wparam, LPAR
     return DefWindowProcW( hwnd, msg, wparam, lparam );
 }
 
+static RECT get_virtual_screen(void)
+{
+    RECT rect;
+    SetRect( &rect, 0, 0, GetSystemMetrics( SM_CXVIRTUALSCREEN ), GetSystemMetrics( SM_CYVIRTUALSCREEN ) );
+    OffsetRect( &rect, GetSystemMetrics( SM_XVIRTUALSCREEN ), GetSystemMetrics( SM_YVIRTUALSCREEN ) );
+    return rect;
+}
+
 /* Draws one frame of the caption that flies between two rectangles: the
- * window's own caption (Luna's when a visual style is active), icon and title. */
+ * window's own caption (Luna's when a visual style is active), icon and title.
+ * The popup is as large as the largest frame and its region is the frame: the
+ * new shape and picture are shown together. A popup that grew showed what was
+ * behind it in the new part until that was drawn. */
 static void draw_animation_frame( HWND window, HWND popup, const RECT *rect )
 {
     HTHEME (WINAPI *open_theme)( HWND, LPCWSTR );
@@ -1659,15 +1670,25 @@ static void draw_animation_frame( HWND window, HWND popup, const RECT *rect )
     HMODULE uxtheme = GetModuleHandleW( L"uxtheme.dll" );
     HTHEME theme = NULL;
     RECT client = {0, 0, rect->right - rect->left, rect->bottom - rect->top};
+    RECT screen = get_virtual_screen(), shown;
     NONCLIENTMETRICSW metrics = {.cbSize = sizeof(metrics)};
     WCHAR title[256];
     HFONT font = NULL, old_font;
     HICON icon;
     HDC dc;
 
-    NtUserSetWindowPos( popup, HWND_TOPMOST, rect->left, rect->top, client.right, client.bottom,
-                  SWP_NOACTIVATE | SWP_SHOWWINDOW );
-    if (!(dc = NtUserGetDCEx( popup, 0, DCX_WINDOW | DCX_CACHE ))) return;
+    /* A maximized window's caption is wider than the screen; so large a window
+     * gets another surface, white at first, whenever it moves. */
+    if (!IntersectRect( &shown, rect, &screen )) return;
+    NtUserSetWindowPos( popup, HWND_TOPMOST, shown.left, shown.top, 0, 0,
+                  SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW );
+    NtUserCallHwndParam( popup, TRUE, NtUserCallHwndParam_HoldFrame );
+    NtUserSetWindowRgn( popup, CreateRectRgn( 0, 0, shown.right - shown.left, shown.bottom - shown.top ), FALSE );
+    /* All of it is drawn here: a window just shown that still has to paint is
+     * kept off the screen. */
+    NtUserRedrawWindow( popup, NULL, 0, RDW_VALIDATE | RDW_NOERASE | RDW_NOFRAME | RDW_NOINTERNALPAINT );
+    if (!(dc = NtUserGetDCEx( popup, 0, DCX_WINDOW | DCX_CACHE ))) goto done;
+    SetViewportOrgEx( dc, rect->left - shown.left, rect->top - shown.top, NULL );
     if (uxtheme && (open_theme = (void *)GetProcAddress( uxtheme, "OpenThemeData" )) &&
         (draw_theme = (void *)GetProcAddress( uxtheme, "DrawThemeBackground" )) &&
         (close_theme = (void *)GetProcAddress( uxtheme, "CloseThemeData" )))
@@ -1708,7 +1729,10 @@ static void draw_animation_frame( HWND window, HWND popup, const RECT *rect )
         DeleteObject( font );
     }
     NtUserReleaseDC( popup, dc );
-    GdiFlush();
+done:
+    NtUserCallHwndParam( popup, FALSE, NtUserCallHwndParam_HoldFrame );
+    /* The caller only sleeps between the frames, which shows nothing. */
+    NtUserCallHwndParam( popup, 0, NtUserCallHwndParam_FlushSurface );
 }
 
 BOOL WINAPI DrawAnimatedRects( HWND hwnd, INT idAni, const RECT* lprcFrom, const RECT* lprcTo )
@@ -1732,7 +1756,10 @@ BOOL WINAPI DrawAnimatedRects( HWND hwnd, INT idAni, const RECT* lprcFrom, const
     wc.hInstance = GetModuleHandleW( NULL );
     RegisterClassW( &wc );
     if (!(popup = CreateWindowExW( WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-                                   class_name, L"", WS_POPUP, lprcFrom->left, lprcFrom->top, 1, 1,
+                                   class_name, L"", WS_POPUP, lprcFrom->left, lprcFrom->top,
+                                   min( max( lprcFrom->right - lprcFrom->left, lprcTo->right - lprcTo->left ),
+                                        GetSystemMetrics( SM_CXVIRTUALSCREEN ) ),
+                                   max( lprcFrom->bottom - lprcFrom->top, lprcTo->bottom - lprcTo->top ),
                                    NULL, NULL, wc.hInstance, NULL )))
         return TRUE;
     start = GetTickCount();

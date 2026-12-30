@@ -1476,6 +1476,7 @@ enum
     NtUserCallHwndParam_GetPrivateData,
     NtUserCallHwndParam_SetPrivateData,
     NtUserCallHwndParam_HoldFrame,
+    NtUserCallHwndParam_FlushSurface,
 };
 
 struct get_window_rects_params

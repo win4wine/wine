@@ -740,6 +740,26 @@ void hold_window_frame( HWND hwnd, BOOL hold )
     pthread_mutex_unlock( &held_surfaces_lock );
 }
 
+/*******************************************************************
+ *           flush_window_surface
+ *
+ * win4wine: show what has been drawn into HWND, for a program that draws
+ * again and again without waiting for messages.
+ */
+void flush_window_surface( HWND hwnd )
+{
+    struct window_surface *surface;
+    WND *win;
+
+    if (!(win = get_win_ptr( hwnd ))) return;
+    if (win == WND_OTHER_PROCESS || win == WND_DESKTOP) return;
+    if ((surface = win->surface)) window_surface_add_ref( surface );
+    release_win_ptr( win );
+    if (!surface) return;
+    window_surface_flush( surface );
+    window_surface_release( surface );
+}
+
 static BOOL frame_held( struct window_surface *surface )
 {
     DWORD now = NtGetTickCount();
