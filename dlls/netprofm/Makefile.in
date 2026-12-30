@@ -1,7 +1,9 @@
 MODULE    = netprofm.dll
-IMPORTS   = iphlpapi
+IMPORTS   = iphlpapi oleaut32 ole32 user32 advapi32
 
 SOURCES = \
 	list.c \
 	main.c \
-	netprofm.idl
+	netprofm.idl \
+	netprofm.rc \
+	private.c

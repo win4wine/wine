@@ -9152,6 +9152,18 @@ msgstr "standalone 宣言が正しくありません\n"
 msgid "Invalid xml version\n"
 msgstr "XML バージョンが正しくありません\n"
 
+#: dlls/netprofm/netprofm.rc:28
+msgid "Network"
+msgstr "ネットワーク"
+
+#: dlls/netprofm/netprofm.rc:29
+msgid "Unidentified network"
+msgstr "識別されていないネットワーク"
+
+#: dlls/netprofm/netprofm.rc:30
+msgid "<none>"
+msgstr "<なし>"
+
 #: dlls/oleacc/oleacc.rc:31
 msgid "unknown object"
 msgstr "未知のオブジェクト"

@@ -42,6 +42,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(netprofm);
 struct network
 {
     INetwork             INetwork_iface;
+    IPropertyBag         IPropertyBag_iface; /* win4wine: the network's properties (private.c) */
     LONG                 refs;
     struct list          entry;
     GUID                 id;
@@ -50,6 +51,7 @@ struct network
     VARIANT_BOOL         connected_to_internet_v6;
     VARIANT_BOOL         connected_v4;
     VARIANT_BOOL         connected_v6;
+    BOOL                 identified;
 };
 
 struct connection
@@ -299,6 +301,12 @@ static HRESULT WINAPI network_QueryInterface(
         IsEqualIID( riid, &IID_IUnknown ))
     {
         *obj = iface;
+        INetwork_AddRef( iface );
+        return S_OK;
+    }
+    else if (IsEqualIID( riid, &IID_IPropertyBag ))
+    {
+        *obj = &network->IPropertyBag_iface;
         INetwork_AddRef( iface );
         return S_OK;
     }
@@ -559,6 +567,47 @@ static const struct INetworkVtbl network_vtbl =
     network_SetCategory
 };
 
+static inline struct network *impl_from_IPropertyBag( IPropertyBag *iface )
+{
+    return CONTAINING_RECORD( iface, struct network, IPropertyBag_iface );
+}
+
+static HRESULT WINAPI network_bag_QueryInterface( IPropertyBag *iface, REFIID riid, void **obj )
+{
+    return INetwork_QueryInterface( &impl_from_IPropertyBag( iface )->INetwork_iface, riid, obj );
+}
+
+static ULONG WINAPI network_bag_AddRef( IPropertyBag *iface )
+{
+    return INetwork_AddRef( &impl_from_IPropertyBag( iface )->INetwork_iface );
+}
+
+static ULONG WINAPI network_bag_Release( IPropertyBag *iface )
+{
+    return INetwork_Release( &impl_from_IPropertyBag( iface )->INetwork_iface );
+}
+
+static HRESULT WINAPI network_bag_Read( IPropertyBag *iface, LPCOLESTR name, VARIANT *var, IErrorLog *log )
+{
+    TRACE( "%p, %s\n", iface, debugstr_w(name) );
+    return network_property( name, impl_from_IPropertyBag( iface )->identified, var );
+}
+
+static HRESULT WINAPI network_bag_Write( IPropertyBag *iface, LPCOLESTR name, VARIANT *var )
+{
+    FIXME( "%p, %s\n", iface, debugstr_w(name) );
+    return E_NOTIMPL;
+}
+
+static const IPropertyBagVtbl network_bag_vtbl =
+{
+    network_bag_QueryInterface,
+    network_bag_AddRef,
+    network_bag_Release,
+    network_bag_Read,
+    network_bag_Write,
+};
+
 static struct network *create_network( const GUID *id )
 {
     struct network *ret;
@@ -568,6 +617,8 @@ static struct network *create_network( const GUID *id )
     ret->INetwork_iface.lpVtbl = &network_vtbl;
     ret->refs = 1;
     ret->id   = *id;
+    ret->IPropertyBag_iface.lpVtbl = &network_bag_vtbl;
+    ret->identified = TRUE;
     list_init( &ret->entry );
 
     return ret;
@@ -1283,6 +1334,26 @@ static HRESULT WINAPI list_manager_GetNetwork(
         }
     }
 
+    /* win4wine: a network of the private Network List Manager (private.c),
+     * which Windows 7's network user interface asks for by its id */
+    {
+        VARIANT_BOOL connected, internet;
+        BOOL identified;
+
+        if (private_find_network( &gdNetworkId, &connected, &internet, &identified ) &&
+            (network = create_network( &gdNetworkId )))
+        {
+            network->identified = identified;
+            network->connected_v4 = connected;
+            network->connected_to_internet_v4 = internet;
+            network->mgr = iface;
+            INetworkListManager_AddRef( network->mgr );
+            *ppNetwork = &network->INetwork_iface;
+            return S_OK;
+        }
+    }
+
+    *ppNetwork = NULL;
     return S_FALSE;
 }
 

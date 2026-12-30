@@ -17,3 +17,10 @@
  */
 
 HRESULT list_manager_create(void **);
+
+/* win4wine: Windows 7's private Network List Manager (private.c) */
+extern HINSTANCE netprofm_instance;
+extern const CLSID CLSID_CNetworkListManager;
+HRESULT private_list_manager_create(void **);
+BOOL private_find_network(const GUID *, VARIANT_BOOL *, VARIANT_BOOL *, BOOL *);
+HRESULT network_property(const WCHAR *, BOOL, VARIANT *);

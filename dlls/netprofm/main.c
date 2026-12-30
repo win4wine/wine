@@ -99,6 +99,19 @@ static const struct IClassFactoryVtbl netprofm_cf_vtbl =
 };
 
 static struct netprofm_cf list_manager_cf = { { &netprofm_cf_vtbl }, list_manager_create };
+static struct netprofm_cf private_list_manager_cf = { { &netprofm_cf_vtbl }, private_list_manager_create };
+
+HINSTANCE netprofm_instance;
+
+BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
+{
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        netprofm_instance = instance;
+        DisableThreadLibraryCalls( instance );
+    }
+    return TRUE;
+}
 
 /***********************************************************************
  *      DllGetClassObject (NETPROFM.@)
@@ -112,6 +125,11 @@ HRESULT WINAPI DllGetClassObject( REFCLSID rclsid, REFIID iid, LPVOID *ppv )
     if (IsEqualGUID( rclsid, &CLSID_NetworkListManager ))
     {
        cf = &list_manager_cf.IClassFactory_iface;
+    }
+    /* win4wine: Windows 7's private Network List Manager (private.c) */
+    else if (IsEqualGUID( rclsid, &CLSID_CNetworkListManager ))
+    {
+       cf = &private_list_manager_cf.IClassFactory_iface;
     }
     if (!cf) return CLASS_E_CLASSNOTAVAILABLE;
     return IClassFactory_QueryInterface( cf, iid, ppv );
