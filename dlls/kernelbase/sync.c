@@ -501,6 +501,104 @@ BOOL WINAPI DECLSPEC_HOTPATCH UnregisterWaitEx( HANDLE handle, HANDLE event )
 }
 
 
+/* The shell keeps counters that every process sees (the restrictions, the file
+ * types, the icons; SHGlobalCounterGetValue of shlwapi) as the counts of
+ * semaphores named shell.{GUID}. Before Windows 7 reading one takes and releases
+ * the semaphore, and Explorer reads several for each file of a folder. With the
+ * counts in shared memory that takes no trip to the server. The semaphores are
+ * still there, for their names and handles. */
+struct shell_counter
+{
+    LONG  state;     /* 0 free, 1 being set up, 2 ready */
+    LONG  count;
+    WCHAR name[48];
+};
+
+static struct { HANDLE handle; struct shell_counter *counter; } shell_counters[64];
+static LONG shell_counters_used;
+static SRWLOCK shell_counters_lock = SRWLOCK_INIT;
+
+static struct shell_counter *get_shell_counter( const WCHAR *name, LONG initial )
+{
+    static struct shell_counter *shared;
+    static const unsigned int count = 128;
+    unsigned int i, spins;
+
+    if (!shared)
+    {
+        /* the handle stays open, so that the name does */
+        HANDLE mapping = CreateFileMappingW( INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0,
+                                             count * sizeof(*shared), L"win4wine-shell-counters" );
+        if (!mapping) return NULL;
+        if (!(shared = MapViewOfFile( mapping, FILE_MAP_WRITE, 0, 0, 0 )))
+        {
+            CloseHandle( mapping );
+            return NULL;
+        }
+    }
+    for (i = 0; i < count; i++)
+    {
+        struct shell_counter *counter = &shared[i];
+
+        if (!InterlockedCompareExchange( &counter->state, 1, 0 ))
+        {
+            wcscpy( counter->name, name );
+            counter->count = initial;
+            InterlockedExchange( &counter->state, 2 );
+            return counter;
+        }
+        for (spins = 0; ReadAcquire( &counter->state ) != 2; spins++)
+        {
+            if (spins > 1000) break;  /* its process ended meanwhile */
+            Sleep( 1 );
+        }
+        if (spins <= 1000 && !wcsicmp( counter->name, name )) return counter;
+    }
+    return NULL;
+}
+
+/* remember the handle of a semaphore that is a shell counter */
+static void add_shell_counter( HANDLE handle, const WCHAR *name, LONG initial )
+{
+    struct shell_counter *counter;
+    DWORD error = GetLastError();
+    int i;
+
+    if (!name || wcsnicmp( name, L"shell.{", 7 ) || wcslen( name ) != 44) return;
+
+    RtlAcquireSRWLockExclusive( &shell_counters_lock );
+    for (i = 0; i < ARRAY_SIZE(shell_counters); i++) if (!shell_counters[i].handle) break;
+    if (i < ARRAY_SIZE(shell_counters) && (counter = get_shell_counter( name, initial )))
+    {
+        shell_counters[i].counter = counter;
+        WritePointerRelease( &shell_counters[i].handle, handle );
+        if (i >= shell_counters_used) WriteRelease( &shell_counters_used, i + 1 );
+    }
+    else ERR( "no room for %s\n", debugstr_w(name) );
+    RtlReleaseSRWLockExclusive( &shell_counters_lock );
+    SetLastError( error );
+}
+
+static struct shell_counter *find_shell_counter( HANDLE handle )
+{
+    LONG i, used = ReadAcquire( &shell_counters_used );
+
+    if (!handle) return NULL;
+    for (i = 0; i < used; i++)
+        if (ReadPointerAcquire( &shell_counters[i].handle ) == handle) return shell_counters[i].counter;
+    return NULL;
+}
+
+void forget_shell_counter( HANDLE handle )
+{
+    LONG i, used = ReadAcquire( &shell_counters_used );
+
+    if (!handle) return;
+    for (i = 0; i < used; i++)
+        InterlockedCompareExchangePointer( &shell_counters[i].handle, NULL, handle );
+}
+
+
 /***********************************************************************
  *           WaitForSingleObject   (kernelbase.@)
  */
@@ -515,8 +613,19 @@ DWORD WINAPI DECLSPEC_HOTPATCH WaitForSingleObject( HANDLE handle, DWORD timeout
  */
 DWORD WINAPI DECLSPEC_HOTPATCH WaitForSingleObjectEx( HANDLE handle, DWORD timeout, BOOL alertable )
 {
+    struct shell_counter *counter;
     NTSTATUS status;
     LARGE_INTEGER time;
+
+    if (!timeout && !alertable && (counter = find_shell_counter( handle )))
+    {
+        LONG count, old = ReadNoFence( &counter->count );
+
+        while ((count = old) > 0)
+            if ((old = InterlockedCompareExchange( &counter->count, count - 1, count )) == count)
+                return WAIT_OBJECT_0;
+        return WAIT_TIMEOUT;
+    }
 
     status = NtWaitForSingleObject( normalize_std_handle( handle ), alertable,
                                     get_nt_timeout( &time, timeout ) );
@@ -926,6 +1035,7 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateSemaphoreExW( SECURITY_ATTRIBUTES *sa, LON
     get_create_object_attributes( &attr, &nameW, sa, name );
 
     status = NtCreateSemaphore( &ret, access, &attr, initial, max );
+    if (ret && max == MAXLONG) add_shell_counter( ret, name, initial );
     if (status == STATUS_OBJECT_NAME_EXISTS)
         SetLastError( ERROR_ALREADY_EXISTS );
     else
@@ -948,6 +1058,7 @@ HANDLE WINAPI DECLSPEC_HOTPATCH OpenSemaphoreW( DWORD access, BOOL inherit, LPCW
     if (!get_open_object_attributes( &attr, &nameW, inherit, name )) return 0;
 
     if (!set_ntstatus( NtOpenSemaphore( &ret, access, &attr ))) return 0;
+    add_shell_counter( ret, name, 0 );
     return ret;
 }
 
@@ -957,6 +1068,14 @@ HANDLE WINAPI DECLSPEC_HOTPATCH OpenSemaphoreW( DWORD access, BOOL inherit, LPCW
  */
 BOOL WINAPI DECLSPEC_HOTPATCH ReleaseSemaphore( HANDLE handle, LONG count, LONG *previous )
 {
+    struct shell_counter *counter;
+
+    if (count >= 0 && (counter = find_shell_counter( handle )))
+    {
+        LONG old = InterlockedExchangeAdd( &counter->count, count );
+        if (previous) *previous = old;
+        return TRUE;
+    }
     return set_ntstatus( NtReleaseSemaphore( handle, count, (PULONG)previous ));
 }
 

@@ -46,6 +46,8 @@ extern const WCHAR system_dir[];
 static const BOOL is_win64 = (sizeof(void *) > sizeof(int));
 extern BOOL is_wow64;
 
+extern void forget_shell_counter( HANDLE handle );
+
 static inline BOOL set_ntstatus( NTSTATUS status )
 {
     if (status) SetLastError( RtlNtStatusToDosError( status ));
