@@ -4419,7 +4419,7 @@ LRESULT WINAPI NtUserDispatchMessage( const MSG *msg )
 
     spy_exit_message( SPY_RESULT_OK, msg->hwnd, msg->message, retval, msg->wParam, msg->lParam );
 
-    if (msg->message == WM_PAINT)
+    if (msg->message == WM_PAINT && has_window_to_erase( msg->hwnd ))
     {
         /* send a WM_NCPAINT and WM_ERASEBKGND if the non-client area is still invalid */
         HRGN hrgn = NtGdiCreateRectRgn( 0, 0, 0, 0 );

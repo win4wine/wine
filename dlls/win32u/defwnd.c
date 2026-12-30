@@ -2012,6 +2012,13 @@ static void nc_paint( HWND hwnd, HRGN clip, HDC target )
     else
     {
         get_client_rect_rel( hwnd, COORDS_SCREEN, &rectClient, get_thread_dpi() );
+        /* win4wine: nothing to draw for a window without a frame */
+        if (win4wine_external_shell() && !(style & (WS_HSCROLL | WS_VSCROLL)) && !has_menu( hwnd, style ))
+        {
+            get_window_rect_rel( hwnd, COORDS_SCREEN, &rect, get_thread_dpi() );
+            if (EqualRect( &rect, &rectClient )) return;
+        }
+
         hrgn = NtGdiCreateRectRgn( rectClient.left, rectClient.top,
                                    rectClient.right, rectClient.bottom );
 

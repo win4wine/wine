@@ -1113,6 +1113,8 @@ typedef volatile struct
     data_size_t          private_size;
     data_size_t          extra_size;
     unsigned int         prop_serial;
+    unsigned int         child_serial;
+    unsigned int         erase_count;
     user_handle_t        owner;
     struct window_info   info;
     char                 extra[];
@@ -7261,6 +7263,6 @@ union generic_reply
     struct get_shared_icon_reply get_shared_icon_reply;
 };
 
-#define SERVER_PROTOCOL_VERSION 997
+#define SERVER_PROTOCOL_VERSION 998
 
 #endif /* __WINE_WINE_SERVER_PROTOCOL_H */

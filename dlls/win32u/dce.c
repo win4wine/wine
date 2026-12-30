@@ -46,7 +46,20 @@ struct dce
     UINT        flags;
     LONG        count;         /* usage count; 0 or 1 for cache DCEs, always 1 for window DCEs,
                                   always >= 1 for class DCEs */
+    /* win4wine: the server's last answer to get_visible_region, before clip_rgn is applied */
+    HRGN        vis_rgn;       /* 0 if there is none */
+    HWND        vis_hwnd;      /* window, flags and serials it was given for */
+    DWORD       vis_flags;
+    LONG        vis_serial;
+    UINT        vis_child_serial;
+    HWND        vis_top;       /* the rest of the answer */
+    RECT        vis_win_rect;
+    RECT        vis_top_rect;
+    UINT        vis_change;    /* changed when the kept answer is dropped */
 };
+
+/* changed when all kept visible regions are to be asked for again */
+static LONG vis_rgn_serial;
 
 static struct list dce_list = LIST_INIT(dce_list);
 
@@ -959,6 +972,28 @@ static void dump_rdw_flags(UINT flags)
 }
 
 /***********************************************************************
+ *           forget_visible_region
+ *
+ * The visible region kept for a DC is no longer right. Must be called with the user lock held.
+ */
+static void forget_visible_region( struct dce *dce )
+{
+    if (dce->vis_rgn) NtGdiDeleteObjectApp( dce->vis_rgn );
+    dce->vis_rgn = 0;
+    dce->vis_change++;  /* an answer being fetched by another thread is not kept either */
+}
+
+/***********************************************************************
+ *           forget_visible_regions
+ *
+ * Changes that invalidate_dce() is not called for: styles, parents, destroyed windows.
+ */
+void forget_visible_regions(void)
+{
+    InterlockedIncrement( &vis_rgn_serial );
+}
+
+/***********************************************************************
  *           update_visible_region
  *
  * Set the visible region and X11 drawable for the DC associated to
@@ -967,7 +1002,7 @@ static void dump_rdw_flags(UINT flags)
 static void update_visible_region( struct dce *dce )
 {
     struct window_surface *surface = NULL;
-    NTSTATUS status;
+    NTSTATUS status = STATUS_SUCCESS;
     HRGN vis_rgn = 0;
     HWND top_win = 0;
     DWORD flags = dce->flags;
@@ -975,12 +1010,41 @@ static void update_visible_region( struct dce *dce )
     size_t size = 256;
     RECT win_rect, top_rect;
     WND *win;
+    UINT serial = 0, child_serial = 0;
+    LONG all_serial = 0;
+    BOOL keep = FALSE, kept = FALSE;
+    HWND top = 0;
 
     /* don't clip siblings if using parent clip region */
     if (flags & DCX_PARENTCLIP) flags &= ~DCX_CLIPSIBLINGS;
 
+    /* win4wine: BeginPaint, erasing and WM_NCPAINT each take a DC with another
+     * clip region; the visible region is the same until a window changes */
+    if (win4wine_external_shell() && dce->hwnd != get_desktop_window() && is_current_process_window( dce->hwnd ))
+    {
+        top = NtUserGetAncestor( dce->hwnd, GA_ROOT );
+        all_serial = ReadAcquire( &vis_rgn_serial );
+        if ((keep = get_foreign_child_serial( top, &child_serial )))
+        {
+            user_lock();
+            if (dce->vis_rgn && dce->vis_hwnd == dce->hwnd && dce->vis_flags == flags && dce->vis_top == top &&
+                dce->vis_child_serial == child_serial && dce->vis_serial == all_serial)
+            {
+                vis_rgn = NtGdiCreateRectRgn( 0, 0, 0, 0 );
+                NtGdiCombineRgn( vis_rgn, dce->vis_rgn, 0, RGN_COPY );
+                top_win  = dce->vis_top;
+                win_rect = dce->vis_win_rect;
+                top_rect = dce->vis_top_rect;
+                kept = TRUE;
+            }
+            else forget_visible_region( dce );
+            serial = dce->vis_change;
+            user_unlock();
+        }
+    }
+
     /* fetch the visible region from the server */
-    do
+    if (!vis_rgn) do
     {
         RGNDATA *data = malloc( sizeof(*data) + size - 1 );
         if (!data) return;
@@ -1010,6 +1074,29 @@ static void update_visible_region( struct dce *dce )
     } while (status == STATUS_BUFFER_OVERFLOW);
 
     if (status || !vis_rgn) return;
+
+    if (keep && !kept && top_win == top && !(paint_flags & SET_WINPOS_PIXEL_FORMAT))
+    {
+        HRGN copy = NtGdiCreateRectRgn( 0, 0, 0, 0 );
+
+        NtGdiCombineRgn( copy, vis_rgn, 0, RGN_COPY );
+        user_lock();
+        if (dce->vis_change == serial)
+        {
+            if (dce->vis_rgn) NtGdiDeleteObjectApp( dce->vis_rgn );
+            dce->vis_rgn          = copy;
+            dce->vis_hwnd         = dce->hwnd;
+            dce->vis_flags        = flags;
+            dce->vis_serial       = all_serial;
+            dce->vis_child_serial = child_serial;
+            dce->vis_top          = top_win;
+            dce->vis_win_rect     = win_rect;
+            dce->vis_top_rect     = top_rect;
+            copy = 0;
+        }
+        user_unlock();
+        if (copy) NtGdiDeleteObjectApp( copy );
+    }
 
     /* Windows reads the screen through the DC of a top-level window that is not shown
      * yet, while its empty visible region keeps drawing out. Wine read the window's own
@@ -1074,6 +1161,7 @@ static void release_dce( struct dce *dce )
 {
     if (!dce->hwnd) return;  /* already released */
 
+    forget_visible_region( dce );
     set_visible_region( dce->hdc, 0, &dummy_surface.rect, &dummy_surface.rect, &dummy_surface, 0, no_dpi );
     user_driver->pReleaseDC( dce->hwnd, dce->hdc );
 
@@ -1117,6 +1205,7 @@ BOOL delete_dce( struct dce *dce )
     {
         list_remove( &dce->entry );
         if (dce->clip_rgn) NtGdiDeleteObjectApp( dce->clip_rgn );
+        if (dce->vis_rgn) NtGdiDeleteObjectApp( dce->vis_rgn );
         free( dce );
     }
     user_unlock();
@@ -1161,6 +1250,8 @@ static struct dce *alloc_dce(void)
     dce->clip_rgn  = 0;
     dce->flags     = 0;
     dce->count     = 1;
+    dce->vis_rgn    = 0;
+    dce->vis_change = 0;
 
     set_dc_dce( dce->hdc, dce );
     return dce;
@@ -1262,6 +1353,7 @@ void free_dce( struct dce *dce, HWND hwnd, struct list *drawables )
 {
     struct dce *dce_to_free = NULL;
 
+    forget_visible_regions();
     user_lock();
 
     if (dce)
@@ -1337,6 +1429,7 @@ static void make_dc_dirty( struct dce *dce )
     {
         /* Set dirty bits in the hDC and DCE structs */
         TRACE("fixed up %p hwnd %p\n", dce->hdc, dce->hwnd);
+        forget_visible_region( dce );
         set_dce_flags( dce->hdc, DCHF_INVALIDATEVISRGN );
     }
 }
@@ -1980,6 +2073,7 @@ void erase_now( HWND hwnd, UINT rdw_flags )
         if (rdw_flags & RDW_NOCHILDREN) flags |= UPDATE_NOCHILDREN;
         else if (rdw_flags & RDW_ALLCHILDREN) flags |= UPDATE_ALLCHILDREN;
         if (need_erase) flags |= UPDATE_DELAYED_ERASE;
+        else if (!has_window_to_erase( hwnd )) break;
 
         if (!(hrgn = send_ncpaint( hwnd, &child, &flags ))) break;
         need_erase = send_erase( child, flags, hrgn, NULL, NULL );

@@ -75,6 +75,8 @@ struct window
     unsigned int     is_linked : 1;   /* is it linked into the parent z-order list? */
     unsigned int     is_layered : 1;  /* has layered info been set? */
     unsigned int     is_orphan : 1;   /* is window orphaned */
+    unsigned int     needs_erase : 1; /* is the window counted in erase_count? */
+    unsigned int     erase_count;     /* number of windows with needs_erase, this one and all below it */
     unsigned int     set_foreground : 1;/* has window been foreground once */
     unsigned int     color_key;       /* color key for a layered window */
     unsigned int     alpha;           /* alpha value for a layered window */
@@ -447,6 +449,50 @@ static int link_window( struct window *win, struct window *previous )
     return old_prev != win->entry.prev;
 }
 
+/* add to the number of windows to erase of a window and all its parents */
+static void add_erase_count( struct window *win, int count )
+{
+    if (!count) return;
+    for ( ; win; win = win->parent)
+    {
+        win->erase_count += count;
+        if (!win->shared) continue;
+        SHARED_WRITE_BEGIN( win->shared, window_shm_t )
+        {
+            shared->erase_count = win->erase_count;
+        }
+        SHARED_WRITE_END;
+    }
+}
+
+/* to be called when the update region or PAINT_ERASE or PAINT_NONCLIENT may have changed:
+ * clients don't ask for windows to erase while the count is 0 */
+static void update_needs_erase( struct window *win )
+{
+    int needs_erase = win->update_region && (win->paint_flags & (PAINT_ERASE | PAINT_NONCLIENT));
+
+    if (win->needs_erase == needs_erase) return;
+    win->needs_erase = needs_erase;
+    add_erase_count( win, needs_erase ? 1 : -1 );
+}
+
+/* tell the process of a top-level window, which keeps the visible regions of its
+ * windows, that a window of another process below it changed */
+static void foreign_child_changed( struct window *win )
+{
+    struct window *top = win;
+
+    while (top->parent && !is_desktop_window( top->parent )) top = top->parent;
+    if (top == win || !top->thread || !top->shared) return;
+    if (win->thread && win->thread->process == top->thread->process) return;
+
+    SHARED_WRITE_BEGIN( top->shared, window_shm_t )
+    {
+        shared->child_serial++;
+    }
+    SHARED_WRITE_END;
+}
+
 static void sync_parent_monitor_dpi( struct window *win )
 {
     struct window *child;
@@ -510,10 +556,17 @@ static int set_parent_window( struct window *win, struct window *parent )
     if (parent)
     {
         attach_parent_thread( win, false );
-        if (win->parent) release_object( win->parent );
+        if (win->parent)
+        {
+            foreign_child_changed( win );
+            add_erase_count( win->parent, -win->erase_count );
+            release_object( win->parent );
+        }
         win->parent = (struct window *)grab_object( parent );
         attach_parent_thread( win, true );
         link_window( win, WINPTR_TOP );
+        foreign_child_changed( win );
+        add_erase_count( win->parent, win->erase_count );
 
         if (is_desktop_window( parent )) set_window_monitor_dpi( win );
         else sync_parent_monitor_dpi( win );
@@ -766,6 +819,8 @@ static struct window *create_window( struct window *parent, struct window *owner
     win->text           = NULL;
     win->text_len       = 0;
     win->paint_flags    = 0;
+    win->needs_erase    = 0;
+    win->erase_count    = 0;
     win->prop_inuse     = 0;
     win->prop_alloc     = 0;
     win->properties     = NULL;
@@ -785,6 +840,8 @@ static struct window *create_window( struct window *parent, struct window *owner
         shared->scale           = scale;
         shared->extra_size      = extra_size;
         shared->prop_serial     = 0;
+        shared->child_serial    = 0;
+        shared->erase_count     = 0;
         memset( (void *)shared->extra, 0, extra_size );
         shared->owner           = win->owner;
     }
@@ -1573,6 +1630,7 @@ static void set_update_region( struct window *win, struct region *region )
         win->update_region = NULL;
         if (region) free_region( region );
     }
+    update_needs_erase( win );
 }
 
 
@@ -1651,6 +1709,7 @@ static void validate_non_client( struct window *win )
             free_region( tmp );
     }
     win->paint_flags &= ~PAINT_NONCLIENT;
+    update_needs_erase( win );
 }
 
 
@@ -1734,6 +1793,7 @@ static void redraw_window( struct window *win, struct region *region, unsigned i
 
         if (flags & RDW_FRAME) win->paint_flags |= PAINT_NONCLIENT;
         if (flags & RDW_ERASE) win->paint_flags |= PAINT_ERASE;
+        update_needs_erase( win );
     }
     else if (flags & RDW_VALIDATE)
     {
@@ -1755,6 +1815,7 @@ static void redraw_window( struct window *win, struct region *region, unsigned i
             }
             if (flags & RDW_NOFRAME) validate_non_client( win );
             if (flags & RDW_NOERASE) win->paint_flags &= ~(PAINT_ERASE | PAINT_DELAYED_ERASE);
+            update_needs_erase( win );
         }
     }
 
@@ -2018,6 +2079,8 @@ static void set_window_pos( struct window *win, struct window *previous,
 
     if (visible && !(old_vis_rgn = get_visible_region( win, DCX_WINDOW ))) return;
 
+    foreign_child_changed( win );
+
     /* set the new window info before invalidating anything */
 
     win->window_rect  = *window_rect;
@@ -2190,6 +2253,7 @@ static void set_window_region( struct window *win, struct region *region, int re
 
     if (win->win_region) free_region( win->win_region );
     win->win_region = region;
+    foreign_child_changed( win );
 
     /* expose anything revealed by the change */
     if (old_vis_rgn && ((exposed_rgn = expose_window( win, &win->window_rect, old_vis_rgn, 0 ))))
@@ -2216,6 +2280,7 @@ void free_window_handle( struct window *win )
     struct window *child, *next;
 
     assert( win->handle );
+    foreign_child_changed( win );
 
     /* hide the window */
     if (is_window_visible(win))
@@ -2276,6 +2341,7 @@ void free_window_handle( struct window *win )
         post_message( win->parent->handle, WM_PARENTNOTIFY, WM_DESTROY, win->handle );
     }
 
+    set_update_region( win, NULL );
     detach_window_thread( win );
 
     if (win->parent) set_parent_window( win, NULL );
@@ -2579,6 +2645,7 @@ DECL_HANDLER(init_window_info)
 
     /* changing window style triggers a non-client paint */
     win->paint_flags |= PAINT_NONCLIENT;
+    update_needs_erase( win );
 }
 
 
@@ -2644,6 +2711,9 @@ DECL_HANDLER(set_window_info)
         }
     }
     SHARED_WRITE_END;
+
+    if (req->offset == GWL_STYLE || req->offset == GWL_EXSTYLE) foreign_child_changed( win );
+    if (req->offset == GWL_STYLE) update_needs_erase( win );
 }
 
 
@@ -3196,6 +3266,7 @@ DECL_HANDLER(get_update_region)
         if (reply->flags & UPDATE_ERASE)
         {
             win->paint_flags &= ~(PAINT_ERASE | PAINT_DELAYED_ERASE);
+            update_needs_erase( win );
             /* desktop window only gets erased, not repainted */
             if (is_desktop_window(win)) validate_whole_window( win );
         }

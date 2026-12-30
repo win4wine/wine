@@ -823,6 +823,7 @@ HWND WINAPI NtUserSetParent( HWND hwnd, HWND parent )
 
     }
     SERVER_END_REQ;
+    forget_visible_regions();
     release_win_ptr( win );
     if (!ret) return 0;
 
@@ -1575,6 +1576,7 @@ UINT set_window_style_bits( HWND hwnd, UINT set_bits, UINT clear_bits )
         win->dwStyle = style.styleNew;
     }
 
+    if (ok) forget_visible_regions();
     if (ok && ((style.styleOld ^ style.styleNew) & WS_VISIBLE))
     {
         made_visible = (style.styleNew & WS_VISIBLE) != 0;
@@ -1747,6 +1749,7 @@ static LONG_PTR set_window_long_internal( HWND hwnd, INT offset, UINT size,
         }
     }
 
+    if (offset == GWL_STYLE || offset == GWL_EXSTYLE) forget_visible_regions();
     if (offset == GWL_EXSTYLE && ((style.styleOld ^ style.styleNew) & WS_EX_LAYERED)) layered = TRUE;
     if ((offset == GWL_STYLE && ((style.styleOld ^ style.styleNew) & WS_VISIBLE)) || layered)
     {
@@ -1849,6 +1852,7 @@ BOOL set_window_pixel_format( HWND hwnd, int format, BOOL internal )
     release_win_ptr( win );
 
     if (changed) update_window_state( hwnd );
+    forget_visible_regions();
     return TRUE;
 }
 
@@ -1872,7 +1876,8 @@ int get_window_pixel_format( HWND hwnd )
 /* GetProp answers, valid while the window's property serial in shared memory
  * stays the same. comctl32's subclassing reads a property for every message a
  * subclassed control gets, and each read was a server request. */
-#define PROP_CACHE_SIZE 32
+#define PROP_CACHE_SETS 128
+#define PROP_CACHE_WAYS 4
 #define PROP_CACHE_NAME 64
 
 struct prop_cache_entry
@@ -1881,11 +1886,12 @@ struct prop_cache_entry
     object_id_t id;                     /* the window's shared object, 0 if the entry is free */
     UINT        serial;
     ATOM        atom;                   /* an integer atom, or 0 for a string */
+    BOOL        no_name;                /* the name is not an atom: no window has the property */
     WCHAR       name[PROP_CACHE_NAME];
     ULONG_PTR   data;
 };
 
-static struct prop_cache_entry prop_cache[PROP_CACHE_SIZE];
+static struct prop_cache_entry prop_cache[PROP_CACHE_SETS][PROP_CACHE_WAYS];
 static unsigned int prop_cache_next;
 static pthread_mutex_t prop_cache_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -1901,12 +1907,58 @@ static BOOL get_window_prop_serial( HWND hwnd, object_id_t *id, UINT *serial )
     return !status && lock.id;
 }
 
+/* the entries that can hold a window's property */
+static struct prop_cache_entry *get_prop_cache_set( HWND hwnd, const WCHAR *str, UINT len )
+{
+    UINT i, hash = HandleToUlong( hwnd ) >> 1;
+
+    if (IS_INTRESOURCE(str)) hash = hash * 31 + LOWORD(str);
+    else for (i = 0; i < len; i++) hash = hash * 31 + str[i];
+    hash ^= hash >> 7 ^ hash >> 14;
+    return prop_cache[hash % PROP_CACHE_SETS];
+}
+
 static BOOL prop_cache_matches( const struct prop_cache_entry *entry, HWND hwnd, object_id_t id, UINT serial,
                                 const WCHAR *str, UINT len )
 {
     if (entry->id != id || entry->hwnd != hwnd || entry->serial != serial) return FALSE;
     if (IS_INTRESOURCE(str)) return entry->atom == LOWORD(str);
     return !entry->atom && !memcmp( entry->name, str, (len + 1) * sizeof(WCHAR) );
+}
+
+/***********************************************************************
+ *           has_window_to_erase
+ *
+ * Whether a window or one below it is to be erased or to get WM_NCPAINT.
+ */
+BOOL has_window_to_erase( HWND hwnd )
+{
+    struct object_lock lock = OBJECT_LOCK_INIT;
+    const window_shm_t *window_shm = NULL;
+    UINT count = 0;
+    NTSTATUS status;
+
+    if (!win4wine_external_shell() || hwnd == get_desktop_window()) return TRUE;
+    while ((status = get_shared_window( hwnd, &lock, &window_shm )) == STATUS_PENDING)
+        count = window_shm->erase_count;
+    return status || count;
+}
+
+/***********************************************************************
+ *           get_foreign_child_serial
+ *
+ * Serial for changes of other processes' windows below a top-level window of this process.
+ */
+BOOL get_foreign_child_serial( HWND top, UINT *serial )
+{
+    struct object_lock lock = OBJECT_LOCK_INIT;
+    const window_shm_t *window_shm = NULL;
+    NTSTATUS status;
+
+    if (!top || !is_current_process_window( top )) return FALSE;
+    while ((status = get_shared_window( top, &lock, &window_shm )) == STATUS_PENDING)
+        *serial = window_shm->child_serial;
+    return !status;
 }
 
 /***********************************************************************
@@ -1919,24 +1971,28 @@ HANDLE WINAPI NtUserGetProp( HWND hwnd, const WCHAR *str )
 {
     ULONG_PTR ret = 0;
     UINT len = IS_INTRESOURCE(str) ? 0 : lstrlenW( str ), serial = 0, i;
-    struct prop_cache_entry *entry;
+    struct prop_cache_entry *entry, *set = NULL;
     object_id_t id = 0;
-    BOOL cacheable, found = FALSE;
+    BOOL cacheable, found = FALSE, no_name = FALSE;
+    NTSTATUS status;
 
     /* the serial is read before the request: a change during it gives the entry a stale serial */
     cacheable = (IS_INTRESOURCE(str) ? LOWORD(str) != 0 : len && len < PROP_CACHE_NAME) &&
                 get_window_prop_serial( hwnd, &id, &serial );
     if (cacheable)
     {
+        set = get_prop_cache_set( hwnd, str, len );
         pthread_mutex_lock( &prop_cache_lock );
-        for (i = 0; i < PROP_CACHE_SIZE; i++)
+        for (i = 0; i < PROP_CACHE_WAYS; i++)
         {
-            if (!prop_cache_matches( &prop_cache[i], hwnd, id, serial, str, len )) continue;
-            ret = prop_cache[i].data;
+            if (!prop_cache_matches( &set[i], hwnd, id, serial, str, len )) continue;
+            ret = set[i].data;
+            no_name = set[i].no_name;
             found = TRUE;
             break;
         }
         pthread_mutex_unlock( &prop_cache_lock );
+        if (no_name) RtlSetLastWin32Error( RtlNtStatusToDosError( STATUS_OBJECT_NAME_NOT_FOUND ));
         if (found) return (HANDLE)ret;
     }
 
@@ -1945,7 +2001,8 @@ HANDLE WINAPI NtUserGetProp( HWND hwnd, const WCHAR *str )
         req->window = wine_server_user_handle( hwnd );
         if (IS_INTRESOURCE(str)) req->atom = LOWORD(str);
         else wine_server_add_data( req, str, len * sizeof(WCHAR) );
-        if (!wine_server_call_err( req )) ret = reply->data;
+        if (!(status = wine_server_call_err( req ))) ret = reply->data;
+        else if (status == STATUS_OBJECT_NAME_NOT_FOUND) no_name = TRUE;
         else cacheable = FALSE;
     }
     SERVER_END_REQ;
@@ -1954,21 +2011,22 @@ HANDLE WINAPI NtUserGetProp( HWND hwnd, const WCHAR *str )
     {
         pthread_mutex_lock( &prop_cache_lock );
         /* replace an entry of the same window and name, or the oldest */
-        for (i = 0; i < PROP_CACHE_SIZE; i++)
+        for (i = 0; i < PROP_CACHE_WAYS; i++)
         {
-            entry = &prop_cache[i];
+            entry = &set[i];
             if (entry->hwnd != hwnd || entry->id != id) continue;
             if (IS_INTRESOURCE(str) ? entry->atom == LOWORD(str) :
                 !entry->atom && !memcmp( entry->name, str, (len + 1) * sizeof(WCHAR) )) break;
         }
-        if (i == PROP_CACHE_SIZE) i = prop_cache_next++ % PROP_CACHE_SIZE;
-        entry = &prop_cache[i];
+        if (i == PROP_CACHE_WAYS) i = prop_cache_next++ % PROP_CACHE_WAYS;
+        entry = &set[i];
         entry->hwnd   = hwnd;
         entry->id     = id;
         entry->serial = serial;
         entry->atom   = IS_INTRESOURCE(str) ? LOWORD(str) : 0;
         if (!entry->atom) memcpy( entry->name, str, (len + 1) * sizeof(WCHAR) );
         entry->data   = ret;
+        entry->no_name = no_name;
         pthread_mutex_unlock( &prop_cache_lock );
     }
     return (HANDLE)ret;

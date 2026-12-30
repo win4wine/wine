@@ -210,6 +210,7 @@ HICON alloc_cursoricon_handle( BOOL is_icon );
 /* dce.c */
 extern void free_dce( struct dce *dce, HWND hwnd, struct list *drawables );
 extern void invalidate_dce( WND *win, const RECT *old_rect );
+extern void forget_visible_regions(void);
 extern BOOL is_cache_dc( HDC hdc );
 
 /* message.c */
@@ -227,6 +228,8 @@ extern void release_opengl_drawables( struct list *drawables );
 extern struct vulkan_instance *vulkan_instance_create( const struct vulkan_instance_extensions *extensions );
 
 /* window.c */
+extern BOOL has_window_to_erase( HWND hwnd );
+extern BOOL get_foreign_child_serial( HWND top, UINT *serial );
 HANDLE alloc_user_handle( void *ptr, unsigned short type );
 void *free_user_handle( HANDLE handle, unsigned short type );
 void *get_user_handle_ptr( HANDLE handle, unsigned short type );
