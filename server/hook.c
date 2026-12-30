@@ -35,6 +35,9 @@
 #include "process.h"
 #include "request.h"
 #include "user.h"
+#include "file.h"
+#include "ddk/wdm.h"
+#include "wine/shared_changes.h"
 
 struct hook_table;
 
@@ -116,6 +119,25 @@ static int run_hook_in_thread( struct hook *hook, struct thread *thread )
 }
 
 /* create a new hook and add it to the specified table */
+/* Tell the clients which events are worth a request (win32u's
+ * NtUserNotifyWinEvent). An event stays, also when its hooks are gone. */
+static void add_shared_winevents( unsigned int event_min, unsigned int event_max, unsigned int flags )
+{
+    unsigned int bits[2] = { 0, 0 }, event;
+
+    if (!user_shared_data) return;
+    for (event = 0; event < 0x20; event++)
+    {
+        if (event >= event_min && event <= event_max) bits[0] |= 1u << event;
+        if (event + 0x8000 >= event_min && event + 0x8000 <= event_max) bits[1] |= 1u << event;
+    }
+    __atomic_or_fetch( &get_shared_changes( user_shared_data )->winevents[0], bits[0], __ATOMIC_SEQ_CST );
+    __atomic_or_fetch( &get_shared_changes( user_shared_data )->winevents[1], bits[1], __ATOMIC_SEQ_CST );
+    if (flags & WINEVENT_TOPLEVEL_ONLY) return;
+    __atomic_or_fetch( &get_shared_changes( user_shared_data )->child_winevents[0], bits[0], __ATOMIC_SEQ_CST );
+    __atomic_or_fetch( &get_shared_changes( user_shared_data )->child_winevents[1], bits[1], __ATOMIC_SEQ_CST );
+}
+
 static struct hook *add_hook( struct desktop *desktop, struct process *process, struct thread *thread, int index, int global,
                               int event_min, int event_max, int flags, client_ptr_t proc, int unicode,
                               WCHAR *module, data_size_t module_size )
@@ -150,6 +172,7 @@ static struct hook *add_hook( struct desktop *desktop, struct process *process, 
     hook->module      = module;
     hook->module_size = module_size;
     list_add_head( &table->hooks[index], &hook->chain );
+    if (index == WH_WINEVENT - WH_MINHOOK) add_shared_winevents( event_min, event_max, flags );
     if (thread) thread->desktop_users++;
 
     if (!global)
@@ -212,6 +235,12 @@ static inline int run_hook_in_current_thread( struct hook *hook )
     return 1;
 }
 
+static inline int hook_wants_window( struct hook *hook, user_handle_t win )
+{
+    return hook->index + WH_MINHOOK != WH_WINEVENT || !(hook->flags & WINEVENT_TOPLEVEL_ONLY) ||
+           is_desktop_child( win );
+}
+
 /* find the first non-deleted hook in the chain */
 static inline struct hook *get_first_valid_hook( struct hook_table *table, int index,
                                                  int event, user_handle_t win,
@@ -223,7 +252,7 @@ static inline struct hook *get_first_valid_hook( struct hook_table *table, int i
     {
         if (hook->proc && run_hook_in_current_thread( hook ))
         {
-            if (event >= hook->event_min && event <= hook->event_max)
+            if (event >= hook->event_min && event <= hook->event_max && hook_wants_window( hook, win ))
             {
                 if (hook->flags & WINEVENT_INCONTEXT) return hook;
 
@@ -251,7 +280,7 @@ static struct hook *get_next_hook( struct thread *thread, struct hook *hook, int
         hook = LIST_ENTRY( ptr, struct hook, chain );
         if (hook->proc && run_hook_in_current_thread( hook ))
         {
-            if (event >= hook->event_min && event <= hook->event_max)
+            if (event >= hook->event_min && event <= hook->event_max && hook_wants_window( hook, win ))
             {
                 if (hook->flags & WINEVENT_INCONTEXT) return hook;
 

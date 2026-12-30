@@ -1697,6 +1697,7 @@ static BOOL redraw_window_rects( HWND hwnd, UINT flags, const RECT *rects, UINT 
 
     if (!(flags & (RDW_INVALIDATE|RDW_VALIDATE|RDW_INTERNALPAINT|RDW_NOINTERNALPAINT)))
         return TRUE;  /* nothing to do */
+    if (hwnd && is_window_hidden( hwnd )) return TRUE;  /* the server would do nothing */
 
     SERVER_START_REQ( redraw_window )
     {
@@ -1969,6 +1970,8 @@ void erase_now( HWND hwnd, UINT rdw_flags )
     HRGN hrgn;
     BOOL need_erase = FALSE;
 
+    if (is_window_hidden( hwnd )) return;
+
     /* loop while we find a child to repaint */
     for (;;)
     {
@@ -1997,6 +2000,7 @@ static void update_now( HWND hwnd, UINT rdw_flags )
 
     /* desktop window never gets WM_PAINT, only WM_ERASEBKGND */
     if (hwnd == get_desktop_window()) erase_now( hwnd, rdw_flags | RDW_NOCHILDREN );
+    else if (is_window_hidden( hwnd )) return;
 
     /* loop while we find a child to repaint */
     for (;;)

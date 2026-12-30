@@ -1131,6 +1131,7 @@ static void dump_open_key_request( const struct open_key_request *req )
 static void dump_open_key_reply( const struct open_key_reply *req )
 {
     fprintf( stderr, " hkey=%04x", req->hkey );
+    fprintf( stderr, ", hive=%d", req->hive );
 }
 
 static void dump_delete_key_request( const struct delete_key_request *req )
@@ -1765,6 +1766,7 @@ static void dump_init_window_info_request( const struct init_window_info_request
     fprintf( stderr, " handle=%08x", req->handle );
     fprintf( stderr, ", style=%08x", req->style );
     fprintf( stderr, ", ex_style=%08x", req->ex_style );
+    dump_uint64( ", id=", &req->id );
 }
 
 static void dump_set_window_info_request( const struct set_window_info_request *req )

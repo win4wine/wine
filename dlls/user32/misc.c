@@ -244,12 +244,19 @@ void WINAPI RegisterSystemThread(DWORD flags, DWORD reserved)
  */
 BOOL WINAPI RegisterShellHookWindow(HWND hWnd)
 {
+    HWND desktop = GetDesktopWindow();
+    UINT count;
+
     if (!IsWindow(hWnd))
     {
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
-    return SetPropW(hWnd, L"Win4WineShellHook", (HANDLE)1);
+    if (!SetPropW(hWnd, L"Win4WineShellHook", (HANDLE)1)) return FALSE;
+    /* after the property: win32u looks for the windows again (get_shell_hooks) */
+    count = HandleToULong( GetPropW( desktop, L"Win4WineShellHooks" )) + 1;
+    SetPropW( desktop, L"Win4WineShellHooks", ULongToHandle( count ? count : 1 ));
+    return TRUE;
 }
 
 

@@ -1129,7 +1129,7 @@ typedef volatile struct
     data_size_t          private_size;     /* length of private extra bytes range */
     data_size_t          extra_size;       /* size of the extra info */
     unsigned int         prop_serial;      /* changed with every set or removed window property */
-    int                  __pad;
+    user_handle_t        owner;            /* owner window */
     struct window_info   info;             /* window info (GWLP_*) */
     char                 extra[];          /* extra bytes storage */
 } window_shm_t;
@@ -2154,6 +2154,7 @@ struct process_info
     VARARG(name,unicode_str);  /* key name */
 @REPLY
     obj_handle_t hkey;         /* handle to the open key */
+    int          hive;         /* it is where a hive may be loaded */
 @END
 
 
@@ -2755,6 +2756,7 @@ enum message_type
     user_handle_t  handle;        /* handle to the window */
     unsigned int   style;         /* window style */
     unsigned int   ex_style;      /* window extended style */
+    lparam_t       id;            /* a child window's ID */
 @REPLY
 @END
 

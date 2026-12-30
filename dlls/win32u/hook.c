@@ -24,10 +24,16 @@
 #endif
 
 #include <assert.h>
+#include "ntstatus.h"
+#define WIN32_NO_STATUS
+#include "winternl.h"
+#include "ddk/wdm.h"
 #include "win32u_private.h"
 #include "ntuser_private.h"
 #include "wine/server.h"
 #include "wine/debug.h"
+#include "wine/shared_changes.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(hook);
 
@@ -559,6 +565,7 @@ void WINAPI NtUserNotifyWinEvent( DWORD event, HWND hwnd, LONG object_id, LONG c
     void *ret_ptr;
     ULONG ret_len;
     BOOL ret;
+    int bit;
 
     TRACE( "%04x, %p, %d, %d\n", event, hwnd, object_id, child_id );
 
@@ -574,6 +581,35 @@ void WINAPI NtUserNotifyWinEvent( DWORD event, HWND hwnd, LONG object_id, LONG c
     {
         TRACE( "skipping hook\n" );
         return;
+    }
+
+    /* win4wine: the bridge hooks a few events, so there always are hooks.
+     * Nobody needs to be asked about an event no hook was ever set for. */
+    if ((bit = winevent_bit( event )) >= 0 && win4wine_external_shell() &&
+        !(__atomic_load_n( &get_shared_changes( (void *)0x7ffe0000 )->winevents[bit / 32], __ATOMIC_SEQ_CST )
+          & (1u << (bit % 32))))
+    {
+        TRACE( "skipping event\n" );
+        return;
+    }
+    /* nor about a child window when they are for toplevels only */
+    if (bit >= 0 && win4wine_external_shell() &&
+        !(__atomic_load_n( &get_shared_changes( (void *)0x7ffe0000 )->child_winevents[bit / 32], __ATOMIC_SEQ_CST )
+          & (1u << (bit % 32))))
+    {
+        WND *win = get_win_ptr( hwnd );
+
+        if (win && win != WND_DESKTOP && win != WND_OTHER_PROCESS)
+        {
+            HWND parent = win->parent;
+
+            release_win_ptr( win );
+            if (parent && parent != get_desktop_window())
+            {
+                TRACE( "skipping event of a child\n" );
+                return;
+            }
+        }
     }
 
     info.event     = event;

@@ -2576,6 +2576,15 @@ static UINT64 desktop_key_serial(void)
     return status ? 0 : serial;
 }
 
+/* The process waits for input (WaitForInputIdle). Its event is manual, and
+ * nobody resets it: once is enough. */
+static void set_idle_event( HANDLE event )
+{
+    static LONG set;
+
+    if (!ReadNoFence( &set ) && !NtSetEvent( event, NULL )) WriteNoFence( &set, TRUE );
+}
+
 /* The windows with the shell hook property under PARENT, at most COUNT. */
 static unsigned int find_shell_hooks( HWND parent, HWND *found, unsigned int count )
 {
@@ -2594,6 +2603,42 @@ static unsigned int find_shell_hooks( HWND parent, HWND *found, unsigned int cou
     return n;
 }
 
+/* The windows with the shell hook property. Finding them asks about every
+ * window there is, and each window that gets an icon needs them: the list
+ * stays while the count that RegisterShellHook keeps on the desktop window is
+ * the same and the windows still have the property. */
+static unsigned int get_shell_hooks( HWND *hooks, unsigned int size )
+{
+    static const WCHAR propW[] = {'W','i','n','4','W','i','n','e','S','h','e','l','l','H','o','o','k',0};
+    static const WCHAR countW[] = {'W','i','n','4','W','i','n','e','S','h','e','l','l','H','o','o','k','s',0};
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static HWND known[8], known_desktop;
+    HWND desktop = get_desktop_window();
+    static unsigned int known_count, known_registered;
+    unsigned int i, count, registered = HandleToULong( NtUserGetProp( desktop, countW ));
+
+    assert( size == ARRAY_SIZE(known) );
+    pthread_mutex_lock( &lock );
+    count = known_count;
+    memcpy( hooks, known, sizeof(known) );
+    i = known_desktop == desktop ? known_registered : 0;
+    pthread_mutex_unlock( &lock );
+    if (registered && i == registered)
+    {
+        for (i = 0; i < count; i++) if (!NtUserGetProp( hooks[i], propW )) break;
+        if (i == count) return count;
+    }
+
+    count = find_shell_hooks( desktop, hooks, size );
+    pthread_mutex_lock( &lock );
+    known_count = count;
+    known_registered = registered;
+    known_desktop = desktop;
+    memcpy( known, hooks, sizeof(known) );
+    pthread_mutex_unlock( &lock );
+    return count;
+}
+
 /* Windows tells the shell hooks when a top-level window's icon changes, and
  * the taskbar draws the button again: Windows 2000's taskbar takes the icon
  * only when it draws a button (set_window_icon). */
@@ -2602,10 +2647,10 @@ void post_shell_redraw( HWND hwnd )
     static const WCHAR shellhookW[] = {'S','H','E','L','L','H','O','O','K',0};
     UNICODE_STRING name = RTL_CONSTANT_STRING( shellhookW );
     UINT message = NtUserRegisterWindowMessage( &name );
-    HWND hooks[8];
+    HWND hooks[8] = { 0 };
     unsigned int i, count;
 
-    if (!message || !(count = find_shell_hooks( get_desktop_window(), hooks, ARRAY_SIZE(hooks) ))) return;
+    if (!message || !(count = get_shell_hooks( hooks, ARRAY_SIZE(hooks) ))) return;
     for (i = 0; i < count; i++) NtUserPostMessage( hooks[i], message, HSHELL_REDRAW, (LPARAM)hwnd );
 }
 
@@ -2614,10 +2659,10 @@ static void post_task_list( BOOL foreground )
     static const WCHAR shellhookW[] = {'S','H','E','L','L','H','O','O','K',0};
     UNICODE_STRING name = RTL_CONSTANT_STRING( shellhookW );
     UINT message = NtUserRegisterWindowMessage( &name );
-    HWND hooks[8], root;
+    HWND hooks[8] = { 0 }, root;
     unsigned int i, count;
 
-    if (!message || !(count = find_shell_hooks( get_desktop_window(), hooks, ARRAY_SIZE(hooks) ))) return;
+    if (!message || !(count = get_shell_hooks( hooks, ARRAY_SIZE(hooks) ))) return;
     /* The foreground goes to a shown window: ReactOS's tray icons register a
      * hidden window first, which kept the foreground after the Start menu
      * closed, and the keys then reached no window. */
@@ -3289,7 +3334,7 @@ static int peek_message( MSG *msg, const struct peek_message_filter *filter )
             if (buffer != buffer_init) free( buffer );
             if (res == STATUS_PENDING)
             {
-                if (hwnd == (HWND)-1 && idle_event) NtSetEvent( idle_event, NULL );
+                if (hwnd == (HWND)-1 && idle_event) set_idle_event( idle_event );
                 return 0;
             }
             if (res != STATUS_BUFFER_OVERFLOW)
@@ -3491,7 +3536,7 @@ static int peek_message( MSG *msg, const struct peek_message_filter *filter )
             }
             if (info.msg.message == WM_TIMER || info.msg.message == WM_SYSTIMER)
             {
-                if (!(flags & PM_NOYIELD) && idle_event) NtSetEvent( idle_event, NULL );
+                if (!(flags & PM_NOYIELD) && idle_event) set_idle_event( idle_event );
             }
             *msg = info.msg;
             msg->pt = point_phys_to_win_dpi( info.msg.hwnd, info.msg.pt );
@@ -3688,7 +3733,7 @@ static DWORD wait_message( DWORD count, const HANDLE *handles, DWORD timeout, DW
     }
 
     process_driver_events( QS_ALLINPUT, wake_mask, changed_mask );
-    if (!(changed_mask & QS_SMRESULT) && (event = get_user_thread_info()->idle_event)) NtSetEvent( event, NULL );
+    if (!(changed_mask & QS_SMRESULT) && (event = get_user_thread_info()->idle_event)) set_idle_event( event );
 
     do ret = NtWaitForMultipleObjects( count, handles, type, !!(flags & MWMO_ALERTABLE), abs );
     while (ret == count - 1 && !process_driver_events( QS_ALLINPUT, wake_mask, changed_mask ));

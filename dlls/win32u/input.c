@@ -1177,11 +1177,25 @@ BOOL set_default_input_lang( HKL layout )
  */
 static HKL get_locale_kbd_layout(void)
 {
+    static LONG preload_layout, preload_time;
     LCID layout;
     HKL preload;
 
-    /* The XP or Windows 7 shell's first input language. */
-    if (get_preload_layouts( &preload, 1 )) return preload;
+    /* The XP or Windows 7 shell's first input language. A thread that has not
+     * chosen a layout asks for it over and over while it makes its windows:
+     * the registry is read again after a second only. */
+    if (preload_session())
+    {
+        LONG now = NtGetTickCount() | 1, time = ReadAcquire( &preload_time );
+
+        if (time && (ULONG)(now - time) < 1000) return LongToHandle( ReadNoFence( &preload_layout ) );
+        if (get_preload_layouts( &preload, 1 ))
+        {
+            WriteNoFence( &preload_layout, HandleToLong( preload ) );
+            WriteRelease( &preload_time, now );
+            return preload;
+        }
+    }
 
     /* FIXME:
      *

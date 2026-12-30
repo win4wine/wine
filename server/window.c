@@ -169,6 +169,13 @@ static inline int is_desktop_window( const struct window *win )
     return !win->parent;  /* only desktop windows have no parent */
 }
 
+/* whether the window is a child of the desktop window */
+int is_desktop_child( user_handle_t handle )
+{
+    struct window *win = get_user_object( handle, NTUSER_OBJ_WINDOW );
+    return win && win->parent && is_desktop_window( win->parent );
+}
+
 /* check if window is a toplevel or desktop window */
 static bool is_toplevel( const struct window *win )
 {
@@ -779,6 +786,7 @@ static struct window *create_window( struct window *parent, struct window *owner
         shared->extra_size      = extra_size;
         shared->prop_serial     = 0;
         memset( (void *)shared->extra, 0, extra_size );
+        shared->owner           = win->owner;
     }
     SHARED_WRITE_END;
 
@@ -2525,6 +2533,11 @@ DECL_HANDLER(set_window_owner)
 
     reply->prev_owner = win->owner;
     reply->full_owner = win->owner = owner ? owner->handle : 0;
+    SHARED_WRITE_BEGIN( win->shared, window_shm_t )
+    {
+        shared->owner = win->owner;
+    }
+    SHARED_WRITE_END;
 }
 
 
@@ -2560,6 +2573,7 @@ DECL_HANDLER(init_window_info)
     {
         shared->info.style.ws = req->style;
         shared->info.style.ex = req->ex_style;
+        shared->info.id       = req->id;
     }
     SHARED_WRITE_END;
 

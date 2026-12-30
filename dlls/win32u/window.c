@@ -409,6 +409,27 @@ void update_client_surfaces( HWND hwnd )
     pthread_mutex_unlock( &surfaces_lock );
 }
 
+/* Whether a window of the process ever had a client surface or a pixel format */
+static BOOL client_surfaces_used;
+
+/* A child of toplevel came or went. That matters to toplevel's surface, and to
+ * the driver, only where OpenGL or Vulkan draw into one of the windows: a
+ * window full of controls need not go through all of it for each control. */
+static void child_windows_changed( HWND toplevel )
+{
+    if (win4wine_external_shell() && !client_surfaces_used)
+    {
+        WND *win = get_win_ptr( toplevel );
+
+        if (win && win != WND_DESKTOP && win != WND_OTHER_PROCESS)
+        {
+            release_win_ptr( win );
+            return;
+        }
+    }
+    update_window_state( toplevel );
+}
+
 void *client_surface_create( const struct client_surface_funcs *funcs, HWND hwnd, int format, BOOL raw )
 {
     HWND toplevel = NtUserGetAncestor( hwnd, GA_ROOT );
@@ -424,6 +445,8 @@ void *client_surface_create( const struct client_surface_funcs *funcs, HWND hwnd
     surface->layered = is_window_surface_layered( toplevel );
     surface->virtual_rect = get_client_surface_rects( toplevel, hwnd, &surface->monitor_rect );
     list_init( &surface->entry );
+
+    client_surfaces_used = TRUE;
 
     TRACE( "created %s, format %d, raw %u, toplevel %p, virtual_rect %s, monitor_rect %s\n", debugstr_client_surface( surface ),
            format, raw, toplevel, wine_dbgstr_rect( &surface->virtual_rect ), wine_dbgstr_rect( &surface->monitor_rect ) );
@@ -875,6 +898,17 @@ HWND get_window_relative( HWND hwnd, UINT rel )
             release_win_ptr( win );
             return retval;
         }
+        else
+        {
+            struct object_lock lock = OBJECT_LOCK_INIT;
+            const window_shm_t *window_shm = NULL;
+            NTSTATUS status;
+
+            while ((status = get_shared_window( hwnd, &lock, &window_shm )) == STATUS_PENDING)
+                retval = wine_server_ptr_handle( window_shm->owner );
+            if (!status) return retval;
+            retval = 0;
+        }
         /* else fall through to server call */
     }
 
@@ -1086,6 +1120,27 @@ BOOL is_child( HWND parent, HWND child )
     }
     free( list );
     return ret;
+}
+
+/* Whether a window is one the server neither invalidates nor lets paint: it or
+ * a parent is hidden, or a parent is minimized (server's is_visible). FALSE
+ * where other processes' windows would have to be asked for. */
+BOOL is_window_hidden( HWND hwnd )
+{
+    BOOL hidden = FALSE, parent = FALSE;
+    WND *win;
+
+    if (!win4wine_external_shell()) return FALSE;
+    while (hwnd && !hidden)
+    {
+        win = get_win_ptr( hwnd );
+        if (!win || win == WND_DESKTOP || win == WND_OTHER_PROCESS) return FALSE;
+        hidden = !(win->dwStyle & WS_VISIBLE) || (parent && (win->dwStyle & WS_MINIMIZE));
+        hwnd = win->parent;
+        parent = TRUE;
+        release_win_ptr( win );
+    }
+    return hidden;
 }
 
 /* see IsWindowVisible */
@@ -1789,6 +1844,7 @@ BOOL set_window_pixel_format( HWND hwnd, int format, BOOL internal )
         return FALSE;
     }
     if (!internal) win->pixel_format = format;
+    if (format) client_surfaces_used = TRUE;
     if (format && !win->clip_clients) changed = win->clip_clients = TRUE;
     release_win_ptr( win );
 
@@ -2878,10 +2934,13 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
             NtGdiDeleteObjectApp( ii.hbmMask );
         }
 
-        if (hwnd != toplevel) owner_hint = toplevel;
+        /* win4wine: only winewayland uses it, and an external shell's session
+         * has winex11; the search sends WM_NCHITTEST */
+        if (win4wine_external_shell()) owner_hint = 0;
+        else if (hwnd != toplevel) owner_hint = toplevel;
         else owner_hint = NtUserGetWindowRelative(hwnd, GW_OWNER);
         /* fallback to any window that is right below our top left corner */
-        if (!owner_hint) owner_hint = NtUserWindowFromPoint(new_rects->window.left - 1, new_rects->window.top - 1);
+        if (!owner_hint && !win4wine_external_shell()) owner_hint = NtUserWindowFromPoint(new_rects->window.left - 1, new_rects->window.top - 1);
         if (owner_hint) owner_hint = NtUserGetAncestor(owner_hint, GA_ROOT);
 
         user_driver->pWindowPosChanged( hwnd, insert_after, owner_hint, swp_flags, &monitor_rects,
@@ -6319,7 +6378,7 @@ LRESULT destroy_window( HWND hwnd )
 
     if (hwnd == get_capture()) user_driver->pSetCapture( NULL, 0, toplevel );
 
-    if (toplevel && toplevel != hwnd) update_window_state( toplevel );
+    if (toplevel && toplevel != hwnd) child_windows_changed( toplevel );
 
     /* FIXME: do we need to fake QS_MOUSEMOVE wakebit? */
 
@@ -6908,6 +6967,7 @@ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
         req->handle     = wine_server_user_handle( hwnd );
         req->style      = win->dwStyle;
         req->ex_style   = win->dwExStyle;
+        if ((win->dwStyle & (WS_CHILD | WS_POPUP)) == WS_CHILD) req->id = (ULONG_PTR)cs.hMenu;
         wine_server_call( req );
     }
     SERVER_END_REQ;
@@ -6923,7 +6983,6 @@ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
             return 0;
         }
     }
-    else NtUserSetWindowLongPtr( hwnd, GWLP_ID, (ULONG_PTR)cs.hMenu, FALSE );
 
     release_win_ptr( win );
 
@@ -7069,7 +7128,7 @@ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
     set_thread_dpi_awareness_context( context );
 
     toplevel = NtUserGetAncestor( hwnd, GA_ROOT );
-    if (toplevel && toplevel != hwnd) update_window_state( toplevel );
+    if (toplevel && toplevel != hwnd) child_windows_changed( toplevel );
 
     return hwnd;
 
