@@ -138,6 +138,7 @@ struct user_thread_info
     BOOL                          classic_menu_bar;       /* win4wine: DrawMenuBarTemp from a program draws a classic menu bar */
     LONGLONG                      last_idle_poll;         /* win4wine: when DirectUser last asked for a message without waiting */
     UINT                          idle_polls;             /* win4wine: how often it did in a row, with nothing there, up to 4 */
+    HWND                          activating;             /* win4wine: the window that is being activated, while the active one is told */
     UINT                          inactive_press;         /* win4wine: a mouse button is held on a window that refused activation (1), or its release is being handled (2) */
 };
 

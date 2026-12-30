@@ -5613,6 +5613,16 @@ static BOOL is_top_window( HWND hwnd )
     return FALSE;
 }
 
+/* win4wine: whether the Windows 7 shell's taskbar is being activated. Its Start
+ * menu, which hides itself then, stays the active window until the taskbar is */
+static BOOL is_taskbar_activating(void)
+{
+    HWND activating = get_user_thread_info()->activating, taskman;
+
+    return activating && win4wine_shell() == WIN4WINE_SHELL_WIN7 && (taskman = get_taskman_window()) &&
+           activating == NtUserGetAncestor( taskman, GA_ROOT );
+}
+
 /* win4wine: FROM_TASKBAR: the shell's taskbar has the foreground, as the user
  * clicked the button of HWND there, and the next window takes it */
 static void activate_other_window_from( HWND hwnd, BOOL from_taskbar )
@@ -6258,7 +6268,7 @@ static BOOL show_window( HWND hwnd, INT cmd )
          * asynchronously.
          */
 
-        if (hwnd == get_active_window()) activate_other_window( hwnd );
+        if (hwnd == get_active_window() && !is_taskbar_activating()) activate_other_window( hwnd );
 
         /* Revert focus to parent */
         hFocus = get_focus();

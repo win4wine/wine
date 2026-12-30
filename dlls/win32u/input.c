@@ -2294,9 +2294,14 @@ BOOL set_active_window( HWND hwnd, HWND *prev, BOOL mouse, BOOL focus, DWORD new
 
     if (is_window( previous ))
     {
+        struct user_thread_info *info = get_user_thread_info();
+        HWND activating = info->activating;
+
+        info->activating = hwnd;
         send_message( previous, WM_NCACTIVATE, FALSE, (LPARAM)hwnd );
         send_message( previous, WM_ACTIVATE,
                       MAKEWPARAM( WA_INACTIVE, is_iconic(previous) ? 0x20 : 0 ), (LPARAM)hwnd );
+        info->activating = activating;
     }
 
     SERVER_START_REQ( set_active_window )
