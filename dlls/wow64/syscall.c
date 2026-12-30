@@ -1458,7 +1458,14 @@ NTSTATUS WINAPI Wow64KiUserCallbackDispatcher( ULONG id, void *args, ULONG len,
             pBTCpuSetContext( GetCurrentThread(), GetCurrentProcess(), NULL, &ctx );
 
             if (!setjmp( frame.jmpbuf ))
+            {
+#ifdef __x86_64__
+                /* Restore the registers without unwinding: there are only our own frames in
+                 * between, and none with a termination handler. */
+                ((_JUMP_BUFFER *)&frame.jmpbuf)->Frame = 0;
+#endif
                 cpu_simulate();
+            }
             else
                 pBTCpuSetContext( GetCurrentThread(), GetCurrentProcess(), NULL, &orig_ctx );
         }

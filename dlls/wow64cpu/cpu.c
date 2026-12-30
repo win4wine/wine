@@ -384,12 +384,60 @@ BOOLEAN WINAPI BTCpuIsProcessorFeaturePresent( UINT feature )
 }
 
 
+/* The integer, control and segment registers of the current thread are in its CPU
+ * area, which needs no system call. Every window procedure of a 32-bit program is
+ * called with one read and two writes of these. */
+static I386_CONTEXT *get_own_cpu_area( HANDLE thread, const I386_CONTEXT *ctx )
+{
+    USHORT machine;
+    void *area;
+
+    if (thread != GetCurrentThread() || (ctx->ContextFlags & ~CONTEXT_I386_FULL)) return NULL;
+    if (RtlWow64GetCurrentCpuArea( &machine, &area, NULL )) return NULL;
+    return machine == IMAGE_FILE_MACHINE_I386 ? area : NULL;
+}
+
+
 /**********************************************************************
  *           BTCpuGetContext  (wow64cpu.@)
  */
 NTSTATUS WINAPI BTCpuGetContext( HANDLE thread, HANDLE process, void *unknown, I386_CONTEXT *ctx )
 {
-    return RtlWow64GetThreadContext( thread, ctx );
+    const I386_CONTEXT *area = get_own_cpu_area( thread, ctx );
+    DWORD flags = ctx->ContextFlags & ~CONTEXT_i386;
+
+    if (!area) return RtlWow64GetThreadContext( thread, ctx );
+
+    /* cf. get_thread_wow64_context in ntdll */
+    if (flags & CONTEXT_I386_INTEGER)
+    {
+        ctx->Eax = area->Eax;
+        ctx->Ebx = area->Ebx;
+        ctx->Ecx = area->Ecx;
+        ctx->Edx = area->Edx;
+        ctx->Esi = area->Esi;
+        ctx->Edi = area->Edi;
+        ctx->ContextFlags |= CONTEXT_I386_INTEGER;
+    }
+    if (flags & CONTEXT_I386_CONTROL)
+    {
+        ctx->Esp    = area->Esp;
+        ctx->Ebp    = area->Ebp;
+        ctx->Eip    = area->Eip;
+        ctx->EFlags = area->EFlags;
+        ctx->SegCs  = LOWORD(area->SegCs);
+        ctx->SegSs  = LOWORD(area->SegSs);
+        ctx->ContextFlags |= CONTEXT_I386_CONTROL;
+    }
+    if (flags & CONTEXT_I386_SEGMENTS)
+    {
+        ctx->SegDs = ds64_sel;
+        ctx->SegEs = ds64_sel;
+        ctx->SegFs = LOWORD(area->SegFs);
+        ctx->SegGs = ds64_sel;
+        ctx->ContextFlags |= CONTEXT_I386_SEGMENTS;
+    }
+    return STATUS_SUCCESS;
 }
 
 
@@ -398,7 +446,40 @@ NTSTATUS WINAPI BTCpuGetContext( HANDLE thread, HANDLE process, void *unknown, I
  */
 NTSTATUS WINAPI BTCpuSetContext( HANDLE thread, HANDLE process, void *unknown, I386_CONTEXT *ctx )
 {
-    return RtlWow64SetThreadContext( thread, ctx );
+    I386_CONTEXT *area = get_own_cpu_area( thread, ctx );
+    DWORD flags = ctx->ContextFlags & ~CONTEXT_i386;
+
+    if (!area) return RtlWow64SetThreadContext( thread, ctx );
+
+    /* cf. set_thread_wow64_context in ntdll */
+    if (flags & CONTEXT_I386_INTEGER)
+    {
+        area->Eax = ctx->Eax;
+        area->Ebx = ctx->Ebx;
+        area->Ecx = ctx->Ecx;
+        area->Edx = ctx->Edx;
+        area->Esi = ctx->Esi;
+        area->Edi = ctx->Edi;
+    }
+    if (flags & CONTEXT_I386_CONTROL)
+    {
+        WOW64_CPURESERVED *cpu = NtCurrentTeb()->TlsSlots[WOW64_TLS_CPURESERVED];
+
+        area->Esp    = ctx->Esp;
+        area->Ebp    = ctx->Ebp;
+        area->Eip    = ctx->Eip;
+        area->EFlags = ctx->EFlags;
+        area->SegCs  = ctx->SegCs;
+        area->SegSs  = ctx->SegSs;
+        cpu->Flags |= WOW64_CPURESERVED_FLAG_RESET_STATE;
+    }
+    if (flags & CONTEXT_I386_SEGMENTS)  /* %fs stays that of the TEB */
+    {
+        area->SegDs = ds64_sel;
+        area->SegEs = ds64_sel;
+        area->SegGs = ds64_sel;
+    }
+    return STATUS_SUCCESS;
 }
 
 
