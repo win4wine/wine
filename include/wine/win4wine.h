@@ -27,6 +27,9 @@ enum win4wine_shell
     WIN4WINE_SHELL_OTHER,
 };
 
+/* NtUserMsgWaitForMultipleObjectsEx: DirectUser asks, between the steps of its animations */
+#define WIN4WINE_MWMO_ANIMATION 0x40000000
+
 /* NAME is WIN4WINE_SHELL's value, LEN characters */
 #define WIN4WINE_SHELL_KIND(name, len) \
     (win4wine_shell_name_is( (name), (len), "win7" ) ? WIN4WINE_SHELL_WIN7 : \

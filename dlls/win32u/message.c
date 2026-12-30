@@ -3734,6 +3734,31 @@ static HANDLE normalize_std_handle( HANDLE handle )
     return handle;
 }
 
+/* DirectUser (duser.dll, the tasks beside a folder of Windows XP) asks for
+ * messages without waiting for as long as one of its animations runs, and draws
+ * the next step as soon as the clock has moved: on Windows that is once in 10 to
+ * 16 ms, here once in 3 or 4 ms. Let it wait for its objects and messages
+ * between the steps instead, which the rest of the shell needs the time for. */
+static DWORD get_animation_rest(void)
+{
+    struct user_thread_info *data = get_user_thread_info();
+    LARGE_INTEGER now, frequency;
+
+    NtQueryPerformanceCounter( &now, &frequency );
+    if (now.QuadPart - data->last_idle_poll > frequency.QuadPart / 200) data->idle_polls = 0;
+    return data->idle_polls < 4 ? 0 : 8;
+}
+
+static void count_idle_poll( DWORD ret )
+{
+    struct user_thread_info *data = get_user_thread_info();
+    LARGE_INTEGER now;
+
+    if (ret == WAIT_TIMEOUT && data->idle_polls < 4) data->idle_polls++;
+    NtQueryPerformanceCounter( &now, NULL );
+    data->last_idle_poll = now.QuadPart;
+}
+
 /***********************************************************************
  *           NtUserMsgWaitForMultipleObjectsEx   (win32u.@)
  */
@@ -3741,7 +3766,7 @@ DWORD WINAPI NtUserMsgWaitForMultipleObjectsEx( DWORD count, const HANDLE *handl
                                                 DWORD timeout, DWORD mask, DWORD flags )
 {
     HANDLE wait_handles[MAXIMUM_WAIT_OBJECTS];
-    DWORD i;
+    DWORD i, ret;
 
     if (count > MAXIMUM_WAIT_OBJECTS-1)
     {
@@ -3753,8 +3778,11 @@ DWORD WINAPI NtUserMsgWaitForMultipleObjectsEx( DWORD count, const HANDLE *handl
     for (i = 0; i < count; i++) wait_handles[i] = normalize_std_handle( handles[i] );
     wait_handles[count] = get_server_queue_handle();
 
-    return wait_objects( count+1, wait_handles, timeout,
-                         (flags & MWMO_INPUTAVAILABLE) ? mask : 0, mask, flags );
+    if (flags & WIN4WINE_MWMO_ANIMATION) timeout = get_animation_rest();
+    ret = wait_objects( count+1, wait_handles, timeout,
+                        (flags & MWMO_INPUTAVAILABLE) ? mask : 0, mask, flags );
+    if (flags & WIN4WINE_MWMO_ANIMATION) count_idle_poll( ret );
+    return ret;
 }
 
 /***********************************************************************

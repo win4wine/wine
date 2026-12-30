@@ -24,6 +24,7 @@
 #include "controls.h"
 #include "dde.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 #include "wine/exception.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(msg);
@@ -739,6 +740,8 @@ static DWORD WINAPI real_get_queue_status( UINT flags )
 static DWORD WINAPI real_msg_wait_for_multiple_objects_ex( DWORD count, const HANDLE *handles, DWORD timeout,
                                                            DWORD mask, DWORD flags )
 {
+    /* only DirectUser asks here */
+    if (!timeout && win4wine_external_shell()) flags |= WIN4WINE_MWMO_ANIMATION;
     return NtUserMsgWaitForMultipleObjectsEx( count, handles, timeout, mask, flags );
 }
 

@@ -136,6 +136,8 @@ struct user_thread_info
     struct list                   known_pointers;         /* list of known pointers */
     DWORD                         foreground_time;        /* win4wine: when the thread last made one of its windows the foreground window */
     BOOL                          classic_menu_bar;       /* win4wine: DrawMenuBarTemp from a program draws a classic menu bar */
+    LONGLONG                      last_idle_poll;         /* win4wine: when DirectUser last asked for a message without waiting */
+    UINT                          idle_polls;             /* win4wine: how often it did in a row, with nothing there, up to 4 */
 };
 
 extern struct user_thread_info *get_user_thread_info(void);
