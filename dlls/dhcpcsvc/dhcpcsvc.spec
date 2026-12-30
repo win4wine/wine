@@ -1,5 +1,5 @@
-@ stub DhcpAcquireParameters
-@ stub DhcpAcquireParametersByBroadcast
+@ stdcall DhcpAcquireParameters(wstr)
+@ stdcall DhcpAcquireParametersByBroadcast(wstr)
 @ stdcall DhcpCApiCleanup()
 @ stdcall DhcpCApiInitialize(ptr)
 @ stub DhcpDeRegisterConnectionStateNotification
@@ -33,7 +33,7 @@
 @ stub DhcpRequestOptions
 @ stdcall DhcpRequestParams(long ptr wstr ptr int64 int64 ptr ptr wstr)
 @ stub DhcpSetMSFTVendorSpecificOptions
-@ stub DhcpStaticRefreshParams
+@ stdcall DhcpStaticRefreshParams(wstr)
 @ stub DhcpUndoRequestParams
 @ stub McastApiCleanup
 @ stub McastApiStartup

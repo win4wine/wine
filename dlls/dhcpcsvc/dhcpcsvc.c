@@ -150,6 +150,58 @@ done:
     return err;
 }
 
+/* win4wine: an adapter's lease taken again, as Windows XP's Network
+ * Connections' Repair asks for it: the session's settings helper
+ * (WIN4WINE_SETTINGS) has the Linux interface's NetworkManager device connect
+ * again ("device NAME renew"), which takes its addresses again. */
+static DWORD renew_adapter( const WCHAR *adapter )
+{
+    char helper[1024], name[3 * IF_MAX_STRING_SIZE + 1], *argv[5];
+    MIB_IF_ROW2 row = { 0 };
+    DWORD err, len;
+    NTSTATUS status;
+
+    if (!adapter) return ERROR_INVALID_PARAMETER;
+    if ((err = get_adapter_luid( adapter, &row.InterfaceLuid ))) return err;
+    if ((err = GetIfEntry2( &row ))) return err;
+    if (!WideCharToMultiByte( CP_UTF8, 0, row.Alias, -1, name, sizeof(name), NULL, NULL )) return GetLastError();
+    len = GetEnvironmentVariableA( "WIN4WINE_SETTINGS", helper, sizeof(helper) );
+    if (!len || len >= sizeof(helper))
+    {
+        FIXME( "(%s) stub\n", debugstr_w(adapter) );
+        return ERROR_NOT_SUPPORTED;
+    }
+    argv[0] = helper;
+    argv[1] = (char *)"device";
+    argv[2] = name;
+    argv[3] = (char *)"renew";
+    argv[4] = NULL;
+    status = __wine_unix_spawnvp( argv, TRUE );
+    TRACE( "%s: %#lx\n", debugstr_a(name), status );
+    return status ? ERROR_GEN_FAILURE : ERROR_SUCCESS;
+}
+
+DWORD WINAPI DhcpAcquireParameters( WCHAR *adapter )
+{
+    TRACE( "(%s)\n", debugstr_w(adapter) );
+    return renew_adapter( adapter );
+}
+
+DWORD WINAPI DhcpAcquireParametersByBroadcast( WCHAR *adapter )
+{
+    TRACE( "(%s)\n", debugstr_w(adapter) );
+    return renew_adapter( adapter );
+}
+
+/* win4wine: Windows XP's Repair has an adapter with static addresses
+ * register its name in DNS again. Linux registers no names in DNS
+ * dynamically: there is nothing to do. */
+DWORD WINAPI DhcpStaticRefreshParams( WCHAR *adapter )
+{
+    TRACE( "(%s)\n", debugstr_w(adapter) );
+    return ERROR_SUCCESS;
+}
+
 /* win4wine: Windows 7's TCP/IP configuration (tcpipcfg.dll) tells DHCP of an
  * adapter's changed settings; the adapters' settings go to NetworkManager
  * (setupapi's netadapters.c), which takes the addresses again itself. */
