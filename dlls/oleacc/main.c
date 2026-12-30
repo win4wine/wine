@@ -51,12 +51,14 @@ int convert_child_id(VARIANT *v)
     }
 }
 
-const struct win_class_data* find_class_data(HWND hwnd, const struct win_class_data *classes)
+const struct win_class_data* find_class_data(HWND hwnd, const WCHAR *class, const struct win_class_data *classes)
 {
     WCHAR class_name[64];
     int i, idx;
 
-    if(!RealGetWindowClassW(hwnd, class_name, ARRAY_SIZE(class_name)))
+    if(class)
+        lstrcpynW(class_name, class, ARRAY_SIZE(class_name));
+    else if(!RealGetWindowClassW(hwnd, class_name, ARRAY_SIZE(class_name)))
         return NULL;
     TRACE("got window class: %s\n", debugstr_w(class_name));
 
@@ -67,6 +69,9 @@ const struct win_class_data* find_class_data(HWND hwnd, const struct win_class_d
             return &classes[i];
         }
     }
+
+    if(class)
+        return NULL;
 
     idx = SendMessageW(hwnd, WM_GETOBJECT, 0, OBJID_QUERYCLASSNAMEIDX);
     if(idx) {
@@ -92,13 +97,47 @@ HRESULT WINAPI CreateStdAccessibleObject( HWND hwnd, LONG idObject,
 
     switch(idObject) {
     case OBJID_CLIENT:
-        return create_client_object(hwnd, riidInterface, ppvObject);
+        return create_client_object(hwnd, NULL, riidInterface, ppvObject);
     case OBJID_WINDOW:
-        return create_window_object(hwnd, riidInterface, ppvObject);
+        return create_window_object(hwnd, NULL, riidInterface, ppvObject);
     default:
         FIXME("unhandled object id: %ld\n", idObject);
         return E_NOTIMPL;
     }
+}
+
+/***********************************************************************
+ *           CreateStdAccessibleProxyW    (OLEACC.@)
+ */
+HRESULT WINAPI CreateStdAccessibleProxyW( HWND hwnd, const WCHAR *class, LONG idObject,
+        REFIID riid, void **ppv )
+{
+    TRACE("%p %s %ld %s %p\n", hwnd, debugstr_w(class), idObject, debugstr_guid(riid), ppv);
+
+    switch(idObject) {
+    case OBJID_CLIENT:
+        return create_client_object(hwnd, class, riid, ppv);
+    case OBJID_WINDOW:
+        return create_window_object(hwnd, class, riid, ppv);
+    default:
+        FIXME("unhandled object id: %ld\n", idObject);
+        return E_NOTIMPL;
+    }
+}
+
+/***********************************************************************
+ *           CreateStdAccessibleProxyA    (OLEACC.@)
+ */
+HRESULT WINAPI CreateStdAccessibleProxyA( HWND hwnd, const char *class, LONG idObject,
+        REFIID riid, void **ppv )
+{
+    WCHAR classW[64];
+
+    if(!class)
+        return CreateStdAccessibleProxyW(hwnd, NULL, idObject, riid, ppv);
+    if(!MultiByteToWideChar(CP_ACP, 0, class, -1, classW, ARRAY_SIZE(classW)))
+        return E_INVALIDARG;
+    return CreateStdAccessibleProxyW(hwnd, classW, idObject, riid, ppv);
 }
 
 HRESULT WINAPI ObjectFromLresult( LRESULT result, REFIID riid, WPARAM wParam, void **ppObject )
