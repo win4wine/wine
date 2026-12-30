@@ -2263,6 +2263,31 @@ static HWND set_focus_window( HWND hwnd )
     return previous;
 }
 
+/* win4wine: the window that gets the foreground comes to the top of the others, as on Windows.
+ * The window manager raises only its X window: programs, the shell among them, saw the old order.
+ * Not the shell's own desktop windows, whose place is Explorer's matter. */
+static void raise_foreground_window( HWND hwnd )
+{
+    HWND above = hwnd, owner;
+    BOOL topmost;
+
+    if (!win4wine_external_shell() || hwnd != NtUserGetForegroundWindow()) return;
+    if ((get_window_long( hwnd, GWL_STYLE ) & (WS_VISIBLE | WS_MINIMIZE | WS_CHILD)) != WS_VISIBLE) return;
+    if (NtUserGetWindowThread( hwnd, NULL ) == NtUserGetWindowThread( get_shell_window(), NULL )) return;
+    topmost = !!(get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_TOPMOST);
+
+    while ((above = get_window_relative( above, GW_HWNDPREV )))
+    {
+        if (!topmost && (get_window_long( above, GWL_EXSTYLE ) & WS_EX_TOPMOST)) return;
+        if (!(get_window_long( above, GWL_STYLE ) & WS_VISIBLE)) continue;
+        /* its own dialogs stay above it */
+        for (owner = above; owner && owner != hwnd; ) owner = get_window_relative( owner, GW_OWNER );
+        if (owner) continue;
+        NtUserSetWindowPos( hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+        return;
+    }
+}
+
 /*******************************************************************
  *		set_active_window
  */
@@ -2284,6 +2309,7 @@ BOOL set_active_window( HWND hwnd, HWND *prev, BOOL mouse, BOOL focus, DWORD new
         if (hwnd && win4wine_external_shell() && !(win_get_flags( hwnd ) & WIN_NCACTIVATED) &&
             hwnd == NtUserGetForegroundWindow())
             send_message( hwnd, WM_NCACTIVATE, TRUE, 0 );
+        if (hwnd) raise_foreground_window( hwnd );
         goto done;
     }
 
@@ -2324,6 +2350,7 @@ BOOL set_active_window( HWND hwnd, HWND *prev, BOOL mouse, BOOL focus, DWORD new
             send_message_timeout( HWND_BROADCAST, WM_PALETTEISCHANGING, (WPARAM)hwnd, 0,
                                   SMTO_ABORTIFHUNG, 2000, FALSE );
         if (!is_window(hwnd)) return FALSE;
+        raise_foreground_window( hwnd );
     }
 
     old_thread = previous ? get_window_thread( previous, NULL ) : 0;

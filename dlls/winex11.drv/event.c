@@ -925,13 +925,18 @@ static BOOL X11DRV_Expose( HWND hwnd, XEvent *xev )
         abs_rect = rect;
         OffsetRect( &abs_rect, data->rects.client.left, data->rects.client.top );
 
-        SERVER_START_REQ( update_window_zorder )
+        /* win4wine: the event may be older than the present order (many windows come back at
+         * once after Show Desktop), and the order needs no guess: activation keeps it */
+        if (!win4wine_external_shell())
         {
-            req->window      = wine_server_user_handle( hwnd );
-            req->rect        = wine_server_rectangle( abs_rect );
-            wine_server_call( req );
+            SERVER_START_REQ( update_window_zorder )
+            {
+                req->window      = wine_server_user_handle( hwnd );
+                req->rect        = wine_server_rectangle( abs_rect );
+                wine_server_call( req );
+            }
+            SERVER_END_REQ;
         }
-        SERVER_END_REQ;
     }
     else flags &= ~RDW_ALLCHILDREN;
 
