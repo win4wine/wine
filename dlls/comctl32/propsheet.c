@@ -44,7 +44,6 @@
  *     o PSH_USEPAGELANG
  *     o PSH_USEPSTARTPAGE
  *   - Page styles:
- *     o PSP_USEFUSIONCONTEXT
  *     o PSP_USEREFPARENT
  */
 
@@ -498,7 +497,17 @@ static LRESULT HPSP_get_template(HPROPSHEETPAGE hpsp)
 
 static HWND HPSP_create_page(HPROPSHEETPAGE hpsp, DLGTEMPLATE *template, HWND parent)
 {
+    ULONG_PTR cookie;
+    BOOL activated = FALSE;
     HWND hwnd;
+
+    /* PSP_USEFUSIONCONTEXT: the page is created in its activation context
+     * (hActCtx, from PROPSHEETPAGE_V3), as on Windows. Windows' own pages
+     * that ask for Common Controls 6 in their manifest (Windows 7's
+     * powercfg.cpl in rundll32) otherwise find no SysLink class. */
+    if ((hpsp->pspW.dwFlags & PSP_USEFUSIONCONTEXT) && hpsp->pspW.dwSize >= PROPSHEETPAGEW_V3_SIZE &&
+        hpsp->pspW.hActCtx)
+        activated = ActivateActCtx(hpsp->pspW.hActCtx, &cookie);
 
     if (hpsp->unicode)
     {
@@ -511,6 +520,7 @@ static HWND HPSP_create_page(HPROPSHEETPAGE hpsp, DLGTEMPLATE *template, HWND pa
                 parent, hpsp->pspA.pfnDlgProc, (LPARAM)&hpsp->pspA);
     }
 
+    if (activated) DeactivateActCtx(0, cookie);
     return hwnd;
 }
 
