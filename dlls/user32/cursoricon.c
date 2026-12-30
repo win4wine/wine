@@ -2382,6 +2382,16 @@ HANDLE WINAPI LoadImageW( HINSTANCE hinst, LPCWSTR name, UINT type,
 
     case IMAGE_ICON:
     case IMAGE_CURSOR:
+        /* "When loading a system icon or cursor, you must use LR_SHARED or the
+         * function will fail to load the resource" (LoadImage's documentation;
+         * error 1813 on the reference Windows 7). Windows 7's "Window Color and
+         * Appearance" passes the result to DrawCaptionTempW and draws no icon. */
+        if (!hinst && !(loadflags & (LR_SHARED | LR_LOADFROMFILE)) &&
+            win4wine_shell() == WIN4WINE_SHELL_WIN7)
+        {
+            SetLastError( ERROR_RESOURCE_TYPE_NOT_FOUND );
+            return 0;
+        }
         depth = 1;
         if (!(loadflags & LR_MONOCHROME)) depth = get_display_bpp();
         return CURSORICON_Load(hinst, name, desiredx, desiredy, depth, (type == IMAGE_CURSOR), loadflags);

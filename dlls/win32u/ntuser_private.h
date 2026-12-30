@@ -134,6 +134,7 @@ struct user_thread_info
     struct opengl_thread_data    *opengl_data;            /* OpenGL private thread data */
     struct list                   known_pointers;         /* list of known pointers */
     DWORD                         foreground_time;        /* win4wine: when the thread last made one of its windows the foreground window */
+    BOOL                          classic_menu_bar;       /* win4wine: DrawMenuBarTemp from a program draws a classic menu bar */
 };
 
 extern struct user_thread_info *get_user_thread_info(void);

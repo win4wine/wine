@@ -2085,7 +2085,7 @@ static void update_menu_theme(void)
 
 static BOOL themed_menus(void)
 {
-    return menu_theme_active;
+    return menu_theme_active && !get_user_thread_info()->classic_menu_bar;
 }
 
 /* XP's menu bar (the XP shell: no WIN4WINE_SHELL): the items fill the bar
@@ -3188,15 +3188,15 @@ done:
     if (old_clip) NtGdiDeleteObjectApp( old_clip );
 }
 
-/***********************************************************************
- *           NtUserDrawMenuBarTemp   (win32u.@)
- */
-DWORD WINAPI NtUserDrawMenuBarTemp( HWND hwnd, HDC hdc, RECT *rect, HMENU handle, HFONT font )
+/* The menu bar of a window's non-client area (app FALSE), or one drawn by a
+ * program with DrawMenuBarTemp (app TRUE). */
+DWORD draw_menu_bar_temp( HWND hwnd, HDC hdc, RECT *rect, HMENU handle, HFONT font, BOOL app )
 {
     BOOL flat_menu = FALSE;
     HFONT prev_font = 0;
     struct menu *menu;
     UINT i, retvalue;
+    RECT bar;
 
     NtUserSystemParametersInfo( SPI_GETFLATMENU, 0, &flat_menu, 0 );
 
@@ -3211,7 +3211,18 @@ DWORD WINAPI NtUserDrawMenuBarTemp( HWND hwnd, HDC hdc, RECT *rect, HMENU handle
     prev_font = NtGdiSelectFont( hdc, font );
 
     update_menu_theme();
-    if (!menu->Height)
+    /* Windows 7's DrawMenuBarTemp draws a classic menu bar, lays the items out
+     * again on every call for the rectangle and font given, and leaves the
+     * caller's rectangle as it is (the reference Windows 7,
+     * tests/preview-temp.c). The preview of "Window Color and Appearance"
+     * draws one menu at several places and in several fonts. */
+    if (app)
+    {
+        get_user_thread_info()->classic_menu_bar = TRUE;
+        bar = *rect;
+        rect = &bar;
+    }
+    if (app || !menu->Height)
     {
         POINT pos = { rect->left, rect->top };
         calc_menu_bar_size( hdc, pos, rect->right - rect->left, menu, hwnd );
@@ -3246,7 +3257,16 @@ DWORD WINAPI NtUserDrawMenuBarTemp( HWND hwnd, HDC hdc, RECT *rect, HMENU handle
     }
 
     if (prev_font) NtGdiSelectFont( hdc, prev_font );
+    if (app) get_user_thread_info()->classic_menu_bar = FALSE;
     return retvalue;
+}
+
+/***********************************************************************
+ *           NtUserDrawMenuBarTemp   (win32u.@)
+ */
+DWORD WINAPI NtUserDrawMenuBarTemp( HWND hwnd, HDC hdc, RECT *rect, HMENU handle, HFONT font )
+{
+    return draw_menu_bar_temp( hwnd, hdc, rect, handle, font, win4wine_shell() == WIN4WINE_SHELL_WIN7 );
 }
 
 static UINT get_scroll_arrow_height( const struct menu *menu )

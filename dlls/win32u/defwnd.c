@@ -1840,8 +1840,11 @@ BOOL WINAPI NtUserDrawCaptionTemp( HWND hwnd, HDC hdc, const RECT *rect, HFONT f
         draw_caption_bar( hdc, &rc, style, flags & DC_ACTIVE, flags & DC_GRADIENT );
     }
 
-    /* drawing icon */
-    if ((flags & DC_ICON) && !(flags & DC_SMALLCAP))
+    /* drawing icon; Windows 7 draws none and leaves no room for one when
+     * there is neither a window nor an icon (the reference Windows 7,
+     * tests/preview-temp.c; the preview of "Window Color and Appearance") */
+    if ((flags & DC_ICON) && !(flags & DC_SMALLCAP) &&
+        (hwnd || icon || win4wine_shell() != WIN4WINE_SHELL_WIN7))
     {
         POINT pt;
 
@@ -2039,7 +2042,7 @@ static void nc_paint( HWND hwnd, HRGN clip, HDC target )
 
         menu = get_menu( hwnd );
         if (!is_menu( menu )) rect.top += get_system_metrics( SM_CYMENU );
-        else rect.top += NtUserDrawMenuBarTemp( hwnd, hdc, &r, menu, NULL );
+        else rect.top += draw_menu_bar_temp( hwnd, hdc, &r, menu, NULL, FALSE );
     }
 
     TRACE( "rect after menu %s\n", wine_dbgstr_rect( &rect ));
