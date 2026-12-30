@@ -130,7 +130,10 @@ void UXTHEME_InstallExternalClock(HWND hwnd, const WCHAR *app, const WCHAR *clas
         return;
     }
 
-    if (!win4wine_shell() || win4wine_shell() == WIN4WINE_SHELL_WIN7 ||
+    /* win4wine: ReactOS's clock paints itself with its theme's font and
+     * colour, on the background that DrawThemeParentBackground gives it;
+     * its notification area has no WM_PRINTCLIENT for the background here. */
+    if (!win4wine_shell() || win4wine_shell() == WIN4WINE_SHELL_WIN7 || win4wine_shell() == WIN4WINE_SHELL_REACTOS ||
         !enabled ||
         !GetClassNameW(hwnd, name, ARRAY_SIZE(name)) || lstrcmpW(name, L"TrayClockWClass") ||
         !GetClassNameW(parent, name, ARRAY_SIZE(name)) || lstrcmpW(name, L"TrayNotifyWnd") ||
