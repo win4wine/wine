@@ -36,6 +36,7 @@
 #include "msstyles.h"
 
 #include "wine/exception.h"
+#include "names.h"
 #include "wine/debug.h"
 #include "wine/win4wine.h"
 #include "ntuser.h"
@@ -145,7 +146,7 @@ HRESULT MSSTYLES_OpenThemeFile(LPCWSTR lpThemeFile, LPCWSTR pszColorName, LPCWST
     if(pszColorName) {
         tmp = pszColors;
         while(*tmp) {
-            if(!lstrcmpiW(pszColorName, tmp)) {
+            if(theme_names_equal(pszColorName, tmp)) {
                 pszSelectedColor = tmp;
                 break;
             }
@@ -159,7 +160,7 @@ HRESULT MSSTYLES_OpenThemeFile(LPCWSTR lpThemeFile, LPCWSTR pszColorName, LPCWST
     if(pszSizeName) {
         tmp = pszSizes;
         while(*tmp) {
-            if(!lstrcmpiW(pszSizeName, tmp)) {
+            if(theme_names_equal(pszSizeName, tmp)) {
                 pszSelectedSize = tmp;
                 break;
             }
@@ -365,14 +366,14 @@ static PUXINI_FILE MSSTYLES_GetActiveThemeIni(PTHEME_FILE tf, LPCWSTR *name)
     */
     tmp = tf->pszAvailColors;
     while(*tmp) {
-        if(!lstrcmpiW(tf->pszSelectedColor, tmp))
+        if(theme_names_equal(tf->pszSelectedColor, tmp))
             dwColorNum = dwColorCount;
         tmp += lstrlenW(tmp)+1;
         dwColorCount++;
     }
     tmp = tf->pszAvailSizes;
     while(*tmp) {
-        if(!lstrcmpiW(tf->pszSelectedSize, tmp))
+        if(theme_names_equal(tf->pszSelectedSize, tmp))
             dwSizeNum = dwSizeCount;
         tmp += lstrlenW(tmp)+1;
         dwSizeCount++;
@@ -498,11 +499,11 @@ static PTHEME_CLASS MSSTYLES_FindClass(PTHEME_FILE tf, LPCWSTR pszAppName, LPCWS
     PTHEME_CLASS cur = tf->classes;
     while(cur) {
         if(!pszAppName) {
-            if(!*cur->szAppName && !lstrcmpiW(pszClassName, cur->szClassName))
+            if(!*cur->szAppName && theme_names_equal(pszClassName, cur->szClassName))
                 return cur;
         }
         else {
-            if(!lstrcmpiW(pszAppName, cur->szAppName) && !lstrcmpiW(pszClassName, cur->szClassName))
+            if(theme_names_equal(pszAppName, cur->szAppName) && theme_names_equal(pszClassName, cur->szClassName))
                 return cur;
         }
         cur = cur->next;
@@ -1130,8 +1131,8 @@ static BOOL CALLBACK collect_localized_block(HMODULE module, LPCWSTR type, LPWST
 
         if (len <= 0 || len >= ARRAY_SIZE(buffer) - 1) continue;
         if (!(at = wcschr(buffer, '@')) || at - buffer != ctx->prefix_len || at[1] != '[') continue;
-        if (CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, buffer, ctx->prefix_len,
-                           ctx->prefix, ctx->prefix_len) != CSTR_EQUAL) continue;
+        if (!theme_names_equal_n(buffer, ctx->prefix_len,
+                           ctx->prefix, ctx->prefix_len)) continue;
         if (!(close = wcschr(at + 2, ']')) || !(equal = wcschr(close + 1, '='))) continue;
         if (!(value = calloc(1, sizeof(*value)))) break;
         value->section = dup_trimmed(at + 2, close);
@@ -1160,7 +1161,7 @@ static void load_localized_values(PTHEME_FILE tf, LPCWSTR ini_name)
     tf->localized_loaded = TRUE;
     if (!ini_name || !win4wine_external_shell()) return;
     len = lstrlenW(ini_name);
-    if (len > 4 && !lstrcmpiW(ini_name + len - 4, L"_INI")) len -= 4;
+    if (len > 4 && theme_names_equal(ini_name + len - 4, L"_INI")) len -= 4;
     ctx.prefix_len = len;
     EnumResourceNamesW(tf->hTheme, (LPCWSTR)RT_STRING, collect_localized_block, (LONG_PTR)&ctx);
 }
@@ -1169,8 +1170,8 @@ static struct localized_value *find_localized(PTHEME_FILE tf, LPCWSTR section, D
 {
     struct localized_value *value;
     for (value = tf->localized; value; value = value->next)
-        if (CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, value->section, -1, section, section_len) == CSTR_EQUAL &&
-            !lstrcmpiW(value->property, property))
+        if (theme_names_equal_n(value->section, -1, section, section_len) &&
+            theme_names_equal(value->property, property))
             return value;
     return NULL;
 }
@@ -1211,7 +1212,7 @@ static void MSSTYLES_ParseThemeIni(PTHEME_FILE tf, BOOL setMetrics)
     while((lpName=UXINI_GetNextSection(ini, &dwLen))) {
         section = lpName;
         section_len = dwLen;
-        if(CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, lpName, dwLen, L"SysMetrics", -1) == CSTR_EQUAL) {
+        if(theme_names_equal_n(lpName, dwLen, L"SysMetrics", -1)) {
             struct PARSECOLORSTATE colorState;
             struct PARSENONCLIENTSTATE nonClientState;
             
@@ -1270,7 +1271,7 @@ static void MSSTYLES_ParseThemeIni(PTHEME_FILE tf, BOOL setMetrics)
         }
         if(MSSTYLES_ParseIniSectionName(lpName, dwLen, szAppName, szClassName, &iPartId, &iStateId)) {
             BOOL isGlobal = FALSE;
-            if(!lstrcmpiW(szClassName, L"globals")) {
+            if(theme_names_equal(szClassName, L"globals")) {
                 isGlobal = TRUE;
             }
             cls = MSSTYLES_AddClass(tf, szAppName, szClassName);
@@ -1297,14 +1298,14 @@ static void MSSTYLES_ParseThemeIni(PTHEME_FILE tf, BOOL setMetrics)
     /* Localized values for properties or sections that the ini omits. */
     for (localized = tf->localized; localized; localized = localized->next)
     {
-        if (localized->used || !lstrcmpiW(localized->section, L"SysMetrics")) continue;
+        if (localized->used || theme_names_equal(localized->section, L"SysMetrics")) continue;
         if (!MSSTYLES_ParseIniSectionName(localized->section, lstrlenW(localized->section),
                                           szAppName, szClassName, &iPartId, &iStateId)) continue;
         if (!MSSTYLES_LookupProperty(localized->property, &iPropertyPrimitive, &iPropertyId)) continue;
         cls = MSSTYLES_AddClass(tf, szAppName, szClassName);
         ps = MSSTYLES_AddPartState(cls, iPartId, iStateId);
         MSSTYLES_AddProperty(ps, iPropertyPrimitive, iPropertyId, localized->value,
-                             lstrlenW(localized->value), !lstrcmpiW(szClassName, L"globals"));
+                             lstrlenW(localized->value), theme_names_equal(szClassName, L"globals"));
     }
 
     /* App/Class combos override values defined by the base class, map these overrides */
@@ -1878,10 +1879,10 @@ static HRESULT MSSTYLES_GetFont (LPCWSTR lpCur, LPCWSTR lpEnd,
         length = min(lpCur - start, ARRAY_SIZE(attr) - 1);
         memcpy(attr, start, length * sizeof(WCHAR));
         attr[length] = 0;
-        if(!lstrcmpiW(L"bold", attr)) pFont->lfWeight = FW_BOLD;
-        else if(!lstrcmpiW(L"italic", attr)) pFont->lfItalic = TRUE;
-        else if(!lstrcmpiW(L"underline", attr)) pFont->lfUnderline = TRUE;
-        else if(!lstrcmpiW(L"strikeout", attr)) pFont->lfStrikeOut = TRUE;
+        if(theme_names_equal(L"bold", attr)) pFont->lfWeight = FW_BOLD;
+        else if(theme_names_equal(L"italic", attr)) pFont->lfItalic = TRUE;
+        else if(theme_names_equal(L"underline", attr)) pFont->lfUnderline = TRUE;
+        else if(theme_names_equal(L"strikeout", attr)) pFont->lfStrikeOut = TRUE;
     }
     *lpValEnd = lpCur;
     return S_OK;
@@ -2120,7 +2121,7 @@ static HRESULT open_theme_v4(HMODULE module, LPCWSTR file, LPCWSTR color, LPCWST
             p += (4 + count * sizeof(WCHAR) + 3) & ~3;
         }
         if (i < 3) break;
-        if ((!color || !lstrcmpiW(color, names[2])) && (!size || !lstrcmpiW(size, names[1])) && !variant[0])
+        if ((!color || theme_names_equal(color, names[2])) && (!size || theme_names_equal(size, names[1])) && !variant[0])
             lstrcpynW(variant, names[0], ARRAY_SIZE(variant));
         lstrcpyW(c, names[2]);
         c += lstrlenW(c) + 1;
@@ -2143,7 +2144,7 @@ static HRESULT open_theme_v4(HMODULE module, LPCWSTR file, LPCWSTR color, LPCWST
     tf->pszSelectedColor = colors;
     tf->pszSelectedSize = sizes;
     for (c = colors, s = sizes; *c; c += lstrlenW(c) + 1, s += lstrlenW(s) + 1)
-        if ((!color || !lstrcmpiW(color, c)) && (!size || !lstrcmpiW(size, s)))
+        if ((!color || theme_names_equal(color, c)) && (!size || theme_names_equal(size, s)))
         {
             tf->pszSelectedColor = c;
             tf->pszSelectedSize = s;
@@ -2255,7 +2256,7 @@ BOOL MSSTYLES_GetDocumentationV4(PTHEME_FILE tf, int id, LPWSTR buffer, int coun
             i++;
             continue;
         }
-        if (!lstrcmpiW(str, L"documentation")) documentation = index;
+        if (theme_names_equal(str, L"documentation")) documentation = index;
         index++;
         i += wcsnlen(str, len / sizeof(WCHAR) - i) + 1;
     }
@@ -2322,7 +2323,7 @@ static void MSSTYLES_ParseThemeV4(PTHEME_FILE tf, BOOL setMetrics)
         if (p > end) break;
         if (rec->class < 0 || rec->class >= count) continue;
         if (rec->type == TMT_FONT && !rec->resource && rec->size >= sizeof(LOGFONTW) &&
-            !lstrcmpiW(names[rec->class], L"sysmetrics"))
+            theme_names_equal(names[rec->class], L"sysmetrics"))
         {
             struct v4_font *font = calloc(1, sizeof(*font));
             if (!font) break;
@@ -2338,7 +2339,7 @@ static void MSSTYLES_ParseThemeV4(PTHEME_FILE tf, BOOL setMetrics)
         if (!format_v4_value(tf, rec, data, text, ARRAY_SIZE(text))) continue;
         if (!(value = add_v4_text(tf, text))) break;
 
-        if (!lstrcmpiW(names[rec->class], L"sysmetrics"))
+        if (theme_names_equal(names[rec->class], L"sysmetrics"))
         {
             if (rec->id >= TMT_FIRSTCOLOR && rec->id <= TMT_LASTCOLOR)
                 parse_handle_color_property(&colorState, rec->id, value, lstrlenW(value));
@@ -2352,12 +2353,12 @@ static void MSSTYLES_ParseThemeV4(PTHEME_FILE tf, BOOL setMetrics)
             continue;
         }
         if (!wcsncmp(names[rec->class], L"sizevariant.", 12) || !wcsncmp(names[rec->class], L"colorvariant.", 13) ||
-            !lstrcmpiW(names[rec->class], L"documentation"))
+            theme_names_equal(names[rec->class], L"documentation"))
             continue;
         parse_app_class_name(names[rec->class], app, name);
         cls = MSSTYLES_AddClass(tf, app, name);
         ps = MSSTYLES_AddPartState(cls, rec->part, rec->state);
-        MSSTYLES_AddProperty(ps, rec->type, rec->id, value, lstrlenW(value), !lstrcmpiW(name, L"globals"));
+        MSSTYLES_AddProperty(ps, rec->type, rec->id, value, lstrlenW(value), theme_names_equal(name, L"globals"));
     }
     if (setMetrics) parse_apply_color(&colorState);
 

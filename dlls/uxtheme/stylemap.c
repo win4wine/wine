@@ -26,6 +26,7 @@
 #include "winbase.h"
 #include "winnls.h"
 #include "winuser.h"
+#include "names.h"
 #include "vssym32.h"
 
 #define TMT_ENUM 200
@@ -1447,11 +1448,11 @@ BOOL MSSTYLES_LookupPartState(LPCWSTR pszClass, LPCWSTR pszPart, LPCWSTR pszStat
     *iPartId = 0;
     *iStateId = 0;
     for(i=0; i<ARRAY_SIZE(mapClass); i++) {
-        if(!lstrcmpiW(mapClass[i].pszClass, pszClass)) {
+        if(theme_names_equal(mapClass[i].pszClass, pszClass)) {
             map = mapClass[i].lpMap;
             if(pszPart) {
                 do {
-                    if(map->dwStateID == 0 && !lstrcmpiW(map->szName, pszPart)) {
+                    if(map->dwStateID == 0 && theme_names_equal(map->szName, pszPart)) {
                         *iPartId = map->dwPartID;
                         break;
                     }
@@ -1463,13 +1464,13 @@ BOOL MSSTYLES_LookupPartState(LPCWSTR pszClass, LPCWSTR pszPart, LPCWSTR pszStat
                 }
                 do {
                     if(pszPart) {
-                        if(map->dwPartID == *iPartId && !lstrcmpiW(map->szName, pszState)) {
+                        if(map->dwPartID == *iPartId && theme_names_equal(map->szName, pszState)) {
                             *iStateId = map->dwStateID;
                             break;
                         }
                     }
                     else {
-                        if(!lstrcmpiW(map->szName, pszState)) {
+                        if(theme_names_equal(map->szName, pszState)) {
                             *iStateId = map->dwStateID;
                             break;
                         }
@@ -1545,7 +1546,7 @@ BOOL MSSTYLES_LookupEnum(LPCWSTR pszValueName, int dwEnum, int *dwValue)
     while(*mapEnum[item].szValueName && mapEnum[item].dwEnum != dwEnum) item++;
     /* Now find the value in that block */
     while(*mapEnum[item].szValueName && mapEnum[item].dwEnum == dwEnum) {
-        if(!lstrcmpiW(mapEnum[item].szValueName, pszValueName)) {
+        if(theme_names_equal(mapEnum[item].szValueName, pszValueName)) {
             if(dwValue) *dwValue = mapEnum[item].dwValue;
             return TRUE;
         }

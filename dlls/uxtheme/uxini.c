@@ -24,6 +24,7 @@
 #include "winbase.h"
 #include "winnls.h"
 
+#include "names.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(uxtheme);
@@ -206,7 +207,7 @@ BOOL UXINI_FindSection(PUXINI_FILE uf, LPCWSTR lpName)
     LPCWSTR lpSection;
     DWORD dwLen;
     while((lpSection = UXINI_GetNextSection(uf, &dwLen))) {
-        if(CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, lpSection, dwLen, lpName, -1) == CSTR_EQUAL) {
+        if(theme_names_equal_n(lpSection, dwLen, lpName, -1)) {
             return TRUE;
         }
     }
@@ -287,7 +288,7 @@ BOOL UXINI_FindValue(PUXINI_FILE uf, LPCWSTR lpName, LPCWSTR *lpValue, DWORD *dw
     DWORD namelen;
 
     while((name = UXINI_GetNextValue(uf, &namelen, lpValue, dwValueLen))) {
-        if(CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, name, namelen, lpName, -1) == CSTR_EQUAL) {
+        if(theme_names_equal_n(name, namelen, lpName, -1)) {
             return TRUE;
         }
     }
