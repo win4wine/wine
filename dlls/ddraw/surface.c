@@ -5054,10 +5054,10 @@ static HRESULT WINAPI ddraw_surface7_SetSurfaceDesc(IDirectDrawSurface7 *iface, 
             if (FAILED(hr = wined3d_texture_create(ddraw->wined3d_device, &wined3d_desc, 1, 1,
                     0, NULL, NULL, &ddraw_null_wined3d_parent_ops, &new_draw_texture)))
             {
-                ERR("Failed to create draw texture, hr %#lx.\n", hr);
-                wined3d_texture_decref(new_texture);
-                wined3d_mutex_unlock();
-                return hr_ddraw_from_wined3d(hr);
+                /* Some formats (e.g. P8) cannot be drawn from. As when a surface
+                 * is created with such a format, go on without the texture. */
+                WARN("Failed to create draw texture, hr %#lx.\n", hr);
+                new_draw_texture = NULL;
             }
         }
 
@@ -5065,12 +5065,15 @@ static HRESULT WINAPI ddraw_surface7_SetSurfaceDesc(IDirectDrawSurface7 *iface, 
                 NULL, &ddraw_null_wined3d_parent_ops);
         wined3d_texture_set_sub_resource_parent(old_texture, 0, NULL, &ddraw_null_wined3d_parent_ops);
 
-        if (surface->draw_texture)
+        if (old_draw_texture)
         {
             wined3d_resource_set_parent(wined3d_texture_get_resource(old_draw_texture),
                     NULL, &ddraw_null_wined3d_parent_ops);
             wined3d_texture_set_sub_resource_parent(old_draw_texture, 0, NULL, &ddraw_null_wined3d_parent_ops);
+        }
 
+        if (new_draw_texture)
+        {
             wined3d_resource_set_parent(wined3d_texture_get_resource(new_draw_texture),
                     ddraw_texture, &ddraw_texture_wined3d_parent_ops);
             wined3d_resource_set_parent(wined3d_texture_get_resource(new_texture),
@@ -5078,8 +5081,6 @@ static HRESULT WINAPI ddraw_surface7_SetSurfaceDesc(IDirectDrawSurface7 *iface, 
 
             wined3d_texture_set_sub_resource_parent(new_draw_texture, 0, surface, &ddraw_surface_wined3d_parent_ops);
             wined3d_texture_set_sub_resource_parent(new_texture, 0, surface, &ddraw_null_wined3d_parent_ops);
-
-            wined3d_texture_decref(old_draw_texture);
         }
         else
         {
@@ -5092,6 +5093,8 @@ static HRESULT WINAPI ddraw_surface7_SetSurfaceDesc(IDirectDrawSurface7 *iface, 
         surface->wined3d_texture = new_texture;
         surface->draw_texture = new_draw_texture;
 
+        if (old_draw_texture)
+            wined3d_texture_decref(old_draw_texture);
         wined3d_texture_decref(old_texture);
 
         /* Don't try to replace existing bound textures. Testing implies that
