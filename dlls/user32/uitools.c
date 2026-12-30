@@ -1068,6 +1068,9 @@ static BOOL UITOOLS95_DrawFrameScroll(HDC dc, LPRECT r, UINT uFlags)
     case DFCS_SCROLLUP:
         Line[2].x = myr.left + 470*SmallDiam/1000 + 2;
         Line[2].y = myr.bottom - (687*SmallDiam/1000 + 1);
+        /* XP's 17-pixel button has it a pixel lower, the other three as here
+         * (a console with Luna's sizes on the reference XP machine) */
+        if (SmallDiam == 15 && win4wine_shell() == WIN4WINE_SHELL_XP) Line[2].y++;
         Line[0].x = Line[2].x - tri;
         Line[1].x = Line[2].x + tri;
         Line[0].y = Line[1].y = Line[2].y + tri;

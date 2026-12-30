@@ -25,6 +25,7 @@
 #include "immdev.h"
 #include "mmsystem.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 
 
 WINE_DEFAULT_DEBUG_CHANNEL(graphics);
@@ -103,6 +104,13 @@ static NTSTATUS WINAPI User32LoadSysMenu( void *args, ULONG size )
     const struct load_sys_menu_params *params = args;
     HMENU ret = LoadMenuW( user32_module, params->mdi ? L"SYSMENUMDI" : L"SYSMENU" );
     if (!ret) return STATUS_NO_MEMORY;
+    /* Windows' ends with Close */
+    if (!params->mdi && win4wine_external_shell())
+    {
+        int count = GetMenuItemCount( ret );
+        NtUserDeleteMenu( ret, count - 1, MF_BYPOSITION );  /* About Wine */
+        NtUserDeleteMenu( ret, count - 2, MF_BYPOSITION );  /* its separator */
+    }
     return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
 }
 

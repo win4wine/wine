@@ -13030,7 +13030,7 @@ msgstr "サイズ変更(&S)"
 
 #: dlls/user32/user32.rc:33 dlls/user32/user32.rc:46
 msgid "Mi&nimize"
-msgstr "アイコン化(&N)"
+msgstr "最小化(&N)"
 
 #: dlls/user32/user32.rc:34 dlls/user32/user32.rc:47
 #: programs/taskmgr/taskmgr.rc:83 programs/taskmgr/taskmgr.rc:99
@@ -15573,6 +15573,35 @@ msgstr "スクロール(&R)"
 #: programs/conhost/conhost.rc:40
 msgid "S&earch"
 msgstr "検索(&E)"
+
+#: programs/conhost/conhost.rc:41
+msgid "Mar&k"
+msgstr "範囲指定(&K)"
+
+#: programs/conhost/conhost.rc:42
+msgid "Cop&y\tEnter"
+msgstr "コピー(&Y)\tEnter"
+
+#: programs/conhost/conhost.rc:44
+msgid "&Select All"
+msgstr "すべて選択(&S)"
+
+#: programs/conhost/conhost.rc:45
+msgid "Scro&ll"
+msgstr "スクロール(&L)"
+
+#: programs/conhost/conhost.rc:46
+msgid "&Find..."
+msgstr "検索(&F)..."
+
+#: programs/conhost/conhost.rc:46
+msgid "&Defaults"
+msgstr "既定値(&D)"
+
+#: programs/conhost/conhost.rc:47
+msgctxt "Windows 7"
+msgid "&Defaults"
+msgstr "既定値(&T)"
 
 #: programs/conhost/conhost.rc:43
 msgid "Setup - Default settings"

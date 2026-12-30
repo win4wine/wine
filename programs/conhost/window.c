@@ -267,7 +267,7 @@ static void load_config( const WCHAR *key_name, struct console_config *config )
     config->menu_mask    = 0;
     config->popup_attr   = 0xF5;
     config->quick_edit   = 0;
-    config->sb_height    = 150;
+    config->sb_height    = win4wine_external_shell() ? 300 : 150;
     config->sb_width     = 80;
     /* Windows writes light grey on black */
     config->attr         = win4wine_external_shell() ? 0x0007 : 0x000F;
@@ -2099,9 +2099,39 @@ static void set_menu_details( struct console *console, HMENU menu )
     EnableMenuItem( menu, IDS_COPY, MF_BYCOMMAND |
                     (console->window->in_selection ? MF_ENABLED : MF_GRAYED) );
     EnableMenuItem( menu, IDS_PASTE, MF_BYCOMMAND |
-                    (IsClipboardFormatAvailable(CF_UNICODETEXT) ? MF_ENABLED : MF_GRAYED) );
+                    (win4wine_external_shell() /* as on Windows */ ||
+                     IsClipboardFormatAvailable(CF_UNICODETEXT) ? MF_ENABLED : MF_GRAYED) );
     EnableMenuItem( menu, IDS_SCROLL, MF_BYCOMMAND | MF_GRAYED );
     EnableMenuItem( menu, IDS_SEARCH, MF_BYCOMMAND | MF_GRAYED );
+}
+
+/* Whether the menus have the words and keys of Windows' console: in the
+ * external shells, in the languages those are known for. */
+static BOOL windows_words(void)
+{
+    WORD language = PRIMARYLANGID( GetUserDefaultUILanguage() );
+    return win4wine_external_shell() && (language == LANG_ENGLISH || language == LANG_JAPANESE);
+}
+
+static HMENU create_edit_menu(void)
+{
+    static const struct { WORD id, windows_id; } items[] =
+    {
+        { IDS_MARK, IDS_WIN_MARK }, { IDS_COPY, IDS_WIN_COPY }, { IDS_PASTE, IDS_WIN_PASTE },
+        { IDS_SELECTALL, IDS_WIN_SELECTALL }, { IDS_SCROLL, IDS_WIN_SCROLL }, { IDS_SEARCH, IDS_WIN_SEARCH },
+    };
+    BOOL windows = windows_words();
+    HMENU menu = CreatePopupMenu();
+    WCHAR buff[256];
+    unsigned int i;
+
+    for (i = 0; menu && i < ARRAY_SIZE(items); i++)
+    {
+        LoadStringW( GetModuleHandleW( NULL ), windows ? items[i].windows_id : items[i].id,
+                     buff, ARRAY_SIZE(buff) );
+        InsertMenuW( menu, -1, MF_BYPOSITION|MF_STRING, items[i].id, buff );
+    }
+    return menu;
 }
 
 static BOOL fill_menu( HMENU menu, BOOL sep )
@@ -2112,31 +2142,67 @@ static BOOL fill_menu( HMENU menu, BOOL sep )
 
     if (!menu) return FALSE;
 
-    sub_menu = CreateMenu();
+    sub_menu = create_edit_menu();
     if (!sub_menu) return FALSE;
 
-    LoadStringW( module, IDS_MARK, buff, ARRAY_SIZE(buff) );
-    InsertMenuW( sub_menu, -1, MF_BYPOSITION|MF_STRING, IDS_MARK, buff );
-    LoadStringW( module, IDS_COPY, buff, ARRAY_SIZE(buff) );
-    InsertMenuW( sub_menu, -1, MF_BYPOSITION|MF_STRING, IDS_COPY, buff );
-    LoadStringW( module, IDS_PASTE, buff, ARRAY_SIZE(buff) );
-    InsertMenuW( sub_menu, -1, MF_BYPOSITION|MF_STRING, IDS_PASTE, buff );
-    LoadStringW( module, IDS_SELECTALL, buff, ARRAY_SIZE(buff) );
-    InsertMenuW( sub_menu, -1, MF_BYPOSITION|MF_STRING, IDS_SELECTALL, buff );
-    LoadStringW( module, IDS_SCROLL, buff, ARRAY_SIZE(buff) );
-    InsertMenuW( sub_menu, -1, MF_BYPOSITION|MF_STRING, IDS_SCROLL, buff );
-    LoadStringW( module, IDS_SEARCH, buff, ARRAY_SIZE(buff) );
-    InsertMenuW( sub_menu, -1, MF_BYPOSITION|MF_STRING, IDS_SEARCH, buff );
-
+    if (sep && win4wine_external_shell())
+    {
+        /* Windows' console has its items right below Close, which has no key:
+         * Alt+F4 does not close a console. */
+        if (GetMenuStringW( menu, SC_CLOSE, buff, ARRAY_SIZE(buff), MF_BYCOMMAND ))
+        {
+            MENUITEMINFOW info = { .cbSize = sizeof(info), .fMask = MIIM_STRING, .dwTypeData = buff };
+            buff[wcscspn( buff, L"\t" )] = 0;
+            SetMenuItemInfoW( menu, SC_CLOSE, FALSE, &info );
+        }
+        sep = FALSE;
+    }
     if (sep) InsertMenuW( menu, -1, MF_BYPOSITION|MF_SEPARATOR, 0, NULL );
     LoadStringW( module, IDS_EDIT, buff, ARRAY_SIZE(buff) );
     InsertMenuW( menu, -1, MF_BYPOSITION|MF_STRING|MF_POPUP, (UINT_PTR)sub_menu, buff );
-    LoadStringW( module, IDS_DEFAULT, buff, ARRAY_SIZE(buff) );
+    LoadStringW( module, !windows_words() ? IDS_DEFAULT :
+                 win4wine_shell() == WIN4WINE_SHELL_WIN7 ? IDS_WIN7_DEFAULT : IDS_WIN_DEFAULT, buff, ARRAY_SIZE(buff) );
     InsertMenuW( menu, -1, MF_BYPOSITION|MF_STRING, IDS_DEFAULT, buff );
     LoadStringW( module, IDS_PROPERTIES, buff, ARRAY_SIZE(buff) );
     InsertMenuW( menu, -1, MF_BYPOSITION|MF_STRING, IDS_PROPERTIES, buff );
 
     return TRUE;
+}
+
+/* Windows' console is never larger than its screen buffer, nor than the whole
+ * cells the work area has room for; maximized, it stays as wide as the buffer. */
+static void limit_window_size( struct console *console, MINMAXINFO *info )
+{
+    struct screen_buffer *screen = console->active;
+    DWORD style = GetWindowLongW( console->win, GWL_STYLE ) & ~(WS_HSCROLL | WS_VSCROLL);
+    int cols, rows, border = GetSystemMetrics( SM_CXFRAME ), room_x, room_y;
+    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+    RECT frame = { 0 };
+
+    if (!screen || !screen->font.width || !screen->font.height) return;
+    if (!GetMonitorInfoW( MonitorFromWindow( console->win, MONITOR_DEFAULTTONEAREST ), &monitor )) return;
+    AdjustWindowRectEx( &frame, style, FALSE, GetWindowLongW( console->win, GWL_EXSTYLE ) );
+    /* a maximized window's frame is outside the work area */
+    room_x = monitor.rcWork.right - monitor.rcWork.left + 2 * border - (frame.right - frame.left);
+    room_y = monitor.rcWork.bottom - monitor.rcWork.top + 2 * border - (frame.bottom - frame.top);
+
+    rows = min( room_y / screen->font.height, screen->height );
+    if (rows < screen->height) room_x -= GetSystemMetrics( SM_CXVSCROLL );
+    cols = min( room_x / screen->font.width, screen->width );
+    if (cols < screen->width)
+    {
+        room_y -= GetSystemMetrics( SM_CYHSCROLL );
+        rows = min( room_y / screen->font.height, screen->height );
+    }
+    if (cols <= 0 || rows <= 0) return;
+
+    info->ptMaxSize.x = cols * screen->font.width + frame.right - frame.left;
+    info->ptMaxSize.y = rows * screen->font.height + frame.bottom - frame.top;
+    if (rows < screen->height) info->ptMaxSize.x += GetSystemMetrics( SM_CXVSCROLL );
+    if (cols < screen->width) info->ptMaxSize.y += GetSystemMetrics( SM_CYHSCROLL );
+    info->ptMaxTrackSize = info->ptMaxSize;
+    /* the sunken edge stays visible (the text starts at the third pixel on XP) */
+    info->ptMaxPosition.x = info->ptMaxPosition.y = -border;
 }
 
 /* XP draws a console's frame and scroll bars in the classic look also under a
@@ -2165,11 +2231,12 @@ static LRESULT window_create( HWND hwnd, const CREATESTRUCTW *create )
     {
         sys_menu = GetSystemMenu( hwnd, FALSE );
         if (!sys_menu) return 0;
-        console->window->popup_menu = CreatePopupMenu();
+        /* Windows' right click gives the Edit menu itself */
+        console->window->popup_menu = win4wine_external_shell() ? create_edit_menu() : CreatePopupMenu();
         if (!console->window->popup_menu) return 0;
 
         fill_menu( sys_menu, TRUE );
-        fill_menu( console->window->popup_menu, FALSE );
+        if (!win4wine_external_shell()) fill_menu( console->window->popup_menu, FALSE );
 
         console->window->mem_dc = CreateCompatibleDC( 0 );
         set_classic_frame( hwnd );
@@ -2235,8 +2302,20 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             record_key_input( console, msg == WM_KEYDOWN, wparam, lparam );
         break;
 
+    case WM_GETMINMAXINFO:
+        if (console && console->window && win4wine_external_shell())
+            limit_window_size( console, (MINMAXINFO *)lparam );
+        break;
+
     case WM_SYSKEYDOWN:
     case WM_SYSKEYUP:
+        /* Alt+Space opens the system menu (no WM_SYSCHAR comes: the message
+         * loop does not translate the keys) */
+        if (win4wine_external_shell() && wparam == VK_SPACE && console->window)
+        {
+            if (msg == WM_SYSKEYDOWN) SendMessageW( hwnd, WM_SYSCOMMAND, SC_KEYMENU, ' ' );
+            break;
+        }
         record_key_input( console, msg == WM_SYSKEYDOWN, wparam, lparam );
         break;
 
@@ -2305,6 +2384,18 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         break;
 
     case WM_RBUTTONDOWN:
+        /* Quick Edit mode: the right button copies the selection, or pastes */
+        if (win4wine_external_shell() && console->window && console->window->quick_edit)
+        {
+            if (console->window->in_selection)
+            {
+                console->window->in_selection = FALSE;
+                update_selection( console, 0 );
+                copy_selection( console );
+            }
+            else paste_clipboard( console );
+            break;
+        }
         if (console->window && (wparam & (MK_CONTROL|MK_SHIFT)) == console->window->menu_mask)
         {
             POINT       pt;
@@ -2427,6 +2518,11 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
     case WM_SYSCOMMAND:
         if (!console->window) break;
+        /* Alt+F4 does not close a Windows console. The window manager takes
+         * the key and asks to close the window; a menu's Close has the
+         * pointer's place. */
+        if (win4wine_external_shell() && wparam == SC_CLOSE && !lparam && GetKeyState( VK_MENU ) < 0)
+            break;
         switch (wparam)
         {
         case IDS_DEFAULT:

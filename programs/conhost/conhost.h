@@ -181,6 +181,15 @@ unsigned int char_cells( struct console *console, WCHAR ch );
 #define IDS_SELECTALL           0x113
 #define IDS_SCROLL              0x114
 #define IDS_SEARCH              0x115
+/* the same in Windows' words */
+#define IDS_WIN_MARK            0x140
+#define IDS_WIN_COPY            0x141
+#define IDS_WIN_PASTE           0x142
+#define IDS_WIN_SELECTALL       0x143
+#define IDS_WIN_SCROLL          0x144
+#define IDS_WIN_SEARCH          0x145
+#define IDS_WIN_DEFAULT         0x146
+#define IDS_WIN7_DEFAULT        0x147
 
 #define IDS_DLG_TIT_DEFAULT     0x120
 #define IDS_DLG_TIT_CURRENT     0x121
