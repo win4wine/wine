@@ -907,6 +907,13 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
 
         if ((infoPtr->state & BUTTON_BTNPRESSED) && GetCapture() == hWnd)
             ReleaseCapture();
+        /* Windows 7's taskbar pushes its Start button and gives it the focus
+         * as the Start menu opens, and later takes a pushed button for an
+         * open menu. On Windows 7 the button is no longer pushed once it has
+         * lost the focus (BM_SETSTATE FALSE after WM_KILLFOCUS); a button left
+         * pushed made the next Windows key close a menu that was not open. */
+        else if (infoPtr->start_button && (infoPtr->state & BST_PUSHED) && win4wine_shell() == WIN4WINE_SHELL_WIN7)
+            SendMessageW( hWnd, BM_SETSTATE, FALSE, 0 );
         if (style & BS_NOTIFY)
             BUTTON_NOTIFY_PARENT(hWnd, BN_KILLFOCUS);
 

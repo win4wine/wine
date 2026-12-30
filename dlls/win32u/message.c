@@ -2546,6 +2546,26 @@ static DWORD win_key_time;
  * key messages may reach other threads of the process later than the
  * Windows key's release (XP's Run dialog opening for Win+R). */
 static BYTE win_key_toggles[256];
+/* The desktop's count of key and button events when this process last saw
+ * the Windows key go down. The release may go to another process (the
+ * window that a hotkey such as Win+D activated); the press seen here then
+ * stays, and a later release here, after the other keys' toggles flipped
+ * back, looked like a Windows key pressed alone. */
+static UINT64 win_key_serial;
+
+/* The desktop's count of key and button events, which the server counts as
+ * it gets them, in whatever process they end. */
+static UINT64 desktop_key_serial(void)
+{
+    struct object_lock lock = OBJECT_LOCK_INIT;
+    const desktop_shm_t *desktop_shm;
+    UINT64 serial = 0;
+    NTSTATUS status;
+
+    while ((status = get_shared_desktop( &lock, &desktop_shm )) == STATUS_PENDING)
+        serial = desktop_shm->keystate_serial;
+    return status ? 0 : serial;
+}
 
 /* The windows with the shell hook property under PARENT, at most COUNT. */
 static unsigned int find_shell_hooks( HWND parent, HWND *found, unsigned int count )
@@ -2565,19 +2585,28 @@ static unsigned int find_shell_hooks( HWND parent, HWND *found, unsigned int cou
     return n;
 }
 
-static void post_task_list(void)
+static void post_task_list( BOOL foreground )
 {
     static const WCHAR shellhookW[] = {'S','H','E','L','L','H','O','O','K',0};
     UNICODE_STRING name = RTL_CONSTANT_STRING( shellhookW );
     UINT message = NtUserRegisterWindowMessage( &name );
-    HWND hooks[8];
+    HWND hooks[8], root;
     unsigned int i, count;
 
     if (!message || !(count = find_shell_hooks( get_desktop_window(), hooks, ARRAY_SIZE(hooks) ))) return;
+    /* The foreground goes to a shown window: ReactOS's tray icons register a
+     * hidden window first, which kept the foreground after the Start menu
+     * closed, and the keys then reached no window. */
+    root = NtUserGetAncestor( hooks[0], GA_ROOT );
+    for (i = 0; i < count; i++)
+    {
+        HWND top = NtUserGetAncestor( hooks[i], GA_ROOT );
+        if (is_window_visible( top )) { root = top; break; }
+    }
     /* Windows lets the shell take the foreground for these keys. This process
      * has the input, so it may hand the foreground over; the shell's own
      * SetForegroundWindow for its Start menu would be refused otherwise. */
-    i = NtUserSetForegroundWindow( NtUserGetAncestor( hooks[0], GA_ROOT ));
+    i = foreground && NtUserSetForegroundWindow( root );
     TRACE_(key)( "task list for %u shell hook windows, foreground %u\n", count, i );
     for (i = 0; i < count; i++) NtUserPostMessage( hooks[i], message, HSHELL_TASKMAN, 0 );
 }
@@ -2604,6 +2633,23 @@ static BOOL other_key_used(void)
     return FALSE;
 }
 
+/* Whether HWND is in XP's or Windows 7's Start menu. The shell has the
+ * foreground then, and its taskbar closes the menu for the task list;
+ * taking the foreground for the taskbar first would close the menu before
+ * that, and the taskbar would open it again (a second Windows key left the
+ * menu open). */
+static BOOL in_start_menu( HWND hwnd )
+{
+    static const WCHAR start_menuW[] = {'D','V','2','C','o','n','t','r','o','l','H','o','s','t',0};
+    WCHAR buffer[32];
+    UNICODE_STRING name = { 0, sizeof(buffer), buffer };
+    INT len;
+
+    if ((win4wine_shell() != WIN4WINE_SHELL_WIN7 && win4wine_shell() != WIN4WINE_SHELL_XP) || !hwnd) return FALSE;
+    len = NtUserGetClassName( NtUserGetAncestor( hwnd, GA_ROOT ), FALSE, &name );
+    return len == ARRAY_SIZE(start_menuW) - 1 && !memcmp( buffer, start_menuW, sizeof(start_menuW) - sizeof(WCHAR) );
+}
+
 /* Whether the key message is the shell's, and not to be delivered. */
 static BOOL task_list_key( const MSG *msg )
 {
@@ -2616,16 +2662,20 @@ static BOOL task_list_key( const MSG *msg )
     case WM_SYSKEYDOWN:
         if (win)
         {
+            UINT64 serial = desktop_key_serial();
+
             /* Not KF_REPEAT: a press that a window manager replays after its
              * grab arrives with the key already down in Wine's state. A press
              * long after the last one is new too: the release may have gone to
-             * another process, while auto-repeat comes at least every second. */
-            if (!win_key_down || msg->time - win_key_time > 1000)
+             * another process, while auto-repeat comes at least every second;
+             * and so is a press after other key events on the desktop. */
+            if (!win_key_down || msg->time - win_key_time > 1000 || serial - win_key_serial > 1)
             {
                 win_key_down = win_key_alone = TRUE;
                 save_key_toggles();
             }
             win_key_time = msg->time;
+            win_key_serial = serial;
             return FALSE;
         }
         win_key_alone = FALSE;
@@ -2642,12 +2692,16 @@ static BOOL task_list_key( const MSG *msg )
         if (msg->wParam != VK_ESCAPE || !(NtUserGetKeyState( VK_CONTROL ) & 0x8000) ||
             (NtUserGetKeyState( VK_SHIFT ) & 0x8000) || (NtUserGetKeyState( VK_MENU ) & 0x8000))
             return FALSE;
-        post_task_list();
+        post_task_list( TRUE );
         return TRUE;
     case WM_KEYUP:
     case WM_SYSKEYUP:
         if (win) TRACE_(key)( "windows key up, alone %u\n", win_key_alone );
-        if (win && win_key_alone && !other_key_used()) post_task_list();
+        /* Alone: no key or button event on the desktop between the press
+         * that this process saw and this release (the press may have been
+         * handled after the release was queued). */
+        if (win && win_key_alone && desktop_key_serial() - win_key_serial <= 1 && !other_key_used())
+            post_task_list( !in_start_menu( msg->hwnd ));
         if (win) win_key_down = FALSE;
         win_key_alone = FALSE;
         return FALSE;
