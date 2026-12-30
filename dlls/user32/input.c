@@ -28,6 +28,7 @@
 #include "dbt.h"
 #include "wine/debug.h"
 #include "wine/plugplay.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(win);
 WINE_DECLARE_DEBUG_CHANNEL(keyboard);
@@ -381,6 +382,7 @@ HKL WINAPI LoadKeyboardLayoutW( const WCHAR *name, UINT flags )
     WCHAR layout_path[MAX_PATH], value[5];
     LCID locale = GetUserDefaultLCID();
     DWORD id, value_size, tmp;
+    enum win4wine_shell shell;
     HKEY hkey;
     HKL layout;
 
@@ -403,6 +405,18 @@ HKL WINAPI LoadKeyboardLayoutW( const WCHAR *name, UINT flags )
             id = 0xf000 | (wcstoul( value, NULL, 16 ) & 0xfff);
 
         RegCloseKey( hkey );
+    }
+
+    /* In the XP and Windows 7 shells the user's input languages are Preload's
+     * layouts (win32u): the layout is the name's, which Text Services and Input
+     * Languages then passes to SPI_SETDEFAULTINPUTLANG, as those of
+     * GetKeyboardLayoutList are. */
+    shell = win4wine_shell();
+    if (shell == WIN4WINE_SHELL_XP || shell == WIN4WINE_SHELL_WIN7 || shell == WIN4WINE_SHELL_WIN2K)
+    {
+        layout = UlongToHandle( MAKELONG( LOWORD( tmp ), id ) );
+        if (flags & KLF_ACTIVATE) NtUserActivateKeyboardLayout( layout, 0 );
+        return layout;
     }
 
     layout = UlongToHandle( MAKELONG( locale, id ) );
@@ -445,6 +459,18 @@ HKL WINAPI LoadKeyboardLayoutEx( HKL layout, const WCHAR *name, UINT flags )
  */
 BOOL WINAPI UnloadKeyboardLayout( HKL layout )
 {
+    enum win4wine_shell shell = win4wine_shell();
+
+    /* In the XP and Windows 7 shells the input languages are Preload's
+     * (win32u), which Text Services and Input Languages rewrites after it has
+     * unloaded the ones it removes; it reports an error when that fails. Wine
+     * keeps no loaded layouts: the caller's thread leaves the layout. */
+    if (shell == WIN4WINE_SHELL_XP || shell == WIN4WINE_SHELL_WIN7 || shell == WIN4WINE_SHELL_WIN2K)
+    {
+        TRACE_(keyboard)( "layout %p\n", layout );
+        if (layout == NtUserGetKeyboardLayout( 0 )) NtUserActivateKeyboardLayout( (HKL)HKL_NEXT, 0 );
+        return TRUE;
+    }
     FIXME_(keyboard)( "layout %p, stub!\n", layout );
     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return FALSE;
