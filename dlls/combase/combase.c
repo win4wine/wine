@@ -1721,6 +1721,18 @@ HRESULT WINAPI CoCreateInstanceFromApp(REFCLSID rclsid, IUnknown *outer, DWORD c
             count, results);
 }
 
+/* win4wine: the class's InprocServer32 key has "LocalServerInProcess". */
+static BOOL local_server_in_process(REFCLSID rclsid)
+{
+    HKEY hkey;
+    BOOL ret;
+
+    if (FAILED(open_key_for_clsid(rclsid, L"InprocServer32", KEY_READ, &hkey))) return FALSE;
+    ret = !RegQueryValueExW(hkey, L"LocalServerInProcess", NULL, NULL, NULL, NULL);
+    RegCloseKey(hkey);
+    return ret;
+}
+
 static HRESULT com_get_class_object(REFCLSID rclsid, DWORD clscontext,
         COSERVERINFO *server_info, REFIID riid, void **obj)
 {
@@ -1871,6 +1883,11 @@ static HRESULT com_get_class_object(REFCLSID rclsid, DWORD clscontext,
         hr = rpc_get_local_class_object(rclsid, clscontext, riid, obj);
         if (SUCCEEDED(hr))
             return hr;
+        /* win4wine: a class of a Windows service that Wine serves in each
+         * process instead (Windows 7's network connection manager, netman.dll)
+         * is created in the process when it is asked for out of process. */
+        if (!(clscontext & CLSCTX_INPROC_SERVER) && local_server_in_process(rclsid))
+            return com_get_class_object(rclsid, CLSCTX_INPROC_SERVER, server_info, riid, obj);
     }
 
     /* Finally try remote: this requires networked DCOM (a lot of work) */
