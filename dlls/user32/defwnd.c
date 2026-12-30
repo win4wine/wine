@@ -94,15 +94,15 @@ static void external_shell_refresh_theme(void)
 }
 
 /* Optional Window-part renderer provided by Wine's own uxtheme. */
-static void external_shell_draw_nonclient( HWND hwnd, HDC dc )
+static BOOL external_shell_draw_nonclient( HWND hwnd, HDC dc )
 {
     HMODULE theme;
     BOOL (WINAPI *draw)(HWND, HDC);
-    if (!win4wine_external_shell()) return;
+    if (!win4wine_external_shell()) return FALSE;
     theme = GetModuleHandleW( L"uxtheme.dll" );
     if (!theme) theme = LoadLibraryW( L"uxtheme.dll" );
     draw = theme ? (void *)GetProcAddress( theme, "Win4WineDrawNonClient" ) : NULL;
-    if (draw) draw( hwnd, dc );
+    return draw && draw( hwnd, dc );
 }
 
 /* RDW_FRAME sends WM_NCPAINT even when only client pixels or the side and
@@ -261,6 +261,24 @@ static void external_shell_nonclient_mouse( HWND hwnd, UINT msg )
     }
 }
 
+static void external_shell_draw_help( HWND hwnd, BOOL pressed )
+{
+    TITLEBARINFO info = {sizeof(info)};
+    RECT window, rect;
+    HDC dc;
+
+    if (external_shell_draw_nonclient( hwnd, NULL )) return;
+    /* the classic caption: where win32u draws the button */
+    if (!NtUserGetTitleBarInfo( hwnd, &info ) || !(dc = NtUserGetWindowDC( hwnd ))) return;
+    GetWindowRect( hwnd, &window );
+    rect.right = info.rcTitleBar.right - window.left - GetSystemMetrics( SM_CXSIZE ) - 2;
+    rect.left = rect.right + 2 - GetSystemMetrics( SM_CXSIZE );
+    rect.top = info.rcTitleBar.top - window.top + 2;
+    rect.bottom = rect.top + GetSystemMetrics( SM_CYSIZE ) - 4;
+    DrawFrameControl( dc, &rect, DFC_CAPTION, DFCS_CAPTIONHELP | (pressed ? DFCS_PUSHED : 0) );
+    NtUserReleaseDC( hwnd, dc );
+}
+
 /* The caption's help button: track the press like the other caption buttons,
  * then enter XP's context help mode, where the next click on a control sends
  * it WM_HELP. Wine's default window procedure has neither. */
@@ -271,7 +289,7 @@ static void external_shell_track_help( HWND hwnd )
 
     if (!win4wine_external_shell()) return;
     NtUserSetCapture( hwnd );
-    external_shell_draw_nonclient( hwnd, NULL );
+    external_shell_draw_help( hwnd, TRUE );
     for (;;)
     {
         if (!GetMessageW( &msg, 0, WM_MOUSEFIRST, WM_MOUSELAST )) break;
@@ -280,10 +298,10 @@ static void external_shell_track_help( HWND hwnd )
         if (msg.message != WM_MOUSEMOVE) continue;
         previous = pressed;
         pressed = SendMessageW( hwnd, WM_NCHITTEST, 0, MAKELPARAM( msg.pt.x, msg.pt.y ) ) == HTHELP;
-        if (pressed != previous) external_shell_draw_nonclient( hwnd, NULL );
+        if (pressed != previous) external_shell_draw_help( hwnd, pressed );
     }
     NtUserReleaseCapture();
-    external_shell_draw_nonclient( hwnd, NULL );
+    external_shell_draw_help( hwnd, FALSE );
     if (pressed) SendMessageW( hwnd, WM_SYSCOMMAND, SC_CONTEXTHELP, MAKELPARAM( msg.pt.x, msg.pt.y ) );
 }
 

@@ -1829,6 +1829,7 @@ static void draw_caption_button( HWND hwnd, HDC dc, RECT *rect, UINT flags )
     case DFCS_CAPTIONMIN: type = CAPTION_MIN_BUTTON; break;
     case DFCS_CAPTIONMAX: type = CAPTION_MAX_BUTTON; break;
     case DFCS_CAPTIONRESTORE: type = CAPTION_RESTORE_BUTTON; break;
+    case DFCS_CAPTIONHELP: type = MENU_HELP_BUTTON; break;
     default: draw_frame_caption(dc, rect, flags); return;
     }
     draw_menu_button(hwnd, dc, rect, type, !!(flags & DFCS_PUSHED), !!(flags & DFCS_INACTIVE));
@@ -1990,6 +1991,27 @@ static void draw_min_button( HWND hwnd, HDC hdc, BOOL down, BOOL grayed )
     draw_caption_button( hwnd, hdc, &rect, flags );
 }
 
+/* win4wine: a dialog's caption has a help button, in the place of the maximize
+ * button. user32 tracks its press. */
+static BOOL has_help_button( DWORD style, DWORD ex_style )
+{
+    return (style & WS_SYSMENU) && !(style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) &&
+           (ex_style & WS_EX_CONTEXTHELP) && !(ex_style & WS_EX_TOOLWINDOW) && win4wine_external_shell();
+}
+
+static void draw_help_button( HWND hwnd, HDC hdc, DWORD style, DWORD ex_style )
+{
+    RECT rect;
+
+    get_inside_rect( hwnd, COORDS_WINDOW, &rect, style, ex_style );
+    rect.right -= get_system_metrics( SM_CXSIZE );
+    rect.left = rect.right - get_system_metrics( SM_CXSIZE );
+    rect.bottom = rect.top + get_system_metrics( SM_CYSIZE ) - 2;
+    rect.top += 2;
+    rect.right -= 2;
+    draw_caption_button( hwnd, hdc, &rect, DFCS_CAPTIONHELP );
+}
+
 static void draw_nc_caption( HDC hdc, RECT *rect, HWND hwnd, DWORD  style,
                              DWORD  ex_style, BOOL active )
 {
@@ -2037,6 +2059,11 @@ static void draw_nc_caption( HDC hdc, RECT *rect, HWND hwnd, DWORD  style,
             r.right -= get_system_metrics( SM_CXSIZE ) + 1;
 
             draw_min_button( hwnd, hdc, FALSE, !(style & WS_MINIMIZEBOX) );
+            r.right -= get_system_metrics( SM_CXSIZE ) + 1;
+        }
+        else if (has_help_button( style, ex_style ))
+        {
+            draw_help_button( hwnd, hdc, style, ex_style );
             r.right -= get_system_metrics( SM_CXSIZE ) + 1;
         }
     }
@@ -2566,6 +2593,11 @@ LRESULT handle_nc_hit_test( HWND hwnd, POINT pt )
                     rects.window.left += get_system_metrics( SM_CXSIZE );
                     if (pt.x < rects.window.left) return HTMINBUTTON;
                 }
+                else if (has_help_button( style, ex_style ))
+                {
+                    rects.window.left += get_system_metrics( SM_CXSIZE );
+                    if (pt.x < rects.window.left) return HTHELP;
+                }
             }
             else
             {
@@ -2593,6 +2625,11 @@ LRESULT handle_nc_hit_test( HWND hwnd, POINT pt )
                     /* Check minimize box */
                     rects.window.right -= get_system_metrics( SM_CXSIZE );
                     if (pt.x > rects.window.right) return HTMINBUTTON;
+                }
+                else if (has_help_button( style, ex_style ))
+                {
+                    rects.window.right -= get_system_metrics( SM_CXSIZE );
+                    if (pt.x > rects.window.right) return HTHELP;
                 }
             }
             return HTCAPTION;
