@@ -800,6 +800,8 @@ static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
     BOOL        quoted = FALSE;
     CPlApplet *applet;
     HHOOK       hook = NULL;
+    WCHAR      *win7_applet_name = NULL, *win7_params = NULL;
+    BOOL        positional = FALSE;
 
     buffer = malloc((wcslen(wszCmd) + 1) * sizeof(*wszCmd));
     if (!buffer) return;
@@ -859,8 +861,76 @@ static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
             extraPmts = extraPmtsBuf;
     }
 
+    /* win4wine: as Windows 7 (measured with an applet that logs its
+     * messages), "file.cpl,applet,parameters" is read by position: the file
+     * ends at the first comma, or at a space after ".cpl" ("desk.cpl
+     * desk,@Themes /Action:OpenTheme /file:"%1"" opens a .theme file); the
+     * applet field (a name, or @ and its number; the first applet when it
+     * names none) runs to the next comma; the rest goes to the applet as it
+     * is, quotes included, even when it starts with @ (Personalization's
+     * Window Color runs "desk.cpl,Advanced,@Advanced"). Without that second
+     * comma the applet gets no parameters. */
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7 && (win7_params = wcsdup(wszCmd)))
+    {
+        WCHAR *file = win7_params, *field = NULL, *params = NULL, *p, *cpl;
+        BOOL in_quotes = FALSE;
+
+        while (*file == ' ') file++;
+        for (p = file; *p; p++)
+        {
+            if (*p == '"') in_quotes = !in_quotes;
+            else if (*p == ',' && !in_quotes) break;
+        }
+        if (*p) { *p = 0; field = p + 1; }
+        /* "file.cpl applet": the file ends after its extension */
+        for (cpl = file; (cpl = StrStrIW(cpl, L".cpl")); cpl += 4)
+        {
+            WCHAR *after = cpl + 4;
+
+            if (*after == '"') after++;
+            if (*after != ' ') continue;
+            *after = 0;
+            for (p = after + 1; *p == ' '; p++);
+            if (*p)
+            {
+                /* the applet field begins here and ends at the comma that
+                 * ended the file; the rest are the parameters */
+                params = field;
+                field = p;
+            }
+            break;
+        }
+        if (field && !params)
+        {
+            in_quotes = FALSE;
+            for (p = field; *p; p++)
+            {
+                if (*p == '"') in_quotes = !in_quotes;
+                else if (*p == ',' && !in_quotes) break;
+            }
+            if (*p) { *p = 0; params = p + 1; }
+        }
+
+        lstrcpyW(buffer, file);
+        while ((ptr = StrChrW(buffer, '"')))
+            memmove(ptr, ptr + 1, lstrlenW(ptr) * sizeof(WCHAR));
+        for (p = buffer + lstrlenW(buffer); p > buffer && p[-1] == ' '; p--) p[-1] = 0;
+
+        win7_applet_name = NULL;
+        sp = -1;
+        if (field)
+        {
+            while (*field == ' ') field++;
+            for (p = field + lstrlenW(field); p > field && p[-1] == ' '; p--) p[-1] = 0;
+            if (*field == '@') sp = wcstol(field + 1, NULL, 10);
+            else if (*field) win7_applet_name = field;
+        }
+        extraPmts = params && *params ? params : NULL;
+        positional = TRUE;
+    }
+
     /* Now check if there had been a numerical value in the extra params */
-    if ((extraPmts) && (*extraPmts == '@') && (sp == -1)) {
+    if (!positional && (extraPmts) && (*extraPmts == '@') && (sp == -1)) {
         sp = wcstol(extraPmts + 1, NULL, 10);
     }
 
@@ -869,8 +939,17 @@ static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
     applet = Control_LoadApplet(hWnd, buffer, panel);
     if (applet)
     {
+        if (positional)
+        {
+            if (sp == -1 && win7_applet_name)
+            {
+                for (sp = 0; sp < applet->count; sp++)
+                    if (!StrCmpIW(win7_applet_name, applet->info[sp].name)) break;
+            }
+            if (sp < 0) sp = 0;
+        }
         /* we've been given a textual parameter (or none at all) */
-        if (sp == -1) {
+        else if (sp == -1) {
             while ((++sp) != applet->count) {
                 TRACE("sp %d, name %s\n", sp, debugstr_w(applet->info[sp].name));
 
@@ -949,6 +1028,7 @@ static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
         Control_UnloadApplet(applet);
     }
 
+    free(win7_params);
     free(buffer);
 }
 
