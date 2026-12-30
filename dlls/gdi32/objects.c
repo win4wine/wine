@@ -32,6 +32,7 @@
 
 #include "wine/rbtree.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(gdi);
 
@@ -435,6 +436,12 @@ HGDIOBJ WINAPI DECLSPEC_HOTPATCH GetStockObject( INT obj )
         break;
     case DEFAULT_GUI_FONT:
         if (GetDpiForSystem() != 96) obj = STOCK_LAST + 4;
+        break;
+    case DEVICE_DEFAULT_FONT:
+        /* win4wine: scaled as the system font in Windows 2000's and XP's shells */
+        if (GetDpiForSystem() != 96 && (win4wine_shell() == WIN4WINE_SHELL_XP ||
+                                        win4wine_shell() == WIN4WINE_SHELL_WIN2K))
+            obj = STOCK_LAST + 5;
         break;
     }
 

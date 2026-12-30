@@ -2903,14 +2903,48 @@ static void release_gdi_font( struct gdi_font *font )
     pthread_mutex_unlock( &font_lock );
 }
 
+/* win4wine: the bitmap fonts of 120 DPI. In the XP and Windows 2000 shells
+ * their font.inf (Font.CP932.120 and the like) sets these for Large Fonts,
+ * and the Fonts folder holds both sizes, as on Windows (from the user's
+ * medium); Wine wrote the 96 DPI ones back whatever the DPI. A Fonts folder
+ * without them (an XP extraction made before they were taken) keeps those. */
+static const char *font_file_for_dpi( const char *file, int dpi )
+{
+    static const char * const large[][2] =
+    {
+        { "vgaoem.fon", "8514oem.fon" }, { "vgafix.fon", "8514fix.fon" }, { "vgasys.fon", "8514sys.fon" },
+        { "vga932.fon", "j8514oem.fon" }, { "jvgafix.fon", "j8514fix.fon" }, { "jvgasys.fon", "j8514sys.fon" },
+        { "coure.fon", "courf.fon" }, { "serife.fon", "seriff.fon" },
+        { "smalle.fon", "smallf.fon" }, { "jsmalle.fon", "jsmallf.fon" },
+    };
+    WCHAR name[32], path[MAX_PATH];
+    UNICODE_STRING str;
+    OBJECT_ATTRIBUTES attr;
+    FILE_BASIC_INFORMATION info;
+    UINT i;
+
+    if (dpi <= 108 || !file) return file;
+    if (win4wine_shell() != WIN4WINE_SHELL_XP && win4wine_shell() != WIN4WINE_SHELL_WIN2K) return file;
+    for (i = 0; i < ARRAY_SIZE(large); i++)
+    {
+        if (strcmp( file, large[i][0] )) continue;
+        asciiz_to_unicode( name, large[i][1] );
+        get_fonts_win_dir_path( name, path );
+        RtlInitUnicodeString( &str, path );
+        InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE, 0, NULL );
+        return NtQueryAttributesFile( &attr, &info ) ? file : large[i][1];
+    }
+    return file;
+}
+
 static void add_font_list(HKEY hkey, const struct nls_update_font_list *fl, int dpi)
 {
     const char *sserif = (dpi <= 108) ? fl->sserif_96 : fl->sserif_120;
 
-    set_reg_ascii_value( hkey, "Courier", fl->courier );
-    set_reg_ascii_value( hkey, "MS Serif", fl->serif );
+    set_reg_ascii_value( hkey, "Courier", font_file_for_dpi( fl->courier, dpi ) );
+    set_reg_ascii_value( hkey, "MS Serif", font_file_for_dpi( fl->serif, dpi ) );
     set_reg_ascii_value( hkey, "MS Sans Serif", sserif );
-    set_reg_ascii_value( hkey, "Small Fonts", fl->small );
+    set_reg_ascii_value( hkey, "Small Fonts", font_file_for_dpi( fl->small, dpi ) );
 }
 
 static void set_value_key(HKEY hkey, const char *name, const char *value)
@@ -3085,9 +3119,9 @@ static void update_codepage( UINT screen_dpi )
                 NtClose( software_hkey );
                 if (hkey)
                 {
-                    set_reg_ascii_value( hkey, "OEMFONT.FON", nls_update_font_list[i].oem );
-                    set_reg_ascii_value( hkey, "FIXEDFON.FON", nls_update_font_list[i].fixed );
-                    set_reg_ascii_value( hkey, "FONTS.FON", nls_update_font_list[i].system );
+                    set_reg_ascii_value( hkey, "OEMFONT.FON", font_file_for_dpi( nls_update_font_list[i].oem, screen_dpi ) );
+                    set_reg_ascii_value( hkey, "FIXEDFON.FON", font_file_for_dpi( nls_update_font_list[i].fixed, screen_dpi ) );
+                    set_reg_ascii_value( hkey, "FONTS.FON", font_file_for_dpi( nls_update_font_list[i].system, screen_dpi ) );
                     NtClose( hkey );
                 }
             }
@@ -4757,6 +4791,14 @@ static UINT init_font_options(void)
             gamma = min( max( val, 1000 ), 2200 );
         }
         if (get_key_value( key, "LogPixels", &val )) dpi = val;
+        NtClose( key );
+    }
+    /* win4wine: the machine's DPI first in the XP and Windows 2000 shells,
+     * as win32u's sysparams.c reads it */
+    if (dpi && (win4wine_shell() == WIN4WINE_SHELL_XP || win4wine_shell() == WIN4WINE_SHELL_WIN2K) &&
+        (key = reg_open_key( NULL, fonts_config_keyW, sizeof(fonts_config_keyW) )))
+    {
+        if (get_key_value( key, "LogPixels", &val ) && val) dpi = val;
         NtClose( key );
     }
 

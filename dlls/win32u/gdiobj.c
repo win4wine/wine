@@ -39,6 +39,7 @@
 #include "ntgdi_private.h"
 #include "wine/debug.h"
 #include "wine/unixlib.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(gdi);
 
@@ -557,7 +558,17 @@ static HFONT create_scaled_font( const LOGFONTW *deffont, unsigned int dpi )
     LOGFONTW lf;
 
     lf = *deffont;
-    lf.lfHeight = muldiv( lf.lfHeight, dpi, 96 );
+    /* win4wine: Windows 2000's and XP's stock fonts at 120 DPI are scaled in
+     * width too, rounded down (System, Terminal, FixedSys: 18x8 at 96 DPI,
+     * 22x10 at 120 on the Japanese reference machines, from j8514sys.fon and
+     * the like); with the width of 96 DPI kept, they came out squeezed
+     * (average width 8). */
+    if (win4wine_shell() == WIN4WINE_SHELL_XP || win4wine_shell() == WIN4WINE_SHELL_WIN2K)
+    {
+        lf.lfHeight = lf.lfHeight * (int)dpi / 96;
+        lf.lfWidth = lf.lfWidth * (int)dpi / 96;
+    }
+    else lf.lfHeight = muldiv( lf.lfHeight, dpi, 96 );
     return create_font( &lf );
 }
 
@@ -604,14 +615,59 @@ HGDIOBJ WINAPI GetStockObject( INT obj )
     case DEFAULT_GUI_FONT:
         if (get_system_dpi() != 96) obj = STOCK_LAST + 4;
         break;
+    case DEVICE_DEFAULT_FONT:
+        if (get_system_dpi() != 96 && (win4wine_shell() == WIN4WINE_SHELL_XP ||
+                                       win4wine_shell() == WIN4WINE_SHELL_WIN2K))
+            obj = STOCK_LAST + 5;
+        break;
     }
 
     return entry_to_handle( handle_entry( ULongToHandle( obj + FIRST_GDI_HANDLE )));
 }
 
+/* win4wine: Japanese Windows 2000's and XP's stock fonts (GetObject on the
+ * reference machines): the OEM and system fixed fonts are its Terminal and FixedSys
+ * bitmap fonts (vga932.fon, jvgafix.fon; j8514oem.fon, j8514fix.fon at 120
+ * DPI) in SHIFTJIS_CHARSET, and DEFAULT_GUI_FONT is MS UI Gothic. */
+static const LOGFONTW JapaneseOEMFixedFont =
+{ 18, 8, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, SHIFTJIS_CHARSET,
+  OUT_STRING_PRECIS, CLIP_STROKE_PRECIS, PROOF_QUALITY, FIXED_PITCH,
+  {'T','e','r','m','i','n','a','l'} };
+
+static const LOGFONTW JapaneseSystemFixedFont =
+{ 18, 8, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, SHIFTJIS_CHARSET,
+  OUT_STRING_PRECIS, CLIP_STROKE_PRECIS, PROOF_QUALITY, FIXED_PITCH,
+  {'F','i','x','e','d','S','y','s'} };
+
+static const LOGFONTW JapaneseSystemFont =
+{ 18, 8, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, SHIFTJIS_CHARSET,
+  OUT_STRING_PRECIS, CLIP_STROKE_PRECIS, PROOF_QUALITY, VARIABLE_PITCH,
+  {'S','y','s','t','e','m'} };
+
+/* win4wine: Windows 2000's and XP's ANSI stock fonts (the same face and
+ * height, the precisions, quality and pitch as GetObject gives them on the
+ * reference machines; their width of 9 is left out: Wine would stretch the
+ * bitmap fonts to it, Windows does not) */
+static const LOGFONTW XPAnsiFixedFont =
+{ 12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET,
+  0, CLIP_STROKE_PRECIS, PROOF_QUALITY, FIXED_PITCH,
+  {'C','o','u','r','i','e','r'} };
+
+static const LOGFONTW XPAnsiVarFont =
+{ 12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET,
+  0, CLIP_STROKE_PRECIS, PROOF_QUALITY, VARIABLE_PITCH,
+  {'M','S',' ','S','a','n','s',' ','S','e','r','i','f'} };
+
+static const LOGFONTW JapaneseDefaultGuiFont =
+{ -12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, SHIFTJIS_CHARSET,
+  0, 0, DEFAULT_QUALITY, 0,
+  {'M','S',' ','U','I',' ','G','o','t','h','i','c'} };
+
 static void init_stock_objects( unsigned int dpi )
 {
     const struct DefaultFontInfo *deffonts;
+    const LOGFONTW *oem_fixed = &OEMFixedFont, *ansi_fixed = &AnsiFixedFont, *ansi_var = &AnsiVarFont;
+    const LOGFONTW *system, *device_default, *system_fixed, *default_gui;
     unsigned int i;
     HGDIOBJ obj;
 
@@ -629,23 +685,40 @@ static void init_stock_objects( unsigned int dpi )
     create_pen( PS_SOLID, 0, RGB(0,0,0) );
     create_pen( PS_NULL,  0, RGB(0,0,0) );
 
+    deffonts = get_default_fonts();
+    system = &deffonts->SystemFont;
+    device_default = &deffonts->DeviceDefaultFont;
+    system_fixed = &deffonts->SystemFixedFont;
+    default_gui = &deffonts->DefaultGuiFont;
+    if (win4wine_shell() == WIN4WINE_SHELL_XP || win4wine_shell() == WIN4WINE_SHELL_WIN2K)
+    {
+        ansi_fixed = &XPAnsiFixedFont;
+        ansi_var = &XPAnsiVarFont;
+        if (deffonts->charset == SHIFTJIS_CHARSET)
+        {
+            oem_fixed = &JapaneseOEMFixedFont;
+            system = device_default = &JapaneseSystemFont;
+            system_fixed = &JapaneseSystemFixedFont;
+            default_gui = &JapaneseDefaultGuiFont;
+        }
+    }
+
     /* slot 9 is not used for non-scaled stock objects */
-    create_scaled_font( &OEMFixedFont, dpi );
+    create_scaled_font( oem_fixed, dpi );
 
     /* language-independent stock fonts */
-    create_font( &OEMFixedFont );
-    create_font( &AnsiFixedFont );
-    create_font( &AnsiVarFont );
+    create_font( oem_fixed );
+    create_font( ansi_fixed );
+    create_font( ansi_var );
 
     /* language-dependent stock fonts */
-    deffonts = get_default_fonts();
-    create_font( &deffonts->SystemFont );
-    create_font( &deffonts->DeviceDefaultFont );
+    create_font( system );
+    create_font( device_default );
 
     PALETTE_Init();
 
-    create_font( &deffonts->SystemFixedFont );
-    create_font( &deffonts->DefaultGuiFont );
+    create_font( system_fixed );
+    create_font( default_gui );
 
     create_brush( &DCBrush );
     NtGdiCreatePen( PS_SOLID, 0, RGB(0,0,0), NULL );
@@ -654,12 +727,16 @@ static void init_stock_objects( unsigned int dpi )
 
     assert( (HandleToULong( obj ) & 0xffff) == FIRST_GDI_HANDLE + DEFAULT_BITMAP );
 
-    create_scaled_font( &deffonts->SystemFont, dpi );
-    create_scaled_font( &deffonts->SystemFixedFont, dpi );
-    create_scaled_font( &deffonts->DefaultGuiFont, dpi );
+    create_scaled_font( system, dpi );
+    create_scaled_font( system_fixed, dpi );
+    create_scaled_font( default_gui, dpi );
+    /* win4wine: Windows 2000 and XP scale the device default font as the
+     * system font (22x10 at 120 DPI on the reference machines); GetStockObject
+     * gives it in their shells only */
+    create_scaled_font( device_default, dpi );
 
     /* clear the NOSYSTEM bit on all stock objects*/
-    for (i = 0; i < STOCK_LAST + 5; i++)
+    for (i = 0; i < STOCK_LAST + 6; i++)
     {
         GDI_HANDLE_ENTRY *entry = &gdi_shared->Handles[FIRST_GDI_HANDLE + i];
         entry_obj( entry )->system = TRUE;
