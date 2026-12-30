@@ -2275,6 +2275,25 @@ struct unmount_device_reply
 
 
 
+struct release_watched_dirs_request
+{
+    struct request_header __header;
+    int          dev;
+    int          action;
+    char __pad_20[4];
+};
+struct release_watched_dirs_reply
+{
+    struct reply_header __header;
+    int          in_use;
+    char __pad_12[4];
+};
+#define WATCHED_DIRS_QUERY    0
+#define WATCHED_DIRS_RELEASE  1
+#define WATCHED_DIRS_RESTORE  2
+
+
+
 struct create_mapping_request
 {
     struct request_header __header;
@@ -6401,6 +6420,7 @@ enum request
     REQ_read_directory_changes,
     REQ_read_change,
     REQ_unmount_device,
+    REQ_release_watched_dirs,
     REQ_create_mapping,
     REQ_open_mapping,
     REQ_get_mapping_info,
@@ -6717,6 +6737,7 @@ union generic_request
     struct read_directory_changes_request read_directory_changes_request;
     struct read_change_request read_change_request;
     struct unmount_device_request unmount_device_request;
+    struct release_watched_dirs_request release_watched_dirs_request;
     struct create_mapping_request create_mapping_request;
     struct open_mapping_request open_mapping_request;
     struct get_mapping_info_request get_mapping_info_request;
@@ -7031,6 +7052,7 @@ union generic_reply
     struct read_directory_changes_reply read_directory_changes_reply;
     struct read_change_reply read_change_reply;
     struct unmount_device_reply unmount_device_reply;
+    struct release_watched_dirs_reply release_watched_dirs_reply;
     struct create_mapping_reply create_mapping_reply;
     struct open_mapping_reply open_mapping_reply;
     struct get_mapping_info_reply get_mapping_info_reply;
@@ -7277,6 +7299,6 @@ union generic_reply
     struct get_shared_icon_reply get_shared_icon_reply;
 };
 
-#define SERVER_PROTOCOL_VERSION 1000
+#define SERVER_PROTOCOL_VERSION 1001
 
 #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
