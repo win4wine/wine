@@ -7457,6 +7457,36 @@ NTSTATUS get_device_info( int fd, FILE_FS_DEVICE_INFORMATION *info )
 }
 
 
+#ifdef linux
+/* win4wine: the name that Linux has for the file system of FD, by the mount it was opened
+ * through: statfs() gives ext2 to ext4 the same number, stat() btrfs other devices. */
+static BOOL get_unix_fs_name( int fd, char *name, size_t size )
+{
+    char path[32], line[4096], *type;
+    int id = -1, mount;
+    BOOL ret = FALSE;
+    FILE *f;
+
+    snprintf( path, sizeof(path), "/proc/self/fdinfo/%d", fd );
+    if (!(f = fopen( path, "re" ))) return FALSE;
+    while (id == -1 && fgets( line, sizeof(line), f )) sscanf( line, "mnt_id: %d", &id );
+    fclose( f );
+    if (id == -1 || !(f = fopen( "/proc/self/mountinfo", "re" ))) return FALSE;
+    while (!ret && fgets( line, sizeof(line), f ))
+    {
+        if (sscanf( line, "%d", &mount ) != 1 || mount != id) continue;
+        if (!(type = strstr( line, " - " ))) break;
+        type += 3;
+        type[strcspn( type, " \n" )] = 0;
+        if (!strncmp( type, "fuse.", 5 )) type += 5;
+        ret = *type && strlen( type ) < size;
+        if (ret) strcpy( name, type );
+    }
+    fclose( f );
+    return ret;
+}
+#endif
+
 /******************************************************************************
  *              NtQueryVolumeInformationFile   (NTDLL.@)
  */
@@ -7503,6 +7533,19 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile( HANDLE handle, IO_STATUS_BLOCK *io
 
     switch( info_class )
     {
+#ifdef linux
+    case FileFsWineUnixNameInformation:
+    {
+        char name[64];
+
+        if (!win4wine_external_shell()) status = STATUS_NOT_IMPLEMENTED;
+        else if (!get_unix_fs_name( fd, name, sizeof(name) )) status = STATUS_NOT_FOUND;
+        else if (length < strlen( name ) * sizeof(WCHAR)) status = STATUS_BUFFER_TOO_SMALL;
+        else io->Information = ntdll_umbstowcs( name, strlen( name ), buffer, length / sizeof(WCHAR) ) * sizeof(WCHAR);
+        break;
+    }
+#endif
+
     case FileFsLabelInformation:
         FIXME( "%p: label info not supported\n", handle );
         status = STATUS_NOT_IMPLEMENTED;

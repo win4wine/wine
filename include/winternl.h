@@ -1880,7 +1880,10 @@ typedef enum _FSINFOCLASS {
     FileFsDataCopyInformation,
     FileFsMetadataSizeInformation,
     FileFsFullSizeInformationEx,
-    FileFsMaximumInformation
+    FileFsMaximumInformation,
+#ifdef __WINESRC__
+    FileFsWineUnixNameInformation = 1000, /* win4wine: WCHARs, the Unix file system's name ("ext4") */
+#endif
 } FS_INFORMATION_CLASS, *PFS_INFORMATION_CLASS;
 
 typedef enum _KEY_INFORMATION_CLASS {

@@ -284,6 +284,45 @@ static BOOL get_optical_volume_information( WCHAR drive, WCHAR *label, DWORD lab
     return ret;
 }
 
+/* win4wine: whether the shell's own library called, to show the answer to the user */
+static BOOL is_shell_caller( void *address )
+{
+    WCHAR name[MAX_PATH], *p;
+    HMODULE module;
+
+    if (!GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                             address, &module )) return FALSE;
+    if (!GetModuleFileNameW( module, name, ARRAY_SIZE(name) )) return FALSE;
+    return !wcsicmp( (p = wcsrchr( name, '\\' )) ? p + 1 : name, L"shell32.dll" );
+}
+
+/* win4wine: programs are told NTFS for every Linux file system, as they take that for one
+ * with access rights and large files; a drive's properties show what it is. */
+static void get_shown_fs_name( const WCHAR *root, WCHAR *fsname, DWORD len )
+{
+    WCHAR name[64], paths[MAX_PATH];
+    IO_STATUS_BLOCK io;
+    HANDLE handle;
+    DWORD count;
+
+    /* Windows 2000's shell asks with the volume's name; that is the mount manager's, not a folder */
+    if (root && !wcsnicmp( root, L"\\\\?\\Volume{", 11 ))
+    {
+        if (!GetVolumePathNamesForVolumeNameW( root, paths, ARRAY_SIZE(paths), &count ) || !paths[0]) return;
+        root = paths;
+    }
+    handle = CreateFileW( root ? root : L"\\", 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                          OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0 );
+    if (handle == INVALID_HANDLE_VALUE) return;
+    if (!NtQueryVolumeInformationFile( handle, &io, name, sizeof(name) - sizeof(WCHAR), FileFsWineUnixNameInformation ))
+    {
+        name[io.Information / sizeof(WCHAR)] = 0;
+        /* fuseblk does not tell which one it is; it is ntfs-3g's */
+        if (wcsncmp( name, L"ntfs", 4 ) && wcscmp( name, L"fuseblk" ) && wcslen( name ) < len) wcscpy( fsname, name );
+    }
+    CloseHandle( handle );
+}
+
 /***********************************************************************
  *           GetVolumeInformationW   (kernelbase.@)
  */
@@ -295,7 +334,14 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetVolumeInformationW( LPCWSTR root, LPWSTR label,
         !root[3] && win4wine_external_shell() && get_mountmgr_drive_type( root ) == DRIVE_CDROM)
         return get_optical_volume_information( root[0], label, label_len, serial, filename_len, flags,
                                                fsname, fsname_len );
-    return get_volume_information( root, label, label_len, serial, filename_len, flags, fsname, fsname_len );
+    if (!get_volume_information( root, label, label_len, serial, filename_len, flags, fsname, fsname_len )) return FALSE;
+    if (fsname && win4wine_external_shell() && !wcscmp( fsname, L"NTFS" ) && is_shell_caller( __builtin_return_address(0) ))
+    {
+        DWORD error = GetLastError();
+        get_shown_fs_name( root, fsname, fsname_len );
+        SetLastError( error );
+    }
+    return TRUE;
 }
 
 
