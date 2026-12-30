@@ -195,6 +195,14 @@ static const WCHAR font_assoc_keyW[] =
 static UINT font_smoothing = GGO_BITMAP;
 static UINT subpixel_orientation = GGO_GRAY4_BITMAP;
 static BOOL external_cleartype;
+/* Standard smoothing chosen in the shell's session: it applies, as ClearType
+   does, whatever fontconfig chooses (the session's fontconfig keeps the
+   subpixel order of a ClearType logon until the next one). */
+static BOOL external_standard;
+/* Smoothing turned off in the shell's session (Windows 2000's default): text
+   is drawn without it, as Windows does, whatever fontconfig chooses. The
+   ReactOS prefix turns it off too but keeps fontconfig's choice. */
+static BOOL external_off;
 
 /* Whether XP's ClearType setting is on in the shell's session. */
 BOOL font_external_cleartype(void)
@@ -4784,11 +4792,14 @@ static HFONT font_SelectFont( PHYSDEV dev, HFONT hfont, UINT *aa_flags )
 
         if (font)
         {
-            /* XP's ClearType setting applies to the shell's session, whatever
-               fontconfig and the X resources choose for Linux applications. */
-            if (external_cleartype && lf.lfQuality != NONANTIALIASED_QUALITY &&
+            /* The shell's ClearType or standard smoothing applies to its session,
+               whatever fontconfig and the X resources choose for Linux applications. */
+            if ((external_cleartype || external_standard) && lf.lfQuality != NONANTIALIASED_QUALITY &&
                 lf.lfQuality != ANTIALIASED_QUALITY && *aa_flags != GGO_BITMAP)
                 *aa_flags = font_smoothing;
+            if (external_off && !*aa_flags && lf.lfQuality != CLEARTYPE_QUALITY &&
+                lf.lfQuality != CLEARTYPE_NATURAL_QUALITY)
+                *aa_flags = GGO_BITMAP;
             if (!*aa_flags) *aa_flags = font->aa_flags;
             if (!*aa_flags)
             {
@@ -4946,6 +4957,8 @@ static UINT init_font_options(void)
                 break;
             }
         }
+        if (get_key_value( key, "FontSmoothing", &val ) && !val)
+            external_off = win4wine_external_shell() && win4wine_shell() != WIN4WINE_SHELL_REACTOS;
         if (get_key_value( key, "FontSmoothing", &val ) && val /* enabled */)
         {
             if (get_key_value( key, "FontSmoothingType", &val ) && val == 2 /* FE_FONTSMOOTHINGCLEARTYPE */)
@@ -4954,7 +4967,10 @@ static UINT init_font_options(void)
                 external_cleartype = win4wine_external_shell() && font_smoothing != GGO_GRAY4_BITMAP;
             }
             else
+            {
                 font_smoothing = GGO_GRAY4_BITMAP;
+                external_standard = win4wine_external_shell();
+            }
         }
         if (get_key_value( key, "FontSmoothingGamma", &val ) && val)
         {
