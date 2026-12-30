@@ -247,6 +247,22 @@ static BOOL shell_comctl32_beside_exe(void)
     return beside;
 }
 
+/* In the Windows 7 shell, a program has Wine's Common Controls 6 and the DLLs
+ * of Windows 7 have Windows 7's (ntdll's shell_comctl32), and both register
+ * their classes under the version of Wine's assembly. The class of whichever
+ * came second was missing: give Windows 7's its own version. MODULE is the
+ * comctl32 of the active context. */
+static void set_win7_class_version( WCHAR *name, HMODULE module )
+{
+    static const WCHAR wine_version[] = L"6.0.2600.";
+    WCHAR path[MAX_PATH];
+
+    if (!module || wcsncmp( name, wine_version, ARRAY_SIZE(wine_version) - 1 )) return;
+    if (!GetModuleFileNameW( module, path, ARRAY_SIZE(path) )) return;
+    if (wcsicmp( path, L"C:\\w7\\comctl32.dll" ) && wcsicmp( path, L"C:\\w7\\wow64\\comctl32.dll" )) return;
+    memcpy( name + 4, L"7601", 4 * sizeof(WCHAR) );
+}
+
 void get_class_version( UNICODE_STRING *name, UNICODE_STRING *version, BOOL load )
 {
     ACTCTX_SECTION_KEYED_DATA data = {.cbSize = sizeof(data)};
@@ -284,6 +300,8 @@ void get_class_version( UNICODE_STRING *name, UNICODE_STRING *version, BOOL load
         memcpy( name->Buffer, ptr, wndclass->name_len );
         name->Length = wndclass->name_len;
         name->Buffer[name->Length / sizeof(WCHAR)] = 0;
+        if (win4wine_shell() == WIN4WINE_SHELL_WIN7 && is_comctl32_class( class_name ))
+            set_win7_class_version( name->Buffer, load ? hmod : GetModuleHandleW( module ));
     }
     /* comctl32 v5 */
     else if (load && is_comctl32_class( name->Buffer ))
