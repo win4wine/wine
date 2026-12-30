@@ -765,6 +765,60 @@ static HWND win7_stub_window(const struct applet_info *info)
     return stub;
 }
 
+/* win4wine: the parsing path of a Control Panel item by its canonical name
+ * (the System.ApplicationName of a class in the Control Panel's namespace),
+ * with PAGE after it, under All Control Panel Items as Windows 7's
+ * IOpenControlPanel opens it ("::{26EE0668-...}\0\::{CLSID}\PAGE"); the
+ * Control Panel's own path without a name. */
+static HRESULT win7_cp_path(const WCHAR *name, const WCHAR *page, WCHAR *path, UINT len)
+{
+    static const WCHAR namespace[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\ControlPanel\\NameSpace";
+    WCHAR clsid[40], value[MAX_PATH], key_name[80];
+    HKEY key;
+    DWORD i, size;
+    BOOL found = FALSE;
+
+    if (!path || !len) return E_INVALIDARG;
+    if (!name || !*name)
+    {
+        if (len < ARRAY_SIZE(L"::{26EE0668-A00A-44D7-9371-BEB064C98683}")) return E_NOT_SUFFICIENT_BUFFER;
+        lstrcpyW(path, L"::{26EE0668-A00A-44D7-9371-BEB064C98683}");
+        return S_OK;
+    }
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, namespace, 0, KEY_READ, &key)) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    for (i = 0; !found; i++)
+    {
+        size = ARRAY_SIZE(clsid);
+        if (RegEnumKeyExW(key, i, clsid, &size, NULL, NULL, NULL, NULL)) break;
+        if (clsid[0] != '{') continue;
+        swprintf(key_name, ARRAY_SIZE(key_name), L"CLSID\\%s", clsid);
+        size = sizeof(value);
+        if (!RegGetValueW(HKEY_CLASSES_ROOT, key_name, L"System.ApplicationName", RRF_RT_REG_SZ, NULL, value, &size)
+                && !wcsicmp(value, name))
+            found = TRUE;
+    }
+    RegCloseKey(key);
+    if (!found) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    if (swprintf(path, len, page && *page ? L"::{26EE0668-A00A-44D7-9371-BEB064C98683}\\0\\::%s\\%s"
+                                          : L"::{26EE0668-A00A-44D7-9371-BEB064C98683}\\0\\::%s", clsid, page) < 0)
+        return E_NOT_SUFFICIENT_BUFFER;
+    return S_OK;
+}
+
+/* win4wine: opens a Control Panel item (and its page) in the shell's
+ * Control Panel window, as Windows 7's IOpenControlPanel::Open. */
+static HRESULT win7_open_cp_item(const WCHAR *name, const WCHAR *page)
+{
+    WCHAR path[MAX_PATH], command[MAX_PATH + 8];
+    HRESULT hr;
+
+    if (FAILED(hr = win7_cp_path(name, page, path, ARRAY_SIZE(path)))) return hr;
+    swprintf(command, ARRAY_SIZE(command), L"shell:%s", path);
+    TRACE("%s %s -> %s\n", debugstr_w(name), debugstr_w(page), debugstr_w(command));
+    if ((INT_PTR)ShellExecuteW(NULL, NULL, L"explorer.exe", command, NULL, SW_SHOWNORMAL) <= 32) return E_FAIL;
+    return S_OK;
+}
+
 /* win4wine: opens Windows 7's Power Options page (powercpl.dll's Control
  * Panel item) in the shell's Control Panel window, when it is registered. */
 static BOOL win7_power_options_page(void)
@@ -996,6 +1050,14 @@ static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
                 else
                     extraPmts = (WCHAR *)L"3";
             }
+
+            /* win4wine: Display without parameters, or with its old Settings
+             * tabs (3, 4), is the screen resolution page of Display's Control
+             * Panel item on Windows 7 (measured: the applet itself opens Window
+             * Color and Appearance for these). */
+            if (!handled && !wcsicmp(PathFindFileNameW(buffer), L"desk.cpl")
+                    && (!extraPmts || !*extraPmts || !wcscmp(extraPmts, L"3") || !wcscmp(extraPmts, L"4")))
+                handled = SUCCEEDED(win7_open_cp_item(L"Microsoft.Display", L"Settings"));
 
             if (!handled && extraPmts)
             {
@@ -1284,5 +1346,116 @@ HRESULT WINAPI DisplayHtmlExtensions_Constructor(IUnknown *outer, REFIID riid, v
     ext->ref = 1;
     hr = html_ext_QueryInterface(&ext->IBasePropPage_iface, riid, out);
     html_ext_Release(&ext->IBasePropPage_iface);
+    return hr;
+}
+
+/* win4wine: Windows 7's Open Control Panel object
+ * ({06622D85-6856-4460-8DE1-A81921B41C4B}, IOpenControlPanel, documented in
+ * the Windows SDK), with which Windows 7's applets (desk.cpl: Personalization)
+ * open Control Panel items by their canonical names. Windows 7 registers it
+ * in shell32; programs with Wine's shell32 (rundll32) get this one, which
+ * opens the item in the shell's Control Panel window. */
+typedef enum { CPVIEW_CLASSIC = 0, CPVIEW_CATEGORY = 1 } CPVIEW;
+
+typedef struct IOpenControlPanel IOpenControlPanel;
+typedef struct IOpenControlPanelVtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IOpenControlPanel *iface, REFIID riid, void **out);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IOpenControlPanel *iface);
+    ULONG (STDMETHODCALLTYPE *Release)(IOpenControlPanel *iface);
+    HRESULT (STDMETHODCALLTYPE *Open)(IOpenControlPanel *iface, const WCHAR *name, const WCHAR *page, IUnknown *site);
+    HRESULT (STDMETHODCALLTYPE *GetPath)(IOpenControlPanel *iface, const WCHAR *name, WCHAR *path, UINT len);
+    HRESULT (STDMETHODCALLTYPE *GetCurrentView)(IOpenControlPanel *iface, CPVIEW *view);
+} IOpenControlPanelVtbl;
+struct IOpenControlPanel { const IOpenControlPanelVtbl *lpVtbl; };
+
+static const IID IID_IOpenControlPanel = {0xd11ad862, 0x66de, 0x4df4, {0xbf, 0x6c, 0x1f, 0x56, 0x21, 0x99, 0x6a, 0xf1}};
+
+struct open_control_panel
+{
+    IOpenControlPanel IOpenControlPanel_iface;
+    LONG ref;
+};
+
+static inline struct open_control_panel *impl_from_IOpenControlPanel(IOpenControlPanel *iface)
+{
+    return CONTAINING_RECORD(iface, struct open_control_panel, IOpenControlPanel_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE ocp_QueryInterface(IOpenControlPanel *iface, REFIID riid, void **out)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IOpenControlPanel))
+    {
+        *out = iface;
+        iface->lpVtbl->AddRef(iface);
+        return S_OK;
+    }
+    FIXME("no interface %s\n", debugstr_guid(riid));
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE ocp_AddRef(IOpenControlPanel *iface)
+{
+    return InterlockedIncrement(&impl_from_IOpenControlPanel(iface)->ref);
+}
+
+static ULONG STDMETHODCALLTYPE ocp_Release(IOpenControlPanel *iface)
+{
+    struct open_control_panel *ocp = impl_from_IOpenControlPanel(iface);
+    ULONG ref = InterlockedDecrement(&ocp->ref);
+
+    if (!ref) free(ocp);
+    return ref;
+}
+
+static HRESULT STDMETHODCALLTYPE ocp_Open(IOpenControlPanel *iface, const WCHAR *name, const WCHAR *page, IUnknown *site)
+{
+    TRACE("%s %s %p\n", debugstr_w(name), debugstr_w(page), site);
+    return win7_open_cp_item(name, page);
+}
+
+static HRESULT STDMETHODCALLTYPE ocp_GetPath(IOpenControlPanel *iface, const WCHAR *name, WCHAR *path, UINT len)
+{
+    TRACE("%s %p %u\n", debugstr_w(name), path, len);
+    return win7_cp_path(name, NULL, path, len);
+}
+
+static HRESULT STDMETHODCALLTYPE ocp_GetCurrentView(IOpenControlPanel *iface, CPVIEW *view)
+{
+    DWORD page = 0, size = sizeof(page);
+
+    TRACE("%p\n", view);
+    if (!view) return E_INVALIDARG;
+    /* the Control Panel's "View by" (StartupPage 1: the icons of all items) */
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\ControlPanel",
+                 L"StartupPage", RRF_RT_REG_DWORD, NULL, &page, &size);
+    *view = page == 1 ? CPVIEW_CLASSIC : CPVIEW_CATEGORY;
+    return S_OK;
+}
+
+static const IOpenControlPanelVtbl ocp_vtbl =
+{
+    ocp_QueryInterface,
+    ocp_AddRef,
+    ocp_Release,
+    ocp_Open,
+    ocp_GetPath,
+    ocp_GetCurrentView,
+};
+
+HRESULT WINAPI OpenControlPanel_Constructor(IUnknown *outer, REFIID riid, void **out)
+{
+    struct open_control_panel *ocp;
+    HRESULT hr;
+
+    *out = NULL;
+    if (win4wine_shell() != WIN4WINE_SHELL_WIN7) return CLASS_E_CLASSNOTAVAILABLE;
+    if (outer) return CLASS_E_NOAGGREGATION;
+    if (!(ocp = calloc(1, sizeof(*ocp)))) return E_OUTOFMEMORY;
+    ocp->IOpenControlPanel_iface.lpVtbl = &ocp_vtbl;
+    ocp->ref = 1;
+    hr = ocp_QueryInterface(&ocp->IOpenControlPanel_iface, riid, out);
+    ocp_Release(&ocp->IOpenControlPanel_iface);
     return hr;
 }

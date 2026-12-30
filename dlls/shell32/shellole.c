@@ -56,6 +56,7 @@ static IClassFactory * IDefClF_fnConstructor(LPFNCREATEINSTANCE lpfnCI, PLONG pc
 
 /* this table contains all CLSIDs of shell32 objects */
 static const CLSID CLSID_DisplayHtmlExtensions = {0x3fc0b520, 0x68a9, 0x11d0, {0x8d, 0x77, 0x00, 0xc0, 0x4f, 0xd7, 0x08, 0x22}};
+static const CLSID CLSID_OpenControlPanel = {0x06622d85, 0x6856, 0x4460, {0x8d, 0xe1, 0xa8, 0x19, 0x21, 0xb4, 0x1c, 0x4b}};
 
 static const struct {
 	REFIID			clsid;
@@ -90,6 +91,7 @@ static const struct {
 	{&CLSID_FileOperation, IFileOperation_Constructor},
 	{&CLSID_ActiveDesktop, ActiveDesktop_Constructor},
 	{&CLSID_DisplayHtmlExtensions, DisplayHtmlExtensions_Constructor},
+	{&CLSID_OpenControlPanel, OpenControlPanel_Constructor},
 	{&CLSID_EnumerableObjectCollection, EnumerableObjectCollection_Constructor},
 	{NULL, NULL}
 };
