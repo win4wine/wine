@@ -67,7 +67,7 @@
 @ stub DRMGetUsers
 @ stub DRMInitEnvironment
 @ stub DRMIsActivated
-@ stub DRMIsWindowProtected
+@ stdcall DRMIsWindowProtected(long ptr)
 @ stub DRMLoadLibrary
 @ stub DRMParseUnboundLicense
 @ stdcall DRMRegisterContent(long)

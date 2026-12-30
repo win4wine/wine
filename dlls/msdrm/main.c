@@ -26,6 +26,20 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(msdrm);
 
+/***********************************************************************
+ *           DRMIsWindowProtected   (MSDRM.@)
+ *
+ * No window has protected content, as DRMRegisterContent does nothing.
+ */
+HRESULT WINAPI DRMIsWindowProtected(HWND hwnd, BOOL *protected)
+{
+     TRACE("(%p, %p)\n", hwnd, protected);
+
+     if (!protected) return E_INVALIDARG;
+     *protected = FALSE;
+     return S_OK;
+}
+
 HRESULT WINAPI DRMRegisterContent(BOOL value)
 {
      FIXME("(%u): stub\n", value);
