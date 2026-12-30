@@ -1213,6 +1213,10 @@ static LONG_PTR *stub_do_args(MIDL_STUB_MESSAGE *pStubMsg,
     return retval_ptr;
 }
 
+static LONG ndr_stub_call( struct IRpcStubBuffer *pThis, struct IRpcChannelBuffer *pChannel,
+                           PRPC_MESSAGE pRpcMsg, const MIDL_SERVER_INFO *pServerInfo,
+                           PFORMAT_STRING pFormat );
+
 /***********************************************************************
  *            NdrStubCall2 [RPCRT4.@]
  *
@@ -1229,8 +1233,23 @@ LONG WINAPI NdrStubCall2(
     DWORD * pdwStubPhase)
 {
     const MIDL_SERVER_INFO *pServerInfo;
+
+    TRACE("pThis %p, pChannel %p, pRpcMsg %p, pdwStubPhase %p\n", pThis, pChannel, pRpcMsg, pdwStubPhase);
+
+    if (pThis)
+        pServerInfo = CStdStubBuffer_GetServerInfo(pThis);
+    else
+        pServerInfo = ((RPC_SERVER_INTERFACE *)pRpcMsg->RpcInterfaceInformation)->InterpreterInfo;
+
+    return ndr_stub_call( pThis, pChannel, pRpcMsg, pServerInfo,
+                          pServerInfo->ProcString + pServerInfo->FmtStringOffset[pRpcMsg->ProcNum] );
+}
+
+static LONG ndr_stub_call( struct IRpcStubBuffer *pThis, struct IRpcChannelBuffer *pChannel,
+                           PRPC_MESSAGE pRpcMsg, const MIDL_SERVER_INFO *pServerInfo,
+                           PFORMAT_STRING pFormat )
+{
     const MIDL_STUB_DESC *pStubDesc;
-    PFORMAT_STRING pFormat;
     MIDL_STUB_MESSAGE stubMsg;
     /* pointer to start of stack to pass into stub implementation */
     unsigned char * args;
@@ -1252,15 +1271,7 @@ LONG WINAPI NdrStubCall2(
     /* correlation cache */
     ULONG_PTR NdrCorrCache[256];
 
-    TRACE("pThis %p, pChannel %p, pRpcMsg %p, pdwStubPhase %p\n", pThis, pChannel, pRpcMsg, pdwStubPhase);
-
-    if (pThis)
-        pServerInfo = CStdStubBuffer_GetServerInfo(pThis);
-    else
-        pServerInfo = ((RPC_SERVER_INTERFACE *)pRpcMsg->RpcInterfaceInformation)->InterpreterInfo;
-
     pStubDesc = pServerInfo->pStubDesc;
-    pFormat = pServerInfo->ProcString + pServerInfo->FmtStringOffset[pRpcMsg->ProcNum];
     pProcHeader = (const NDR_PROC_HEADER *)&pFormat[0];
 
     if (pProcHeader->Oi_flags & Oi_OBJECT_PROC)
@@ -2166,10 +2177,44 @@ RPC_STATUS NdrpCompleteAsyncServerCall(RPC_ASYNC_STATE *pAsync, void *Reply)
     return S_OK;
 }
 
-#ifdef _WIN64
-
 static const RPC_SYNTAX_IDENTIFIER ndr_syntax_id =
     {{0x8a885d04, 0x1ceb, 0x11c9, {0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60}}, {2, 0}};
+
+/***********************************************************************
+ *            NdrStubCall3 [RPCRT4.@]
+ *
+ * Stub entry point of interfaces built with both DCE and NDR64 syntax, as
+ * in 64-bit Windows proxy/stub DLLs. Only DCE NDR is supported, which is
+ * what the proxies send through this implementation.
+ */
+LONG WINAPI NdrStubCall3( struct IRpcStubBuffer *This, struct IRpcChannelBuffer *channel,
+                          PRPC_MESSAGE msg, DWORD *phase )
+{
+    const MIDL_SERVER_INFO *info;
+    ULONG_PTR i;
+
+    TRACE("This %p, channel %p, msg %p, phase %p\n", This, channel, msg, phase);
+
+    if (This)
+        info = CStdStubBuffer_GetServerInfo(This);
+    else
+        info = ((RPC_SERVER_INTERFACE *)msg->RpcInterfaceInformation)->InterpreterInfo;
+
+    for (i = 0; i < info->nCount; ++i)
+    {
+        const MIDL_SYNTAX_INFO *syntax_info = &info->pSyntaxInfo[i];
+
+        if (!memcmp(&syntax_info->TransferSyntax, &ndr_syntax_id, sizeof(RPC_SYNTAX_IDENTIFIER)))
+            return ndr_stub_call( This, channel, msg, info,
+                                  syntax_info->ProcString + syntax_info->FmtStringOffset[msg->ProcNum] );
+    }
+
+    FIXME("NDR64 syntax is not supported.\n");
+    RpcRaiseException(RPC_S_UNSUPPORTED_TRANS_SYN);
+    return 0;
+}
+
+#ifdef _WIN64
 
 LONG_PTR CDECL ndr64_client_call( MIDL_STUBLESS_PROXY_INFO *info,
         ULONG proc, void *retval, void **stack_top )
