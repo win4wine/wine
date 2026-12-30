@@ -2296,7 +2296,11 @@ static HBITMAP BITMAP_Load( HINSTANCE instance, LPCWSTR name,
     }
 
     orig_bm = SelectObject(screen_mem_dc, hbitmap);
-    if (info->bmiHeader.biBitCount > 1)
+    /* Windows 7 resizes a 32-bit bitmap by repeating its pixels and keeps the alpha channel,
+     * which DirectUI needs (HALFTONE clears the alpha). */
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7 && bm_type && info->bmiHeader.biBitCount == 32)
+        SetStretchBltMode(screen_mem_dc, COLORONCOLOR);
+    else if (info->bmiHeader.biBitCount > 1)
         SetStretchBltMode(screen_mem_dc, HALFTONE);
     StretchDIBits(screen_mem_dc, 0, 0, new_width, new_height, 0, 0, width, height, bits, fix_info, DIB_RGB_COLORS, SRCCOPY);
     SelectObject(screen_mem_dc, orig_bm);
