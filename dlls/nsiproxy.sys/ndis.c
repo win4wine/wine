@@ -419,6 +419,19 @@ static void ifinfo_fill_dynamic( struct if_entry *entry, struct nsi_ndis_ifinfo_
             }
             fclose( fp );
         }
+        /* The link's speed in Mbit/s, when the driver knows it. */
+        {
+            char path[64];
+            long long mbps;
+
+            snprintf( path, sizeof(path), "/sys/class/net/%s/speed", entry->if_unix_name );
+            if ((fp = fopen( path, "r" )))
+            {
+                if (fscanf( fp, "%lld", &mbps ) == 1 && mbps > 0)
+                    data->rcv_speed = data->xmit_speed = mbps * 1000000;
+                fclose( fp );
+            }
+        }
     }
 #elif defined(HAVE_SYS_SYSCTL_H) && defined(NET_RT_IFLIST)
     {
