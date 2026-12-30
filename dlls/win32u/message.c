@@ -25,6 +25,7 @@
 #endif
 
 #include <assert.h>
+#include <sched.h>
 #include "ntstatus.h"
 #include "winternl.h"
 #include "ddk/wdm.h"
@@ -3750,7 +3751,8 @@ static DWORD wait_message( DWORD count, const HANDLE *handles, DWORD timeout, DW
         ret = WAIT_FAILED;
     }
 
-    if (ret == WAIT_TIMEOUT && !count && !timeout) NtYieldExecution();
+    /* not NtYieldExecution, which measures whether another thread ran */
+    if (ret == WAIT_TIMEOUT && !count && !timeout) sched_yield();
     if (ret == count - 1) get_user_thread_info()->last_driver_time = get_driver_check_time();
 
     KeUserDispatchCallback( &params.dispatch, sizeof(params), &ret_ptr, &ret_len );

@@ -2498,6 +2498,7 @@ static void int_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
     struct thread_data *data = init_handler( sigcontext );
     HANDLE handle;
 
+    if (defer_signal( data, signal )) return;
     if (p__wine_ctrl_routine)
     {
         if (!NtCreateThreadEx( &handle, THREAD_ALL_ACCESS, NULL, NtCurrentProcess(),
@@ -2552,6 +2553,7 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
     ucontext_t *sigcontext = _sigcontext;
     struct thread_data *data = init_handler( sigcontext );
 
+    if (defer_signal( data, signal )) return;
     if (!data->teb)
     {
         server_select( NULL, 0, SELECT_INTERRUPTIBLE, 0, NULL, NULL );

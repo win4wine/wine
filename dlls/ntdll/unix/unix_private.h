@@ -122,6 +122,8 @@ struct thread_data
     BOOL         allow_writes;      /* ThreadAllowWrites flags */
     BOOL         suspend;           /* suspend on startup */
     BOOL         filesys_redir;     /* WOW64_TLS_FILESYSREDIR before the TEB is created */
+    volatile int in_server_call;    /* a request is on its way, signals have to wait */
+    volatile unsigned int pending_signals; /* mask of the signals that came meanwhile */
     pthread_t    pthread_id;        /* pthread thread id */
     void        *jmp_buf;           /* setjmp buffer for exception handling */
     void        *start;             /* thread entry point */
@@ -137,6 +139,15 @@ extern pthread_key_t thread_data_key;
 static inline struct thread_data *get_thread_data(void)
 {
     return pthread_getspecific( thread_data_key );
+}
+
+/* called by the handlers of the signals in server_block_set; TRUE when the signal
+ * interrupted a request to the server, which raises it again when it is done */
+static inline BOOL defer_signal( struct thread_data *data, int signal )
+{
+    if (!data->in_server_call) return FALSE;
+    data->pending_signals |= 1u << signal;
+    return TRUE;
 }
 
 /* thread private data, stored in NtCurrentTeb()->GdiTebBatch */

@@ -300,6 +300,27 @@ unsigned int server_call_unlocked( void *req_ptr )
  */
 unsigned int CDECL wine_server_call( void *req_ptr )
 {
+#ifdef __x86_64__
+    /* Blocking the signals would take two system calls for each request, as many
+     * as the request itself. The handlers look at in_server_call instead. */
+    struct thread_data *data = get_thread_data();
+    int nested = data->in_server_call;
+    unsigned int ret;
+
+    data->in_server_call = 1;
+    __atomic_signal_fence( __ATOMIC_SEQ_CST );
+    ret = server_call_unlocked( req_ptr );
+    __atomic_signal_fence( __ATOMIC_SEQ_CST );
+    data->in_server_call = nested;
+    __atomic_signal_fence( __ATOMIC_SEQ_CST );
+    if (data->pending_signals && !nested)
+    {
+        unsigned int sig, pending = __atomic_exchange_n( &data->pending_signals, 0, __ATOMIC_SEQ_CST );
+
+        for (sig = 1; sig < 32; sig++) if (pending & (1u << sig)) pthread_kill( pthread_self(), sig );
+    }
+    return ret;
+#else
     sigset_t old_set;
     unsigned int ret;
 
@@ -307,6 +328,7 @@ unsigned int CDECL wine_server_call( void *req_ptr )
     ret = server_call_unlocked( req_ptr );
     pthread_sigmask( SIG_SETMASK, &old_set, NULL );
     return ret;
+#endif
 }
 
 
