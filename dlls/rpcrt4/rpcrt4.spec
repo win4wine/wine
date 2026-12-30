@@ -403,8 +403,8 @@
 @ stub RpcMgmtInqComTimeout
 @ stub RpcMgmtInqDefaultProtectLevel
 @ stdcall RpcMgmtInqIfIds(ptr ptr)
-@ stub RpcMgmtInqServerPrincNameA
-@ stub RpcMgmtInqServerPrincNameW
+@ stdcall RpcMgmtInqServerPrincNameA(ptr long ptr)
+@ stdcall RpcMgmtInqServerPrincNameW(ptr long ptr)
 @ stdcall RpcMgmtInqStats(ptr ptr)
 @ stdcall RpcMgmtIsServerListening(ptr)
 @ stdcall RpcMgmtSetAuthorizationFn(ptr)

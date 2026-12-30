@@ -1745,3 +1745,27 @@ RPC_BINDING_HANDLE WINAPI I_RpcGetCurrentCallHandle(void)
     TRACE("\n");
     return RPCRT4_GetThreadCurrentCallHandle();
 }
+
+/***********************************************************************
+ *             RpcMgmtInqServerPrincNameW (RPCRT4.@)
+ *
+ * win4wine: Windows 7's Network Connections (the state of a connection) asks
+ * a service's principal name before it calls it; Wine has no such services
+ * to authenticate.
+ */
+RPC_STATUS WINAPI RpcMgmtInqServerPrincNameW(RPC_BINDING_HANDLE Binding, ULONG AuthnSvc, RPC_WSTR *ServerPrincName)
+{
+  FIXME("(%p, %lu, %p): stub\n", Binding, AuthnSvc, ServerPrincName);
+  if (ServerPrincName) *ServerPrincName = NULL;
+  return RPC_S_BINDING_HAS_NO_AUTH;
+}
+
+/***********************************************************************
+ *             RpcMgmtInqServerPrincNameA (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcMgmtInqServerPrincNameA(RPC_BINDING_HANDLE Binding, ULONG AuthnSvc, RPC_CSTR *ServerPrincName)
+{
+  FIXME("(%p, %lu, %p): stub\n", Binding, AuthnSvc, ServerPrincName);
+  if (ServerPrincName) *ServerPrincName = NULL;
+  return RPC_S_BINDING_HAS_NO_AUTH;
+}
