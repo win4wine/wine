@@ -40,6 +40,7 @@
 
 #include "kernelbase.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(ver);
 
@@ -1513,6 +1514,17 @@ BOOL WINAPI GetVersionExA( OSVERSIONINFOA *info )
 }
 
 
+/* win4wine: whether RET is in shell32, in the Windows 7 shell. That is Windows
+ * 7's own, and ShellAbout shows the version it gets here. */
+static BOOL is_win7_shell32( void *ret )
+{
+    HMODULE module;
+
+    return win4wine_shell() == WIN4WINE_SHELL_WIN7 &&
+           GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               ret, &module ) && module == GetModuleHandleW( L"shell32.dll" );
+}
+
 /***********************************************************************
  *         GetVersionExW   (kernelbase.@)
  */
@@ -1542,6 +1554,14 @@ BOOL WINAPI GetVersionExW( OSVERSIONINFOW *info )
         vex->wServicePackMinor = current_version.wServicePackMinor;
         vex->wSuiteMask        = current_version.wSuiteMask;
         vex->wProductType      = current_version.wProductType;
+    }
+
+    if ((info->dwMajorVersion > 6 || (info->dwMajorVersion == 6 && info->dwMinorVersion > 1)) &&
+        is_win7_shell32( __builtin_return_address(0) ))
+    {
+        info->dwMajorVersion = 6;
+        info->dwMinorVersion = 1;
+        info->dwBuildNumber  = 7601;
     }
     return TRUE;
 }
