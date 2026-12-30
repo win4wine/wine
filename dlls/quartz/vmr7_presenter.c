@@ -283,6 +283,9 @@ static HRESULT WINAPI surface_allocator_AdviseNotify(IVMRSurfaceAllocator *iface
     TRACE("presenter %p, notify %p.\n", presenter, notify);
 
     presenter->notify = notify;
+    if (!notify)
+        return S_OK;
+
     IVMRSurfaceAllocatorNotify_SetDDrawDevice(notify, presenter->ddraw,
             MonitorFromRect(&rect, MONITOR_DEFAULTTOPRIMARY));
     return S_OK;
