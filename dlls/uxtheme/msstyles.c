@@ -2234,6 +2234,53 @@ static BOOL format_v4_value(PTHEME_FILE tf, const struct v4_record *rec, const B
     return FALSE;
 }
 
+/***********************************************************************
+ *      MSSTYLES_GetDocumentationV4
+ *
+ * A documentation property of a format 4 theme: a record of the
+ * "documentation" class in the RMAP resource (records as in VARIANT; the
+ * names and texts are mostly strings of the theme's MUI file).
+ */
+BOOL MSSTYLES_GetDocumentationV4(PTHEME_FILE tf, int id, LPWSTR buffer, int count)
+{
+    const BYTE *cmap, *rmap, *p, *end;
+    DWORD len, size, i, index = 0;
+    int documentation = -1;
+    WCHAR text[512];
+
+    if (count <= 0 || !(cmap = find_v4_resource(tf->hTheme, L"CMAP", L"CMAP", &len)) ||
+        !(rmap = find_v4_resource(tf->hTheme, L"RMAP", L"RMAP", &size)))
+        return FALSE;
+    for (i = 0; i < len / sizeof(WCHAR) && documentation < 0;)
+    {
+        const WCHAR *str = (const WCHAR *)cmap + i;
+        if (!*str)
+        {
+            i++;
+            continue;
+        }
+        if (!lstrcmpiW(str, L"documentation")) documentation = index;
+        index++;
+        i += wcsnlen(str, len / sizeof(WCHAR) - i) + 1;
+    }
+    if (documentation < 0) return FALSE;
+    end = rmap + size;
+    for (p = rmap; p + sizeof(struct v4_record) <= end;)
+    {
+        const struct v4_record *rec = (const struct v4_record *)p;
+        const BYTE *data = p + sizeof(*rec);
+
+        p += sizeof(*rec);
+        if (!rec->resource) p += (rec->size + 7) & ~7;
+        if (p > end) break;
+        if (rec->class != documentation || rec->part || rec->state || rec->id != id) continue;
+        if (!format_v4_value(tf, rec, data, text, ARRAY_SIZE(text)) || !text[0]) return FALSE;
+        lstrcpynW(buffer, text, count);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static void MSSTYLES_ParseThemeV4(PTHEME_FILE tf, BOOL setMetrics)
 {
     const BYTE *cmap, *variant, *bcmap, *p, *end;

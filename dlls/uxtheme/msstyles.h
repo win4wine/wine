@@ -129,6 +129,7 @@ BOOL MSSTYLES_LookupEnum(LPCWSTR pszValueName, int dwEnum, int *dwValue);
 LPCWSTR MSSTYLES_LookupEnumName(int dwEnum, int dwValue);
 BOOL MSSTYLES_LookupPartState(LPCWSTR pszClass, LPCWSTR pszPart, LPCWSTR pszState, int *iPartId, int *iStateId);
 PUXINI_FILE MSSTYLES_GetThemeIni(PTHEME_FILE tf);
+BOOL MSSTYLES_GetDocumentationV4(PTHEME_FILE tf, int id, LPWSTR buffer, int count);
 UINT MSSTYLES_GetThemeDPI(PTHEME_CLASS tc);
 PTHEME_CLASS MSSTYLES_GetActiveThemeClass(HTHEME theme);
 BOOL UXTHEME_GetExternalFont(HTHEME theme, HDC dc, int id, LOGFONTW *font);

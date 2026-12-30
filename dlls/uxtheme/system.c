@@ -998,6 +998,31 @@ HRESULT WINAPI GetThemeDocumentationProperty(LPCWSTR pszThemeName,
     hr = MSSTYLES_OpenThemeFile(pszThemeName, NULL, NULL, &pt);
     if(FAILED(hr)) return hr;
 
+    /* A format 4 theme (Windows Vista and 7) has no themes.ini: its
+     * documentation is a class of properties. Windows 7 answers only the
+     * names uxtheme.h defines (SZ_THDOCPROP_*), others with
+     * ERROR_UNKNOWN_PROPERTY although the theme has them. */
+    if (pt->version == MSSTYLES_VERSION_V4)
+    {
+        static const struct { const WCHAR *name; int id; } documented[] =
+        {
+            { SZ_THDOCPROP_CANONICALNAME, TMT_NAME },
+            { SZ_THDOCPROP_DISPLAYNAME, TMT_DISPLAYNAME },
+            { SZ_THDOCPROP_TOOLTIP, TMT_TOOLTIP },
+            { SZ_THDOCPROP_AUTHOR, TMT_AUTHOR },
+        };
+
+        hr = HRESULT_FROM_WIN32(ERROR_UNKNOWN_PROPERTY);
+        for (i = 0; i < ARRAY_SIZE(documented); i++)
+            if (!lstrcmpiW(pszPropertyName, documented[i].name))
+            {
+                if (MSSTYLES_GetDocumentationV4(pt, documented[i].id, pszValueBuff, cchMaxValChars)) hr = S_OK;
+                break;
+            }
+        MSSTYLES_CloseThemeFile(pt);
+        return hr;
+    }
+
     /* Try to load from string resources */
     hr = E_PROP_ID_UNSUPPORTED;
     if(MSSTYLES_LookupProperty(pszPropertyName, NULL, &iDocId)) {
