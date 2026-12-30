@@ -1479,6 +1479,22 @@ HRESULT WINAPI SHLoadIndirectString(const WCHAR *src, WCHAR *dst, UINT dst_len, 
         index_str++;
         index = wcstol(index_str, NULL, 10);
 
+        /* win4wine: the module's path may hold environment variables, as
+         * "@%systemroot%\system32\main.cpl,-1020" (Windows 7's mouse pointer
+         * schemes); Windows expands them. */
+        if (wcschr(dllname, '%'))
+        {
+            DWORD len = ExpandEnvironmentStringsW(dllname, NULL, 0);
+            WCHAR *expanded = len ? LocalAlloc(LMEM_FIXED, len * sizeof(WCHAR)) : NULL;
+
+            if (expanded && ExpandEnvironmentStringsW(dllname, expanded, len))
+            {
+                LocalFree(dllname);
+                dllname = expanded;
+            }
+            else LocalFree(expanded);
+        }
+
         hmod = LoadLibraryW(dllname);
         if (!hmod) goto end;
 
