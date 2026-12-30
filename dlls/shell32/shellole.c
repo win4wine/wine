@@ -55,6 +55,8 @@ typedef HRESULT (CALLBACK *LPFNCREATEINSTANCE)(IUnknown* pUnkOuter, REFIID riid,
 static IClassFactory * IDefClF_fnConstructor(LPFNCREATEINSTANCE lpfnCI, PLONG pcRefDll, REFIID riidInst);
 
 /* this table contains all CLSIDs of shell32 objects */
+static const CLSID CLSID_DisplayHtmlExtensions = {0x3fc0b520, 0x68a9, 0x11d0, {0x8d, 0x77, 0x00, 0xc0, 0x4f, 0xd7, 0x08, 0x22}};
+
 static const struct {
 	REFIID			clsid;
 	LPFNCREATEINSTANCE	lpfnCI;
@@ -87,6 +89,7 @@ static const struct {
 	{&CLSID_ShellImageDataFactory, ShellImageDataFactory_Constructor},
 	{&CLSID_FileOperation, IFileOperation_Constructor},
 	{&CLSID_ActiveDesktop, ActiveDesktop_Constructor},
+	{&CLSID_DisplayHtmlExtensions, DisplayHtmlExtensions_Constructor},
 	{&CLSID_EnumerableObjectCollection, EnumerableObjectCollection_Constructor},
 	{NULL, NULL}
 };

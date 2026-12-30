@@ -1121,3 +1121,168 @@ void WINAPI RunDLL_CallEntry16( DWORD proc, HWND hwnd, HINSTANCE inst,
 
     pRunDLL_CallEntry16( proc, hwnd, inst, cmdline, cmdshow );
 }
+
+/* Display Control Panel HTML Extensions ({3FC0B520-68A9-11D0-8D77-00C04FD70822},
+ * CDeskHtmlProp in Windows 7's public symbols), which Windows 7's themeui
+ * asks shell32 for (IID_IBasePropPage) when it opens Window Color and
+ * Appearance. Windows 7's IBasePropPage is undocumented; the method order is
+ * that of CDeskHtmlProp's vtable in Windows 7's shell32 (from its public
+ * symbols): IShellPropSheetExt's AddPages and ReplacePage, then
+ * GetAdvancedDialog and OnApply. Windows 7's dialogs need no page or
+ * advanced dialog from it, so this one has none. */
+static const GUID IID_IBasePropPage = {0xb34e525b, 0x9eb4, 0x433b, {0x8e, 0x0f, 0x01, 0x9c, 0x4f, 0x21, 0xd7, 0xe7}};
+
+typedef struct IBasePropPage IBasePropPage;
+typedef struct
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IBasePropPage *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IBasePropPage *);
+    ULONG (STDMETHODCALLTYPE *Release)(IBasePropPage *);
+    HRESULT (STDMETHODCALLTYPE *AddPages)(IBasePropPage *, LPFNADDPROPSHEETPAGE, LPARAM);
+    HRESULT (STDMETHODCALLTYPE *ReplacePage)(IBasePropPage *, UINT, LPFNADDPROPSHEETPAGE, LPARAM);
+    HRESULT (STDMETHODCALLTYPE *GetAdvancedDialog)(IBasePropPage *, IUnknown **);
+    HRESULT (STDMETHODCALLTYPE *OnApply)(IBasePropPage *, int);
+} IBasePropPageVtbl;
+struct IBasePropPage { const IBasePropPageVtbl *lpVtbl; };
+
+struct display_html_ext
+{
+    IBasePropPage IBasePropPage_iface;
+    IObjectWithSite IObjectWithSite_iface;
+    LONG ref;
+    IUnknown *site;
+};
+
+static inline struct display_html_ext *html_ext_from_page(IBasePropPage *iface)
+{
+    return CONTAINING_RECORD(iface, struct display_html_ext, IBasePropPage_iface);
+}
+
+static inline struct display_html_ext *html_ext_from_site(IObjectWithSite *iface)
+{
+    return CONTAINING_RECORD(iface, struct display_html_ext, IObjectWithSite_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE html_ext_QueryInterface(IBasePropPage *iface, REFIID riid, void **out)
+{
+    struct display_html_ext *ext = html_ext_from_page(iface);
+
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IBasePropPage))
+        *out = &ext->IBasePropPage_iface;
+    else if (IsEqualIID(riid, &IID_IObjectWithSite))
+        *out = &ext->IObjectWithSite_iface;
+    else
+    {
+        FIXME("no interface %s\n", debugstr_guid(riid));
+        *out = NULL;
+        return E_NOINTERFACE;
+    }
+    InterlockedIncrement(&ext->ref);
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE html_ext_AddRef(IBasePropPage *iface)
+{
+    return InterlockedIncrement(&html_ext_from_page(iface)->ref);
+}
+
+static ULONG STDMETHODCALLTYPE html_ext_Release(IBasePropPage *iface)
+{
+    struct display_html_ext *ext = html_ext_from_page(iface);
+    ULONG ref = InterlockedDecrement(&ext->ref);
+
+    if (!ref)
+    {
+        if (ext->site) ext->site->lpVtbl->Release(ext->site);
+        free(ext);
+    }
+    return ref;
+}
+
+static HRESULT STDMETHODCALLTYPE html_ext_AddPages(IBasePropPage *iface, LPFNADDPROPSHEETPAGE add, LPARAM param)
+{
+    TRACE("%p %p %Ix\n", iface, add, param);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE html_ext_ReplacePage(IBasePropPage *iface, UINT id, LPFNADDPROPSHEETPAGE replace, LPARAM param)
+{
+    TRACE("%p %u %p %Ix\n", iface, id, replace, param);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE html_ext_GetAdvancedDialog(IBasePropPage *iface, IUnknown **dialog)
+{
+    TRACE("%p %p\n", iface, dialog);
+    if (dialog) *dialog = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE html_ext_OnApply(IBasePropPage *iface, int apply)
+{
+    TRACE("%p %d\n", iface, apply);
+    return S_OK;
+}
+
+static const IBasePropPageVtbl html_ext_vtbl =
+{
+    html_ext_QueryInterface, html_ext_AddRef, html_ext_Release,
+    html_ext_AddPages, html_ext_ReplacePage, html_ext_GetAdvancedDialog, html_ext_OnApply,
+};
+
+static HRESULT WINAPI html_ext_site_QueryInterface(IObjectWithSite *iface, REFIID riid, void **out)
+{
+    return html_ext_QueryInterface(&html_ext_from_site(iface)->IBasePropPage_iface, riid, out);
+}
+
+static ULONG WINAPI html_ext_site_AddRef(IObjectWithSite *iface)
+{
+    return html_ext_AddRef(&html_ext_from_site(iface)->IBasePropPage_iface);
+}
+
+static ULONG WINAPI html_ext_site_Release(IObjectWithSite *iface)
+{
+    return html_ext_Release(&html_ext_from_site(iface)->IBasePropPage_iface);
+}
+
+static HRESULT WINAPI html_ext_SetSite(IObjectWithSite *iface, IUnknown *site)
+{
+    struct display_html_ext *ext = html_ext_from_site(iface);
+
+    if (site) site->lpVtbl->AddRef(site);
+    if (ext->site) ext->site->lpVtbl->Release(ext->site);
+    ext->site = site;
+    return S_OK;
+}
+
+static HRESULT WINAPI html_ext_GetSite(IObjectWithSite *iface, REFIID riid, void **out)
+{
+    struct display_html_ext *ext = html_ext_from_site(iface);
+
+    *out = NULL;
+    if (!ext->site) return E_FAIL;
+    return ext->site->lpVtbl->QueryInterface(ext->site, riid, out);
+}
+
+static const IObjectWithSiteVtbl html_ext_site_vtbl =
+{
+    html_ext_site_QueryInterface, html_ext_site_AddRef, html_ext_site_Release,
+    html_ext_SetSite, html_ext_GetSite,
+};
+
+HRESULT WINAPI DisplayHtmlExtensions_Constructor(IUnknown *outer, REFIID riid, void **out)
+{
+    struct display_html_ext *ext;
+    HRESULT hr;
+
+    *out = NULL;
+    if (win4wine_shell() != WIN4WINE_SHELL_WIN7) return CLASS_E_CLASSNOTAVAILABLE;
+    if (outer) return CLASS_E_NOAGGREGATION;
+    if (!(ext = calloc(1, sizeof(*ext)))) return E_OUTOFMEMORY;
+    ext->IBasePropPage_iface.lpVtbl = &html_ext_vtbl;
+    ext->IObjectWithSite_iface.lpVtbl = &html_ext_site_vtbl;
+    ext->ref = 1;
+    hr = html_ext_QueryInterface(&ext->IBasePropPage_iface, riid, out);
+    html_ext_Release(&ext->IBasePropPage_iface);
+    return hr;
+}
