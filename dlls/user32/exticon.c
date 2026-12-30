@@ -289,11 +289,17 @@ static UINT ICO_ExtractIconExW(
 	LPBYTE		peimage;
 	HANDLE		fmapping;
 	DWORD		fsizeh,fsizel;
-        WCHAR		szExePath[MAX_PATH];
-        DWORD		dwSearchReturn;
+        WCHAR		szExePath[MAX_PATH], szExpanded[MAX_PATH];
+        DWORD		dwSearchReturn, dwExpanded;
         BOOL		tried_mui = FALSE;
 
 	TRACE("%s, %d, %d %p 0x%08x\n", debugstr_w(lpszExeFileName), nIconIndex, nIcons, pIconId, flags);
+
+        /* Windows expands environment variables in the file name: icon
+         * locations are commonly stored unexpanded ("%SystemRoot%\system32\..."). */
+        dwExpanded = ExpandEnvironmentStringsW(lpszExeFileName, szExpanded, ARRAY_SIZE(szExpanded));
+        if (dwExpanded && dwExpanded <= ARRAY_SIZE(szExpanded))
+            lpszExeFileName = szExpanded;
 
         dwSearchReturn = SearchPathW(NULL, lpszExeFileName, NULL, ARRAY_SIZE(szExePath), szExePath, NULL);
         if ((dwSearchReturn == 0) || (dwSearchReturn > ARRAY_SIZE(szExePath)))
