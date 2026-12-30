@@ -1773,8 +1773,14 @@ static UINT BUTTON_CalcLayoutRects(const BUTTON_INFO *infoPtr, HDC hdc, RECT *la
    /* Show image only */
    if (show_image_only(infoPtr))
    {
+       /* Windows 2000's Start bitmap (BS_LEFT) starts 2 pixels further
+        * right than XP Classic's (compared with screenshots) */
+       RECT win2k_start_margin = {2, 0, 0, 0};
+
        BUTTON_PositionRect(style, labelRc, &imageRect,
-                           infoPtr->imagelist.himl ? &infoPtr->imagelist.margin : &emptyMargin);
+                           infoPtr->imagelist.himl ? &infoPtr->imagelist.margin
+                           : infoPtr->start_button && win4wine_shell() == WIN4WINE_SHELL_WIN2K ? &win2k_start_margin
+                           : &emptyMargin);
        labelRect = imageRect;
        SetRectEmpty(&textRect);
    }
@@ -2082,6 +2088,22 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
 
         if (dtFlags != (UINT)-1L)
         {
+            /* Windows 2000's Start bitmap, further right, stays inside the
+             * frame (cleanup restores the clip region) */
+            if (infoPtr->start_button && win4wine_shell() == WIN4WINE_SHELL_WIN2K)
+            {
+                IntersectClipRect( hDC, rc.left + 2, rc.top + 2, rc.right - 2, rc.bottom - 2 );
+                /* pressed, the bitmap a pixel right and down and the focus
+                 * rectangle 3 pixels inside the edge */
+                if (pushedState)
+                {
+                    OffsetRect(&imageRect, 1, 1);
+                    OffsetRect(&textRect, 1, 1);
+                    win7_focus = TRUE;
+                    focusRect = rc;
+                    InflateRect(&focusRect, -3, -3);
+                }
+            }
             if (pushedState) OffsetRect(&labelRect, 1, 1);
             /* Windows 7's Classic Start button: the text a pixel higher than
              * centred, the focus rectangle around the text only */
