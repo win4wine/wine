@@ -628,7 +628,9 @@ static struct object *key_lookup_name( struct object *obj, struct unicode_str *n
     return grab_object( found );
 }
 
-/* What clients remember of values is void (uxtheme's font-profile.c). */
+/* What clients remember of values is void (uxtheme's font-profile.c). Counted
+ * before the notifications, so that whoever they wake does not use an old value,
+ * and after them: uxtheme's system.c looks at its event only after a count. */
 static void key_values_changed(void)
 {
     if (user_shared_data)
@@ -1197,6 +1199,7 @@ static void set_value( struct key *key, struct unicode_str name,
     if (key->flags & KEY_SYMLINK) key_names_changed();
     key_values_changed();
     touch_key( key, REG_NOTIFY_CHANGE_LAST_SET );
+    key_values_changed();
     if (debug_level > 1) dump_operation( key, value, "Set" );
 }
 
@@ -1342,6 +1345,7 @@ static void delete_value( struct key *key, struct unicode_str name )
     if (key->flags & KEY_SYMLINK) key_names_changed();
     key_values_changed();
     touch_key( key, REG_NOTIFY_CHANGE_LAST_SET );
+    key_values_changed();
 
     /* try to shrink the array */
     nb_values = key->nb_values;

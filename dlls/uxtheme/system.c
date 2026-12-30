@@ -22,11 +22,15 @@
 #include <stdlib.h>
 #include <stdio.h>
 
+#include "ntstatus.h"
+#define WIN32_NO_STATUS
 #include "windef.h"
 #include "winbase.h"
 #include "wingdi.h"
 #include "winuser.h"
 #include "winreg.h"
+#include "winternl.h"
+#include "ddk/wdm.h"
 #include "vfwmsgs.h"
 #include "uxtheme.h"
 #include "vssym32.h"
@@ -35,6 +39,7 @@
 #include "msstyles.h"
 
 #include "wine/debug.h"
+#include "wine/shared_changes.h"
 #include "wine/win4wine.h"
 #include "ntuser.h"
 
@@ -59,6 +64,7 @@ static WCHAR szCurrentColor[64];
 static WCHAR szCurrentSize[64];
 static HKEY theme_manager_watch_key;
 static HANDLE theme_change_event;
+static LONG theme_change_checked;  /* the count of registry changes when the event was last looked at */
 static WPARAM theme_change_number;
 
 struct user_api_hook user_api = {0};
@@ -268,8 +274,15 @@ static BOOL CALLBACK UXTHEME_post_own_theme_changed(HWND hwnd, LPARAM unused)
 
 static void UXTHEME_RefreshTheme(void)
 {
-    if (!theme_change_event || WaitForSingleObject(theme_change_event, 0) != WAIT_OBJECT_0)
-        return;
+    LONG values;
+
+    if (!theme_change_event) return;
+    /* This runs for every part that is drawn, and looking at the event asks
+     * the server: only after some registry value changed. */
+    values = ReadAcquire(&get_shared_changes((void *)0x7ffe0000)->registry_values);
+    if (values == ReadAcquire(&theme_change_checked)) return;
+    WriteRelease(&theme_change_checked, values);
+    if (WaitForSingleObject(theme_change_event, 0) != WAIT_OBJECT_0) return;
 
     if (UXTHEME_ThemeConfigChanged())
     {
@@ -299,6 +312,7 @@ static void UXTHEME_InitThemeChangeWatch(void)
         theme_manager_watch_key = NULL;
         return;
     }
+    theme_change_checked = get_shared_changes((void *)0x7ffe0000)->registry_values - 1;
     UXTHEME_ArmThemeChangeWatch();
 }
 
@@ -846,7 +860,7 @@ static HRESULT UXTHEME_SetWindowProperty(HWND hwnd, ATOM aProp, LPCWSTR pszValue
 
 static LPWSTR UXTHEME_GetWindowProperty(HWND hwnd, ATOM aProp, LPWSTR pszBuffer, int dwLen)
 {
-    ATOM atValue = (ATOM)(size_t)GetPropW(hwnd, (LPCWSTR)MAKEINTATOM(aProp));
+    ATOM atValue = hwnd ? (ATOM)(size_t)GetPropW(hwnd, (LPCWSTR)MAKEINTATOM(aProp)) : 0;
     if(atValue) {
         if(GetAtomNameW(atValue, pszBuffer, dwLen))
             return pszBuffer;
@@ -885,7 +899,7 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
         if (pszUseClassList)
             hTheme = MSSTYLES_OpenThemeClass(pszAppName, pszUseClassList, dpi);
     }
-    if(IsWindow(hwnd))
+    if(IsWindow(hwnd) && (!hTheme || GetPropW(hwnd, (LPCWSTR)MAKEINTATOM(atWindowTheme)) != hTheme))
         SetPropW(hwnd, (LPCWSTR)MAKEINTATOM(atWindowTheme), hTheme);
     TRACE(" = %p\n", hTheme);
 
