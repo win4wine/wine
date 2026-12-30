@@ -59,6 +59,8 @@
 #include "moniker.h"
 
 #include "wine/debug.h"
+#include "wine/win4wine.h"
+#include "ddk/ntddk.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(ole);
 
@@ -726,6 +728,66 @@ HRESULT WINAPI CoAllowSetForegroundWindow(IUnknown *pUnk, void *pvReserved)
  * SEE ALSO
  *  MkParseDisplayName.
  */
+/* The process gets its token's elevated twin, as the loader gives it to a
+ * program whose manifest asks for an administrator (ntdll's elevate_token).
+ * Not the shell's process: what it starts would inherit it. */
+static void elevate_process(void)
+{
+    PROCESS_ACCESS_TOKEN token;
+    TOKEN_ELEVATION_TYPE type;
+    TOKEN_LINKED_TOKEN linked;
+    DWORD shell_process = 0;
+    HWND shell = GetShellWindow();
+
+    if (shell) GetWindowThreadProcessId( shell, &shell_process );
+    if (shell_process == GetCurrentProcessId()) return;
+    if (NtQueryInformationToken( GetCurrentProcessToken(), TokenElevationType, &type, sizeof(type), NULL )
+            || type != TokenElevationTypeLimited)
+        return;
+    if (NtQueryInformationToken( GetCurrentProcessToken(), TokenLinkedToken, &linked, sizeof(linked), NULL ))
+        return;
+    if (!NtDuplicateToken( linked.LinkedToken, 0, NULL, FALSE, TokenPrimary, &token.Token ))
+    {
+        TRACE("elevating the process\n");
+        token.Thread = NULL;
+        NtSetInformationProcess( GetCurrentProcess(), ProcessAccessToken, &token, sizeof(token) );
+        NtClose( token.Token );
+    }
+    NtClose( linked.LinkedToken );
+}
+
+/* win4wine: the elevation moniker, "Elevation:Administrator!new:{CLSID}" or
+ * "Elevation:Highest!new:{CLSID}" (CoCreateInstanceAsAdmin), in the Windows 7
+ * shell's processes: the Linux side asks for the administrator's password
+ * where a change needs it (polkit), so the object is made in the process, as
+ * a plain new: would make it, with the process elevated as Wine elevates a
+ * program that asks for it (User Account Control Settings checks that it is).
+ * Windows 7's User Accounts opens its administrator pages that way.
+ * A 64-bit caller that asks for a 32-bit server in the bind options gets the
+ * 32-bit view's object in a surrogate, as on Windows: Programs and Features
+ * uninstalls the programs of the 32-bit registry with it. */
+static HRESULT get_elevated_object(LPCWSTR name, BIND_OPTS *options, REFIID riid, void **ppv)
+{
+    static const WCHAR *const levels[] = { L"Elevation:Administrator!new:", L"Elevation:Highest!new:" };
+    CLSID clsid;
+    unsigned int i;
+
+    if (win4wine_shell() != WIN4WINE_SHELL_WIN7) return MK_E_SYNTAX;
+    for (i = 0; i < ARRAY_SIZE(levels); i++)
+    {
+        size_t len = wcslen(levels[i]);
+        if (wcsnicmp(name, levels[i], len)) continue;
+        if (FAILED(CLSIDFromString(name + len, &clsid))) return MK_E_SYNTAX;
+        TRACE("elevated %s\n", debugstr_guid(&clsid));
+        elevate_process();
+        if (sizeof(void *) > sizeof(int) && options && options->cbStruct >= sizeof(BIND_OPTS2) &&
+            (((BIND_OPTS2 *)options)->dwClassContext & CLSCTX_ACTIVATE_32_BIT_SERVER))
+            return CoCreateInstance(&clsid, NULL, CLSCTX_LOCAL_SERVER | CLSCTX_ACTIVATE_32_BIT_SERVER, riid, ppv);
+        return CoCreateInstance(&clsid, NULL, CLSCTX_INPROC_SERVER, riid, ppv);
+    }
+    return MK_E_SYNTAX;
+}
+
 HRESULT WINAPI CoGetObject(LPCWSTR pszName, BIND_OPTS *pBindOptions,
     REFIID riid, void **ppv)
 {
@@ -733,6 +795,9 @@ HRESULT WINAPI CoGetObject(LPCWSTR pszName, BIND_OPTS *pBindOptions,
     HRESULT hr;
 
     *ppv = NULL;
+
+    if (pszName && (hr = get_elevated_object(pszName, pBindOptions, riid, ppv)) != MK_E_SYNTAX)
+        return hr;
 
     hr = CreateBindCtx(0, &pbc);
     if (SUCCEEDED(hr))
