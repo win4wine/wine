@@ -62,6 +62,7 @@ MAKE_FUNCPTR(XcursorLibraryLoadCursor);
 #include "x11drv.h"
 #include "winreg.h"
 #include "wine/server.h"
+#include "wine/win4wine.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(cursor);
@@ -1657,6 +1658,35 @@ BOOL X11DRV_EnterNotify( HWND hwnd, XEvent *xev )
         TRACE( "pos %d,%d old serial %lu, ignoring\n", event->x, event->y, event->serial );
         return FALSE;
     }
+
+    pt = map_event_coords( hwnd, event->window, event->root, root, pt );
+    send_mouse_input( hwnd, pt, MOUSEEVENTF_ABSOLUTE, 0, time, NULL );
+    return TRUE;
+}
+
+/***********************************************************************
+ *           X11DRV_LeaveNotify
+ *
+ * win4wine: in an external shell session the pointer can leave a Wine
+ * window for a Linux window, which sends Wine no motion. Windows sends the
+ * mouse move to the window the cursor is over now, so the window left gets
+ * WM_MOUSELEAVE and its tooltips close; without the move Wine kept the
+ * cursor on the window left, and a toolbar's tooltip stayed open (and even
+ * opened later) over the Linux window. */
+BOOL X11DRV_LeaveNotify( HWND hwnd, XEvent *xev )
+{
+    XCrossingEvent *event = &xev->xcrossing;
+    POINT pt = { event->x, event->y }, root = { event->x_root, event->y_root };
+    UINT time = EVENT_x11_time_to_win32_time( event->time );
+
+    if (win4wine_shell() == WIN4WINE_SHELL_NONE) return FALSE;
+
+    TRACE( "hwnd %p/%lx pos %d,%d mode %d detail %d\n", hwnd, event->window,
+           event->x, event->y, event->mode, event->detail );
+
+    if (event->mode != NotifyNormal || event->detail == NotifyInferior) return FALSE;
+    if (hwnd == NtUserGetAncestor( get_capture_window(), GA_ROOT )) return FALSE;
+    if (is_old_motion_event( event->serial )) return FALSE;
 
     pt = map_event_coords( hwnd, event->window, event->root, root, pt );
     send_mouse_input( hwnd, pt, MOUSEEVENTF_ABSOLUTE, 0, time, NULL );
