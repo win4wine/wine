@@ -3536,6 +3536,9 @@ void X11DRV_ReleaseDC( HWND hwnd, HDC hdc )
     escape.dc_rect = NtUserGetVirtualScreenRect( MDT_DEFAULT );
     OffsetRect( &escape.dc_rect, -2 * escape.dc_rect.left, -2 * escape.dc_rect.top );
     NtGdiExtEscape( hdc, NULL, 0, X11DRV_ESCAPE, sizeof(escape), (LPSTR)&escape, 0, NULL );
+    /* win4wine: see release_dc (win32u) */
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7 || win4wine_shell() == WIN4WINE_SHELL_WIN2K)
+        XFlush( gdi_display );
 }
 
 

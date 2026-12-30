@@ -1415,7 +1415,7 @@ static INT release_dc( HWND hwnd, HDC hdc, BOOL end_paint )
 {
     struct list drawables = LIST_INIT( drawables );
     struct dce *dce;
-    BOOL ret = FALSE;
+    BOOL ret = FALSE, foreign = FALSE;
 
     TRACE( "%p %p\n", hwnd, hdc );
 
@@ -1430,10 +1430,24 @@ static INT release_dc( HWND hwnd, HDC hdc, BOOL end_paint )
             dce->count = 0;
             set_dc_pixel_format_internal( hdc, 0, &drawables );
             set_dce_flags( dce->hdc, DCHF_DISABLEDC );
+            foreign = (win4wine_shell() == WIN4WINE_SHELL_WIN7 ||
+                       win4wine_shell() == WIN4WINE_SHELL_WIN2K) && dce->hwnd == hwnd;
         }
         ret = TRUE;
     }
     user_unlock();
+
+    /* win4wine: a child of another process's window, as a screen saver's
+     * preview, paints straight on that window's X window: no window surface
+     * flushes it, so the driver must (X11DRV_ReleaseDC) */
+    if (foreign)
+    {
+        DWORD process;
+        HWND top = NtUserGetAncestor( hwnd, GA_ROOT );
+
+        if (top && top != hwnd && get_window_thread( top, &process ) && process != GetCurrentProcessId())
+            user_driver->pReleaseDC( hwnd, hdc );
+    }
 
     release_opengl_drawables( &drawables );
     return ret;

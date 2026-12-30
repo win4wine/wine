@@ -2231,6 +2231,38 @@ static NTSTATUS get_window_region( HWND hwnd, BOOL surface, HRGN *region, RECT *
     return status;
 }
 
+/* win4wine: a child of another process's window draws on its toplevel's X
+ * window itself (X11DRV_GetDC), so the toplevel's own surface must leave its
+ * place alone, as it does for children with a pixel format; otherwise each
+ * flush of the toplevel paints over it. In Windows 7's Screen Saver Settings
+ * the Blank saver's preview, which paints once, was covered by the desktop
+ * picture that the dialog draws into the preview window (GetDC). */
+static void subtract_other_process_children( HWND parent, HRGN region, const RECT *origin, UINT dpi )
+{
+    struct window_rects rects;
+    DWORD process;
+    HWND *list;
+    HRGN rgn;
+    int i;
+
+    if (!(list = list_window_children( parent ))) return;
+    for (i = 0; list[i]; i++)
+    {
+        if (!(get_window_long( list[i], GWL_STYLE ) & WS_VISIBLE)) continue;
+        if (!get_window_thread( list[i], &process ) || process == GetCurrentProcessId())
+        {
+            subtract_other_process_children( list[i], region, origin, dpi );
+            continue;
+        }
+        if (!get_window_rects( list[i], COORDS_SCREEN, &rects, dpi )) continue;
+        OffsetRect( &rects.visible, -origin->left, -origin->top );
+        rgn = NtGdiCreateRectRgn( rects.visible.left, rects.visible.top, rects.visible.right, rects.visible.bottom );
+        NtGdiCombineRgn( region, region, rgn, RGN_DIFF );
+        NtGdiDeleteObjectApp( rgn );
+    }
+    free( list );
+}
+
 /* win4wine: a layered window whose constant alpha is 0 (SetLayeredWindowAttributes
  * with LWA_ALPHA) shows nothing on Windows, and mouse input goes through it. winex11
  * gives that alpha to the window manager as _NET_WM_WINDOW_OPACITY, which the
@@ -2281,6 +2313,28 @@ static void update_surface_region( HWND hwnd )
     window_surface_set_shape( win->surface, shape );
 
     if (get_window_region( hwnd, TRUE, &region, &visible )) goto done;
+    if (win->flags & WIN_OTHER_PROCESS_CHILD)
+    {
+        UINT dpi = get_dpi_for_window( hwnd );
+        struct window_rects rects;
+
+        if (get_window_rects( hwnd, COORDS_SCREEN, &rects, dpi ))
+        {
+            HRGN all = NtGdiCreateRectRgn( 0, 0, rects.visible.right - rects.visible.left,
+                                           rects.visible.bottom - rects.visible.top );
+            if (region)
+            {
+                NtGdiOffsetRgn( region, -visible.left, -visible.top );
+                NtGdiCombineRgn( all, all, region, RGN_AND );
+                NtGdiDeleteObjectApp( region );
+            }
+            subtract_other_process_children( hwnd, all, &rects.visible, dpi );
+            if (shape) NtGdiCombineRgn( all, all, shape, RGN_AND );
+            window_surface_set_clip( win->surface, all );
+            NtGdiDeleteObjectApp( all );
+            goto done;
+        }
+    }
     if (!region) window_surface_set_clip( win->surface, shape );
     else
     {
@@ -2293,6 +2347,17 @@ static void update_surface_region( HWND hwnd )
 done:
     if (shape) NtGdiDeleteObjectApp( shape );
     release_win_ptr( win );
+}
+
+/* WM_WINE_SURFACEREGION (win4wine), in the toplevel's thread */
+void update_window_surface_region( HWND hwnd )
+{
+    WND *win = get_win_ptr( hwnd );
+
+    if (!win || win == WND_DESKTOP || win == WND_OTHER_PROCESS) return;
+    win->flags |= WIN_OTHER_PROCESS_CHILD;
+    release_win_ptr( win );
+    update_surface_region( hwnd );
 }
 
 
@@ -2686,6 +2751,16 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
     }
 
     release_win_ptr( win );
+
+    /* win4wine: a child of this process in another process's window; the
+     * USER lock is released now, as sending needs */
+    if (ret && is_child && surface_win &&
+        (win4wine_shell() == WIN4WINE_SHELL_WIN7 || win4wine_shell() == WIN4WINE_SHELL_WIN2K))
+    {
+        DWORD process;
+        if (get_window_thread( surface_win, &process ) && process != GetCurrentProcessId())
+            send_notify_message( surface_win, WM_WINE_SURFACEREGION, 0, 0, FALSE );
+    }
 
     if (ret)
     {
