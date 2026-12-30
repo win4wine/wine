@@ -1965,7 +1965,7 @@ CONFIGRET WINAPI CM_Get_Device_ID_ExW( DEVINST node, WCHAR *buffer, ULONG len, U
     if (machine) FIXME( "machine %p not implemented!\n", machine );
     if (flags) FIXME( "flags %#lx not implemented!\n", flags );
 
-    if (!buffer) return CR_INVALID_POINTER;
+    if (!buffer || !len) return CR_INVALID_POINTER;
     if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
 
     path_len = swprintf( path, ARRAY_SIZE(path), L"%s", dev.enumerator );
