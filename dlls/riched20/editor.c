@@ -739,15 +739,22 @@ void ME_RTFParAttrHook(RTF_Info *info)
       info->fmt.dyLineSpacing = info->rtfParam;
       info->fmt.bLineSpacingRule = 3;
     }
+    else if (info->rtfParam)
+    {
+      info->fmt.dyLineSpacing = -info->rtfParam;
+      info->fmt.bLineSpacingRule = 4;
+    }
     else
     {
-      info->fmt.dyLineSpacing = info->rtfParam;
-      info->fmt.bLineSpacingRule = 4;
+      info->fmt.dyLineSpacing = 0;
+      info->fmt.bLineSpacingRule = 0;
     }
     break;
   case rtfSpaceMultiply:
+    /* \\sl is in 240ths of a line then, and dyLineSpacing in 20ths */
+    if (!info->rtfParam || !info->fmt.bLineSpacingRule) break;
     info->fmt.dwMask |= PFM_LINESPACING;
-    info->fmt.dyLineSpacing = info->rtfParam * 20;
+    info->fmt.dyLineSpacing /= 12;
     info->fmt.bLineSpacingRule = 5;
     break;
   case rtfParBullet:

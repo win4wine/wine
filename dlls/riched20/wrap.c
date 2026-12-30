@@ -282,6 +282,40 @@ static void layout_row( ME_Run *start, ME_Run *last )
     if (vis_to_log != buf) free( vis_to_log );
 }
 
+/* The line spacing of the paragraph, on the height of a row. As native
+ * riched20 does, "at least" and "exactly" change the row above its text, and
+ * a multiple changes it below. */
+static void apply_line_spacing( ME_WrapContext *wc, int *ascent, int *descent )
+{
+    const PARAFORMAT2 *fmt = &wc->para->fmt;
+    int height = *ascent + *descent, spacing;
+
+    if (!(fmt->dwMask & PFM_LINESPACING) || !height) return;
+
+    switch (fmt->bLineSpacingRule)
+    {
+    case 0:
+        break;
+    case 1:
+        *descent += height / 2;
+        break;
+    case 2:
+        *descent += height;
+        break;
+    case 3:
+    case 4:
+        spacing = (ME_twips2pointsY( wc->context, 2 * fmt->dyLineSpacing ) + 1) / 2;  /* rounded */
+        if (spacing > height || (fmt->bLineSpacingRule == 4 && spacing > 0))
+            *ascent += spacing - height;
+        break;
+    case 5:
+        if (fmt->dyLineSpacing > 0) *descent += height * fmt->dyLineSpacing / 20 - height;
+        break;
+    default:
+        FIXME( "Unsupported spacing rule value %d\n", fmt->bLineSpacingRule );
+    }
+}
+
 static void ME_InsertRowStart( ME_WrapContext *wc, ME_Run *last )
 {
     ME_Run *run;
@@ -328,6 +362,7 @@ static void ME_InsertRowStart( ME_WrapContext *wc, ME_Run *last )
         if (run == wc->pRowStart) break;
     }
 
+    apply_line_spacing( wc, &ascent, &descent );
     wc->para->nWidth = max( wc->para->nWidth, width );
     row = row_create( ascent + descent, ascent, width );
     if (wc->context->editor->bEmulateVersion10 && /* v1.0 - 3.0 */
@@ -667,29 +702,6 @@ static ME_Run *ME_WrapHandleRun( ME_WrapContext *wc, ME_Run *run )
   return run_next( run );
 }
 
-static int ME_GetParaLineSpace(ME_Context* c, ME_Paragraph* para)
-{
-  int   sp = 0, ls = 0;
-  if (!(para->fmt.dwMask & PFM_LINESPACING)) return 0;
-
-  /* FIXME: how to compute simply the line space in ls ??? */
-  /* FIXME: does line spacing include the line itself ??? */
-  switch (para->fmt.bLineSpacingRule)
-  {
-  case 0:       sp = ls; break;
-  case 1:       sp = (3 * ls) / 2; break;
-  case 2:       sp = 2 * ls; break;
-  case 3:       sp = ME_twips2pointsY(c, para->fmt.dyLineSpacing); if (sp < ls) sp = ls; break;
-  case 4:       sp = ME_twips2pointsY(c, para->fmt.dyLineSpacing); break;
-  case 5:       sp = para->fmt.dyLineSpacing / 20; break;
-  default: FIXME("Unsupported spacing rule value %d\n", para->fmt.bLineSpacingRule);
-  }
-  if (c->editor->nZoomNumerator == 0)
-    return sp;
-  else
-    return sp * c->editor->nZoomNumerator / c->editor->nZoomDenominator;
-}
-
 static void ME_PrepareParagraphForWrapping( ME_TextEditor *editor, ME_Context *c, ME_Paragraph *para )
 {
     ME_DisplayItem *p;
@@ -836,7 +848,6 @@ static void ME_WrapTextParagraph( ME_TextEditor *editor, ME_Context *c, ME_Parag
   ME_Run *run;
   ME_WrapContext wc;
   int border = 0;
-  int linespace = 0;
 
   if (!(para->nFlags & MEPF_REWRAP)) return;
 
@@ -907,14 +918,11 @@ static void ME_WrapTextParagraph( ME_TextEditor *editor, ME_Context *c, ME_Parag
     if (para->fmt.wBorders & 4) wc.pt.y += border;
   }
 
-  linespace = ME_GetParaLineSpace( c, para );
-
   ME_BeginRow( &wc );
   run = para_first_run( para );
   while (run)
   {
     run = ME_WrapHandleRun( &wc, run );
-    if (wc.nRow && run == wc.pRowStart) wc.pt.y += linespace;
   }
   ME_WrapEndParagraph( &wc );
   if (!(para->fmt.dwMask & PFM_TABLE && para->fmt.wEffects & PFE_TABLE) &&
