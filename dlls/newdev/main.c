@@ -165,3 +165,50 @@ BOOL WINAPI DiInstallDriverW(HWND parent, const WCHAR *inf_path, DWORD flags, BO
     FIXME("parent %p, inf_path %s, flags %#lx, reboot %p, stub!\n", parent, debugstr_w(inf_path), flags, reboot);
     return TRUE;
 }
+
+/***********************************************************************
+ *      DiShowUpdateDevice (NEWDEV.@)
+ *
+ * Wine has no driver to update a device with: as if the wizard were cancelled
+ * (Windows 7's device manager offers it on its driver page).
+ */
+BOOL WINAPI DiShowUpdateDevice(HWND parent, HDEVINFO devinfo, SP_DEVINFO_DATA *device, DWORD flags, BOOL *reboot)
+{
+    FIXME("%p %p %p %#lx %p: stub\n", parent, devinfo, device, flags, reboot);
+    if (reboot) *reboot = FALSE;
+    SetLastError(ERROR_CANCELLED);
+    return FALSE;
+}
+
+/***********************************************************************
+ *      InstallDevInstEx (NEWDEV.@)
+ *
+ * ReactOS's device manager updates a device's driver with this: as
+ * DiShowUpdateDevice, as if its wizard were cancelled.
+ */
+BOOL WINAPI InstallDevInstEx(HWND parent, const WCHAR *instance_id, BOOL update, DWORD *reboot, DWORD unknown)
+{
+    FIXME("%p %s %d %p %#lx: stub\n", parent, debugstr_w(instance_id), update, reboot, unknown);
+    if (reboot) *reboot = 0;
+    SetLastError(ERROR_CANCELLED);
+    return FALSE;
+}
+
+/***********************************************************************
+ *      InstallDevInst (NEWDEV.@)
+ */
+BOOL WINAPI InstallDevInst(HWND parent, const WCHAR *instance_id, BOOL update, DWORD *reboot)
+{
+    return InstallDevInstEx(parent, instance_id, update, reboot, 0);
+}
+
+/***********************************************************************
+ *      DiRollbackDriver (NEWDEV.@)
+ */
+BOOL WINAPI DiRollbackDriver(HDEVINFO devinfo, SP_DEVINFO_DATA *device, HWND parent, DWORD flags, BOOL *reboot)
+{
+    FIXME("%p %p %p %#lx %p: stub\n", devinfo, device, parent, flags, reboot);
+    if (reboot) *reboot = FALSE;
+    SetLastError(ERROR_CANCELLED);
+    return FALSE;
+}

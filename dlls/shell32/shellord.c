@@ -1259,6 +1259,27 @@ BOOL WINAPI FileIconInit(BOOL bFullInit)
  *     Success: TRUE
  *     Failure: FALSE
  */
+/*************************************************************************
+ * SHTestTokenMembership	[SHELL32.245]
+ *
+ * Whether TOKEN (the thread's or process's for NULL) is a member of the
+ * built-in group RID, as CheckTokenMembership answers (Windows 7's device
+ * manager asks it for the users).
+ */
+BOOL WINAPI SHTestTokenMembership(HANDLE token, ULONG rid)
+{
+    SID_IDENTIFIER_AUTHORITY authority = {SECURITY_NT_AUTHORITY};
+    BOOL member = FALSE;
+    PSID sid;
+
+    TRACE("%p %lu\n", token, rid);
+    if (!AllocateAndInitializeSid(&authority, 2, SECURITY_BUILTIN_DOMAIN_RID, rid, 0, 0, 0, 0, 0, 0, &sid))
+        return FALSE;
+    if (!CheckTokenMembership(token, sid, &member)) member = FALSE;
+    FreeSid(sid);
+    return member;
+}
+
 BOOL WINAPI IsUserAnAdmin(VOID)
 {
     SID_IDENTIFIER_AUTHORITY Authority = {SECURITY_NT_AUTHORITY};

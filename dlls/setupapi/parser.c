@@ -900,8 +900,22 @@ static DWORD parse_buffer( struct inf_file *file, const WCHAR *buffer, const WCH
         return parser.error;
     }
 
-    /* find the [strings] section */
-    file->strings_section = find_section( file, L"Strings" );
+    /* find the [strings] section: as Windows 7 does (measured), the one of
+     * the user's UI language, [Strings.LLLL], else of its primary language,
+     * [Strings.00PP], else [Strings]; only that one is used */
+    {
+        WCHAR name[16];
+        LANGID lang = GetUserDefaultUILanguage();
+
+        swprintf( name, ARRAY_SIZE(name), L"Strings.%04x", lang );
+        file->strings_section = find_section( file, name );
+        if (file->strings_section == -1)
+        {
+            swprintf( name, ARRAY_SIZE(name), L"Strings.%04x", PRIMARYLANGID(lang) );
+            file->strings_section = find_section( file, name );
+        }
+        if (file->strings_section == -1) file->strings_section = find_section( file, L"Strings" );
+    }
 
     if (file->strings_section == -1 && parser.broken_line)
     {

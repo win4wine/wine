@@ -1587,6 +1587,7 @@ static BOOL load_module_string( const WCHAR *spec, WCHAR *text, DWORD size )
  */
 BOOL WINAPI pSetupLoadIndirectString( const WCHAR *source, WCHAR *buffer, DWORD size, DWORD *required )
 {
+    const WCHAR *comma;
     WCHAR text[1024];
     DWORD len;
     BOOL ok;
@@ -1599,7 +1600,8 @@ BOOL WINAPI pSetupLoadIndirectString( const WCHAR *source, WCHAR *buffer, DWORD 
         return FALSE;
     }
     text[0] = 0;
-    if (wcschr( source, '%' )) ok = load_inf_string( source + 1, text, ARRAY_SIZE(text) );
+    /* "@file.inf,%key%..." (a module's path may have %SystemRoot% too) */
+    if ((comma = wcschr( source, ',' )) && comma[1] == '%') ok = load_inf_string( source + 1, text, ARRAY_SIZE(text) );
     else ok = load_module_string( source + 1, text, ARRAY_SIZE(text) );
     if (!ok)
     {

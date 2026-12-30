@@ -10,6 +10,7 @@ SOURCES = \
 	dirid.c \
 	diskspace.c \
 	fakedll.c \
+	inputdevs.c \
 	install.c \
 	misc.c \
 	netadapters.c \

@@ -746,6 +746,20 @@ static const DEVPROPKEY *const root_device_keys[] =
     &DEVPKEY_Device_ContainerId,
 };
 
+/* Whether a device is one of the Linux system's mice and keyboards that
+ * setupapi's inputdevs.c writes: Wine can't disable or stop them, so the
+ * device manager doesn't offer it. */
+static BOOL is_input_device( const struct device *dev )
+{
+    HKEY hkey;
+    BOOL ret;
+
+    if (open_device_key( HKEY_LOCAL_MACHINE, dev, KEY_QUERY_VALUE, TRUE, &hkey )) return FALSE;
+    ret = !RegQueryValueExW( hkey, L"Win4WineInput", NULL, NULL, NULL, NULL );
+    RegCloseKey( hkey );
+    return ret;
+}
+
 static BOOL is_root_device( const struct device *dev )
 {
     return !wcsicmp( dev->enumerator, L"HTREE" ) && !wcsicmp( dev->device, L"ROOT" ) && !wcscmp( dev->instance, L"0" );
@@ -2214,7 +2228,8 @@ CONFIGRET WINAPI CM_Get_DevNode_Status_Ex( ULONG *status, ULONG *problem, DEVINS
     *status = *problem = 0;
     if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
     *status = DN_DRIVER_LOADED | DN_STARTED | DN_NT_ENUMERATOR | DN_NT_DRIVER;
-    *status |= is_root_device( &dev ) ? DN_ROOT_ENUMERATED : DN_DISABLEABLE;
+    if (is_root_device( &dev )) *status |= DN_ROOT_ENUMERATED;
+    else if (!is_input_device( &dev )) *status |= DN_DISABLEABLE;
     return CR_SUCCESS;
 }
 
@@ -2224,6 +2239,163 @@ CONFIGRET WINAPI CM_Get_DevNode_Status_Ex( ULONG *status, ULONG *problem, DEVINS
 CONFIGRET WINAPI CM_Get_DevNode_Status( ULONG *status, ULONG *problem, DEVINST node, ULONG flags )
 {
     return CM_Get_DevNode_Status_Ex( status, problem, node, flags, NULL );
+}
+
+/***********************************************************************
+ *             CM_Get_First_Log_Conf_Ex  (cfgmgr32.@)
+ *
+ * Wine doesn't know which resources a device was given, so every device is
+ * one without them (on Windows 7 a HID mouse is one too, CR_NO_MORE_LOG_CONF).
+ */
+CONFIGRET WINAPI CM_Get_First_Log_Conf_Ex(LOG_CONF *conf, DEVINST devnode, ULONG flags, HMACHINE machine)
+{
+    struct device dev;
+
+    TRACE("%p %#lx %#lx %p\n", conf, devnode, flags, machine);
+
+    if (conf) *conf = 0;
+    if (flags > OVERRIDE_LOG_CONF) return CR_INVALID_FLAG;
+    if (devnode_get_device( devnode, &dev )) return CR_INVALID_DEVNODE;
+    return CR_NO_MORE_LOG_CONF;
+}
+
+/***********************************************************************
+ *             CM_Get_First_Log_Conf  (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Get_First_Log_Conf(LOG_CONF *conf, DEVINST devnode, ULONG flags)
+{
+    return CM_Get_First_Log_Conf_Ex(conf, devnode, flags, NULL);
+}
+
+/***********************************************************************
+ *             CM_Free_Log_Conf_Handle  (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Free_Log_Conf_Handle(LOG_CONF conf)
+{
+    TRACE("%#Ix\n", conf);
+    return conf ? CR_SUCCESS : CR_INVALID_LOG_CONF;
+}
+
+/***********************************************************************
+ *             CM_Free_Res_Des_Handle  (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Free_Res_Des_Handle(RES_DES res_des)
+{
+    TRACE("%#Ix\n", res_des);
+    return res_des ? CR_SUCCESS : CR_INVALID_RES_DES;
+}
+
+/***********************************************************************
+ *             CM_Get_Next_Res_Des_Ex  (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Get_Next_Res_Des_Ex(RES_DES *next, RES_DES current, RESOURCEID id, RESOURCEID *next_id,
+                                        ULONG flags, HMACHINE machine)
+{
+    TRACE("%p %#Ix %lu %p %#lx %p\n", next, current, id, next_id, flags, machine);
+
+    if (!next) return CR_INVALID_POINTER;
+    *next = 0;
+    return CR_NO_MORE_RES_DES;
+}
+
+/***********************************************************************
+ *             CM_Get_Next_Res_Des  (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Get_Next_Res_Des(RES_DES *next, RES_DES current, RESOURCEID id, RESOURCEID *next_id,
+                                     ULONG flags)
+{
+    return CM_Get_Next_Res_Des_Ex(next, current, id, next_id, flags, NULL);
+}
+
+/***********************************************************************
+ *             CM_Get_Res_Des_Data_Ex  (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Get_Res_Des_Data_Ex(RES_DES res_des, void *buffer, ULONG len, ULONG flags, HMACHINE machine)
+{
+    TRACE("%#Ix %p %lu %#lx %p\n", res_des, buffer, len, flags, machine);
+    return CR_INVALID_RES_DES;
+}
+
+/***********************************************************************
+ *             CM_Get_Res_Des_Data  (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Get_Res_Des_Data(RES_DES res_des, void *buffer, ULONG len, ULONG flags)
+{
+    return CM_Get_Res_Des_Data_Ex(res_des, buffer, len, flags, NULL);
+}
+
+/***********************************************************************
+ *             CM_Get_Res_Des_Data_Size_Ex  (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Get_Res_Des_Data_Size_Ex(ULONG *size, RES_DES res_des, ULONG flags, HMACHINE machine)
+{
+    TRACE("%p %#Ix %#lx %p\n", size, res_des, flags, machine);
+
+    if (size) *size = 0;
+    return CR_INVALID_RES_DES;
+}
+
+/***********************************************************************
+ *             CM_Get_Res_Des_Data_Size  (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Get_Res_Des_Data_Size(ULONG *size, RES_DES res_des, ULONG flags)
+{
+    return CM_Get_Res_Des_Data_Size_Ex(size, res_des, flags, NULL);
+}
+
+/***********************************************************************
+ *             CM_Get_HW_Prof_Flags_ExW  (cfgmgr32.@)
+ *
+ * No device is disabled in a hardware profile.
+ */
+CONFIGRET WINAPI CM_Get_HW_Prof_Flags_ExW(DEVINSTID_W id, ULONG profile, ULONG *value, ULONG flags,
+                                          HMACHINE machine)
+{
+    TRACE("%s %lu %p %#lx %p\n", debugstr_w(id), profile, value, flags, machine);
+
+    if (!value) return CR_INVALID_POINTER;
+    *value = 0;
+    if (machine) return CR_MACHINE_UNAVAILABLE;
+    return CR_SUCCESS;
+}
+
+/***********************************************************************
+ *             CM_Get_HW_Prof_FlagsW  (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Get_HW_Prof_FlagsW(DEVINSTID_W id, ULONG profile, ULONG *value, ULONG flags)
+{
+    return CM_Get_HW_Prof_Flags_ExW(id, profile, value, flags, NULL);
+}
+
+/***********************************************************************
+ *             CM_Get_Hardware_Profile_Info_ExW  (cfgmgr32.@)
+ *
+ * The one hardware profile, 1, as Windows 7 has it ("Undocked Profile").
+ */
+CONFIGRET WINAPI CM_Get_Hardware_Profile_Info_ExW(ULONG index, HWPROFILEINFO_W *info, ULONG flags, HMACHINE machine)
+{
+    DWORD size;
+
+    TRACE("%lu %p %#lx %p\n", index, info, flags, machine);
+
+    if (!info) return CR_INVALID_POINTER;
+    if (machine) return CR_MACHINE_UNAVAILABLE;
+    memset(info, 0, sizeof(*info));
+    if (index) return CR_NO_MORE_HW_PROFILES;
+    info->HWPI_ulHWProfile = 1;
+    size = sizeof(info->HWPI_szFriendlyName);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\IDConfigDB\\Hardware Profiles\\0001",
+                     L"FriendlyName", RRF_RT_REG_SZ, NULL, info->HWPI_szFriendlyName, &size))
+        wcscpy(info->HWPI_szFriendlyName, L"Undocked Profile");
+    return CR_SUCCESS;
+}
+
+/***********************************************************************
+ *             CM_Get_Hardware_Profile_InfoW  (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Get_Hardware_Profile_InfoW(ULONG index, HWPROFILEINFO_W *info, ULONG flags)
+{
+    return CM_Get_Hardware_Profile_Info_ExW(index, info, flags, NULL);
 }
 
 /***********************************************************************

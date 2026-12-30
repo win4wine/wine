@@ -44,6 +44,8 @@ BOOL WINAPI UpdateDriverForPlugAndPlayDevicesW(HWND parent, const WCHAR *hardwar
         | DIIRFLAG_HOTPATCH | DIIRFLAG_NOBACKUP | DIIRFLAG_PRE_CONFIGURE_INF | DIIRFLAG_INSTALL_AS_SET)
 
 BOOL WINAPI DiInstallDriverA(HWND parent, const char *inf_path, DWORD flags, BOOL *reboot);
+BOOL WINAPI DiRollbackDriver(HDEVINFO devinfo, SP_DEVINFO_DATA *device, HWND parent, DWORD flags, BOOL *reboot);
+BOOL WINAPI DiShowUpdateDevice(HWND parent, HDEVINFO devinfo, SP_DEVINFO_DATA *device, DWORD flags, BOOL *reboot);
 BOOL WINAPI DiInstallDriverW(HWND parent, const WCHAR *inf_path, DWORD flags, BOOL *reboot);
 #define DiInstallDriver WINELIB_NAME_AW(DiInstallDriver)
 

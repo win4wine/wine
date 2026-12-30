@@ -89,6 +89,8 @@ struct DeviceInfoSet
     GUID ClassGuid;
     HWND hwndParent;
     struct list devices;
+    SP_CLASSINSTALL_HEADER *class_params;
+    DWORD class_params_size;
 };
 
 struct device
@@ -106,6 +108,8 @@ struct device
     struct driver        *drivers;
     unsigned int          driver_count;
     struct driver        *selected_driver;
+    SP_CLASSINSTALL_HEADER *class_params;
+    DWORD                 class_params_size;
 };
 
 struct device_iface
@@ -762,6 +766,7 @@ static void delete_device(struct device *device)
     RegCloseKey(device->key);
     free(device->instanceId);
     free(device->drivers);
+    free(device->class_params);
 
     LIST_FOR_EACH_ENTRY_SAFE(iface, next, &device->interfaces,
             struct device_iface, entry)
@@ -1206,7 +1211,7 @@ SetupDiCreateDeviceInfoListExW(const GUID *ClassGuid,
         return INVALID_HANDLE_VALUE;
     }
 
-    list = malloc(size);
+    list = calloc(1, size);
     if (!list)
     {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -1842,6 +1847,30 @@ BOOL WINAPI SetupDiGetClassDescriptionExW(const GUID *class, WCHAR *buffer, DWOR
     TRACE("class %s, buffer %p, buffer_len %#lx, required_len %p, machine_name %s, reserved %p.\n",
             debugstr_guid(class), buffer, buffer_len, required_len, debugstr_w(machine_name), reserved);
 
+    /* Windows 7 names a class by its ClassDesc, an indirect string in the
+     * user's language, before its default value (measured: "@SysClass.Dll,-3004",
+     * "Mice and other pointing devices"; the device manager shows the former) */
+    {
+        WCHAR path[128] = L"System\\CurrentControlSet\\Control\\Class\\";
+        WCHAR spec[MAX_PATH + 16], text[256];
+        DWORD size = sizeof(spec) - sizeof(WCHAR), len;
+
+        memset(spec, 0, sizeof(spec));
+        if (class) SETUPDI_GuidToString(class, path + wcslen(path));
+        if (class && !RegGetValueW(HKEY_LOCAL_MACHINE, path, L"ClassDesc", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                                   NULL, spec, &size) &&
+            pSetupLoadIndirectString(spec, text, ARRAY_SIZE(text), &len))
+        {
+            if (required_len) *required_len = len;
+            if (!buffer || buffer_len < len)
+            {
+                SetLastError(ERROR_INSUFFICIENT_BUFFER);
+                return FALSE;
+            }
+            memcpy(buffer, text, len * sizeof(WCHAR));
+            return TRUE;
+        }
+    }
     size = buffer_len * sizeof(WCHAR);
     ret = CM_Get_Class_PropertyW(class, &DEVPKEY_DeviceClass_Name, &type, (BYTE *)buffer, &size, 0);
     if ((!ret || ret == CR_BUFFER_SMALL) && required_len)
@@ -2170,6 +2199,7 @@ HDEVINFO WINAPI SetupDiGetClassDevsExW(const GUID *class, PCWSTR enumstr, HWND p
         else
         {
             win4wine_net_adapters(class);
+            win4wine_input_devices(class);
             SETUPDI_EnumerateDevices(set, class, enumstr, flags);
         }
     }
@@ -2505,6 +2535,7 @@ BOOL WINAPI SetupDiDestroyDeviceInfoList(HDEVINFO devinfo)
     {
         delete_device(device);
     }
+    free(set->class_params);
     free(set);
 
     SetLastError(ERROR_SUCCESS);
@@ -3699,31 +3730,58 @@ HKEY WINAPI SetupDiOpenDeviceInterfaceRegKey(HDEVINFO devinfo, PSP_DEVICE_INTERF
 }
 
 /***********************************************************************
- *		SetupDiSetClassInstallParamsA (SETUPAPI.@)
+ *		SetupDiSetClassInstallParamsW (SETUPAPI.@)
+ *
+ * The parameters of the next class installer function, for the device or the
+ * set; NULL clears them.
  */
-BOOL WINAPI SetupDiSetClassInstallParamsA(
-       HDEVINFO  DeviceInfoSet,
-       PSP_DEVINFO_DATA DeviceInfoData,
-       PSP_CLASSINSTALL_HEADER ClassInstallParams,
-       DWORD ClassInstallParamsSize)
+BOOL WINAPI SetupDiSetClassInstallParamsW(HDEVINFO devinfo, SP_DEVINFO_DATA *device_data,
+        SP_CLASSINSTALL_HEADER *params, DWORD size)
 {
-    FIXME("%p %p %x %lu\n",DeviceInfoSet, DeviceInfoData,
-          ClassInstallParams->InstallFunction, ClassInstallParamsSize);
-    return FALSE;
+    SP_CLASSINSTALL_HEADER **stored, *copy = NULL;
+    struct DeviceInfoSet *set;
+    struct device *device = NULL;
+    DWORD *stored_size;
+
+    TRACE("devinfo %p, device_data %p, params %p, size %lu.\n", devinfo, device_data, params, size);
+
+    if (!(set = get_device_set(devinfo))) return FALSE;
+    if (device_data && !(device = get_device(devinfo, device_data))) return FALSE;
+    if (params)
+    {
+        if (size < sizeof(*params) || params->cbSize != sizeof(*params))
+        {
+            SetLastError(ERROR_INVALID_USER_BUFFER);
+            return FALSE;
+        }
+        if (!(copy = malloc(size)))
+        {
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
+        memcpy(copy, params, size);
+    }
+    stored = device ? &device->class_params : &set->class_params;
+    stored_size = device ? &device->class_params_size : &set->class_params_size;
+    free(*stored);
+    *stored = copy;
+    *stored_size = copy ? size : 0;
+    if (device)
+    {
+        if (copy) device->params.Flags |= DI_CLASSINSTALLPARAMS;
+        else device->params.Flags &= ~DI_CLASSINSTALLPARAMS;
+    }
+    return TRUE;
 }
 
 /***********************************************************************
- *		SetupDiSetClassInstallParamsW (SETUPAPI.@)
+ *		SetupDiSetClassInstallParamsA (SETUPAPI.@)
  */
-BOOL WINAPI SetupDiSetClassInstallParamsW(
-       HDEVINFO  DeviceInfoSet,
-       PSP_DEVINFO_DATA DeviceInfoData,
-       PSP_CLASSINSTALL_HEADER ClassInstallParams,
-       DWORD ClassInstallParamsSize)
+BOOL WINAPI SetupDiSetClassInstallParamsA(HDEVINFO devinfo, SP_DEVINFO_DATA *device_data,
+        SP_CLASSINSTALL_HEADER *params, DWORD size)
 {
-    FIXME("%p %p %x %lu\n",DeviceInfoSet, DeviceInfoData,
-          ClassInstallParams->InstallFunction, ClassInstallParamsSize);
-    return FALSE;
+    FIXME("%p %p %p %lu: only the parameters without strings are converted\n", devinfo, device_data, params, size);
+    return SetupDiSetClassInstallParamsW(devinfo, device_data, params, size);
 }
 
 static BOOL call_coinstallers(WCHAR *list, DI_FUNCTION function, HDEVINFO devinfo, SP_DEVINFO_DATA *device_data)
@@ -4183,6 +4241,69 @@ BOOL WINAPI SetupDiGetINFClassA(PCSTR inf, LPGUID class_guid, PSTR class_name,
     return retval;
 }
 
+/* The driver properties Windows 7 gives from a device's driver key. */
+static const struct
+{
+    const DEVPROPKEY *key;
+    const WCHAR *value;
+    DEVPROPTYPE type;
+}
+driver_values[] =
+{
+    { &DEVPKEY_Device_DriverDate, L"DriverDateData", DEVPROP_TYPE_FILETIME },
+    { &DEVPKEY_Device_DriverVersion, L"DriverVersion", DEVPROP_TYPE_STRING },
+    { &DEVPKEY_Device_DriverDesc, L"DriverDesc", DEVPROP_TYPE_STRING },
+    { &DEVPKEY_Device_DriverInfPath, L"InfPath", DEVPROP_TYPE_STRING },
+    { &DEVPKEY_Device_DriverInfSection, L"InfSection", DEVPROP_TYPE_STRING },
+    { &DEVPKEY_Device_DriverInfSectionExt, L"InfSectionExt", DEVPROP_TYPE_STRING },
+    { &DEVPKEY_Device_MatchingDeviceId, L"MatchingDeviceId", DEVPROP_TYPE_STRING },
+    { &DEVPKEY_Device_DriverProvider, L"ProviderName", DEVPROP_TYPE_STRING },
+    { &DEVPKEY_Device_DriverPropPageProvider, L"EnumPropPages32", DEVPROP_TYPE_STRING },
+    { &DEVPKEY_Device_DriverCoInstallers, L"CoInstallers32", DEVPROP_TYPE_STRING_LIST },
+};
+
+static DWORD get_device_property( struct device *device, HDEVINFO devinfo, PSP_DEVINFO_DATA device_data,
+                                  const DEVPROPKEY *prop_key, DEVPROPTYPE *prop_type, BYTE *buf, DWORD buf_size,
+                                  DWORD *req_size, DWORD flags );
+
+/* The device's properties: those it has through its registry values (as
+ * Windows lists them) and then those stored as properties. */
+static DWORD get_device_property_keys( struct device *device, HDEVINFO devinfo, SP_DEVINFO_DATA *device_data,
+                                       DEVPROPKEY *keys, DWORD len, DWORD *required )
+{
+    DEVPROPKEY computed[ARRAY_SIZE(PropertyMap) + ARRAY_SIZE(driver_values) + 3];
+    DWORD i, count = 0, stored = 0, ret;
+
+    for (i = 0; i < ARRAY_SIZE(PropertyMap); i++)
+    {
+        if (!PropertyMap[i].devPropType || !PropertyMap[i].nameW) continue;
+        computed[count].fmtid = DEVPKEY_Device_DeviceDesc.fmtid;
+        computed[count].pid = i + 2;
+        count++;
+    }
+    computed[count++] = DEVPKEY_NAME;
+    computed[count++] = DEVPKEY_Device_InstanceId;
+    computed[count++] = DEVPKEY_Device_ContainerId;
+    for (i = 0; i < ARRAY_SIZE(driver_values); i++) computed[count++] = *driver_values[i].key;
+
+    for (i = 0; i < count; )
+    {
+        DEVPROPTYPE type;
+        DWORD size;
+        BYTE byte;
+
+        if (get_device_property( device, devinfo, device_data, &computed[i], &type, &byte, 0, &size, 0 ) == ERROR_NOT_FOUND)
+            memmove( &computed[i], &computed[i + 1], (--count - i) * sizeof(*computed) );
+        else i++;
+    }
+    if (count <= len) memcpy( keys, computed, count * sizeof(*computed) );
+    ret = get_device_reg_properties( device->key, count < len ? keys + count : NULL, count < len ? len - count : 0,
+                                     &stored );
+    if (required) *required = count + stored;
+    if (ret == ERROR_INSUFFICIENT_BUFFER || (!ret && count + stored > len)) return ERROR_INSUFFICIENT_BUFFER;
+    return ret;
+}
+
 /***********************************************************************
  *              SetupDiGetINFClassW (SETUPAPI.@)
  */
@@ -4320,9 +4441,29 @@ BOOL WINAPI SetupDiGetDevicePropertyKeys( HDEVINFO devinfo, PSP_DEVINFO_DATA dev
     device = get_device( devinfo, device_data );
     if (!device)
         return FALSE;
-    ret = get_device_reg_properties( device->key, prop_keys, prop_keys_len, required_prop_keys );
+    ret = get_device_property_keys( device, devinfo, device_data, prop_keys, prop_keys_len, required_prop_keys );
     SetLastError( ret );
     return !ret;
+}
+
+static DWORD get_driver_value_property( struct device *device, unsigned int index, DEVPROPTYPE *prop_type, BYTE *buf,
+                                        DWORD buf_size, DWORD *req_size )
+{
+    WCHAR driver[64], path[128];
+    DWORD size = sizeof(driver), type;
+    LSTATUS ret;
+
+    if (RegGetValueW( device->key, NULL, L"Driver", RRF_RT_REG_SZ, NULL, driver, &size )) return ERROR_NOT_FOUND;
+    swprintf( path, ARRAY_SIZE(path), L"System\\CurrentControlSet\\Control\\Class\\%s", driver );
+    size = buf_size;
+    ret = RegGetValueW( HKEY_LOCAL_MACHINE, path, driver_values[index].value, RRF_RT_ANY | RRF_NOEXPAND, &type,
+                        buf_size ? buf : NULL, &size );
+    if (ret == ERROR_FILE_NOT_FOUND) return ERROR_NOT_FOUND;
+    if (ret && ret != ERROR_MORE_DATA) return ret;
+    if (driver_values[index].type == DEVPROP_TYPE_FILETIME && size != sizeof(FILETIME)) return ERROR_NOT_FOUND;
+    *prop_type = driver_values[index].type;
+    if (req_size) *req_size = size;
+    return (ret || !buf_size) && size ? ERROR_INSUFFICIENT_BUFFER : ERROR_SUCCESS;
 }
 
 static DWORD get_device_property( struct device *device, HDEVINFO devinfo, PSP_DEVINFO_DATA device_data,
@@ -4378,6 +4519,27 @@ static DWORD get_device_property( struct device *device, HDEVINFO devinfo, PSP_D
         else
             ret = ERROR_NOT_FOUND;
     }
+    else if (IsEqualGUID( &prop_key->fmtid, &DEVPKEY_Device_DriverDate.fmtid ))
+    {
+        unsigned int i;
+
+        for (i = 0; i < ARRAY_SIZE(driver_values); i++)
+            if (IsEqualDevPropKey( *prop_key, *driver_values[i].key )) break;
+        if (i < ARRAY_SIZE(driver_values))
+            ret = get_driver_value_property( device, i, prop_type, buf, buf_size, req_size );
+        else
+            ret = get_device_reg_property( device->key, prop_key, prop_type, buf, buf_size, req_size, flags );
+    }
+    else if (IsEqualDevPropKey( *prop_key, DEVPKEY_NAME ))
+    {
+        /* the device's name, as Windows 7's device manager pages show it: its
+         * friendly name, or else its description */
+        ret = get_device_property( device, devinfo, device_data, &DEVPKEY_Device_FriendlyName, prop_type, buf,
+                                    buf_size, req_size, flags );
+        if (ret == ERROR_NOT_FOUND)
+            ret = get_device_property( device, devinfo, device_data, &DEVPKEY_Device_DeviceDesc, prop_type, buf,
+                                        buf_size, req_size, flags );
+    }
     else if (IsEqualDevPropKey( *prop_key, DEVPKEY_Device_InstanceId ))
     {
         DWORD size = (wcslen( device->instanceId ) + 1) * sizeof( WCHAR );
@@ -4429,6 +4591,7 @@ BOOL WINAPI SetupDiGetDevicePropertyW(HDEVINFO devinfo, PSP_DEVINFO_DATA device_
 
     ls = get_device_property(device, devinfo, device_data, prop_key, prop_type, prop_buff, prop_buff_size,
                              required_size, flags);
+    TRACE("%s %lu -> %lu\n", prop_key ? debugstr_guid(&prop_key->fmtid) : "", prop_key ? prop_key->pid : 0, ls);
 
     SetLastError(ls);
     return !ls;
@@ -4694,6 +4857,204 @@ static void enum_compat_drivers_from_file(struct device *device, const WCHAR *pa
     device->driver_count = driver_count;
 }
 
+
+
+/***********************************************************************
+ *             pSetupStringFromGuid  (SETUPAPI.@)
+ */
+DWORD WINAPI pSetupStringFromGuid(const GUID *guid, WCHAR *buffer, DWORD len)
+{
+    if (len < 39) return ERROR_INSUFFICIENT_BUFFER;
+    swprintf(buffer, len, L"{%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}", guid->Data1, guid->Data2,
+             guid->Data3, guid->Data4[0], guid->Data4[1], guid->Data4[2], guid->Data4[3], guid->Data4[4],
+             guid->Data4[5], guid->Data4[6], guid->Data4[7]);
+    return ERROR_SUCCESS;
+}
+
+static LSTATUS open_class_property_key(const GUID *class, DWORD flags, const WCHAR *machine, HKEY *key)
+{
+    WCHAR path[128];
+
+    if (!class) return ERROR_INVALID_PARAMETER;
+    if (machine && *machine) return ERROR_INVALID_COMPUTERNAME;
+    if (flags != DICLASSPROP_INSTALLER && flags != DICLASSPROP_INTERFACE) return ERROR_INVALID_FLAGS;
+    wcscpy(path, flags == DICLASSPROP_INTERFACE ? L"System\\CurrentControlSet\\Control\\DeviceClasses\\"
+                                                : L"System\\CurrentControlSet\\Control\\Class\\");
+    SETUPDI_GuidToString(class, path + wcslen(path));
+    return RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, key);
+}
+
+/* The properties an installer class has in its key's values, as Windows 7
+ * gives them. */
+static const struct
+{
+    const DEVPROPKEY *key;
+    const WCHAR *value;
+    DEVPROPTYPE type;
+}
+class_values[] =
+{
+    { &DEVPKEY_DeviceClass_UpperFilters, L"UpperFilters", DEVPROP_TYPE_STRING_LIST },
+    { &DEVPKEY_DeviceClass_LowerFilters, L"LowerFilters", DEVPROP_TYPE_STRING_LIST },
+    { &DEVPKEY_DeviceClass_Name, NULL, DEVPROP_TYPE_STRING },
+    { &DEVPKEY_DeviceClass_ClassName, L"Class", DEVPROP_TYPE_STRING },
+    { &DEVPKEY_DeviceClass_ClassInstaller, L"Installer32", DEVPROP_TYPE_STRING },
+    { &DEVPKEY_DeviceClass_PropPageProvider, L"EnumPropPages32", DEVPROP_TYPE_STRING },
+    { &DEVPKEY_DeviceClass_NoInstallClass, L"NoInstallClass", DEVPROP_TYPE_BOOLEAN },
+    { &DEVPKEY_DeviceClass_NoDisplayClass, L"NoDisplayClass", DEVPROP_TYPE_BOOLEAN },
+    { &DEVPKEY_DeviceClass_SilentInstall, L"SilentInstall", DEVPROP_TYPE_BOOLEAN },
+    { &DEVPKEY_DeviceClass_NoUseClass, L"NoUseClass", DEVPROP_TYPE_BOOLEAN },
+    { &DEVPKEY_DeviceClass_DefaultService, L"DefaultService", DEVPROP_TYPE_STRING },
+    { &DEVPKEY_DeviceClass_IconPath, L"IconPath", DEVPROP_TYPE_STRING_LIST },
+    { &DEVPKEY_NAME, NULL, DEVPROP_TYPE_STRING },
+    { &DEVPKEY_DeviceClass_ClassCoInstallers, NULL, DEVPROP_TYPE_STRING_LIST },
+};
+
+static DWORD get_class_value_property(const GUID *class, HKEY key, unsigned int index, DEVPROPTYPE *type, BYTE *buf,
+                                      DWORD buf_size, DWORD *req_size)
+{
+    WCHAR text[1024];
+    DWORD size = sizeof(text) - sizeof(WCHAR), value_type;
+    LSTATUS ret;
+
+    memset(text, 0, sizeof(text));
+    if (class_values[index].key == &DEVPKEY_DeviceClass_ClassCoInstallers)
+    {
+        WCHAR name[39];
+
+        SETUPDI_GuidToString(class, name);
+        ret = RegGetValueW(HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\CoDeviceInstallers", name,
+                           RRF_RT_REG_MULTI_SZ, NULL, text, &size);
+    }
+    else if (!class_values[index].value)
+    {
+        ret = SetupDiGetClassDescriptionExW(class, text, ARRAY_SIZE(text), &size, NULL, NULL) ? 0 : ERROR_NOT_FOUND;
+        size *= sizeof(WCHAR);
+    }
+    else ret = RegQueryValueExW(key, class_values[index].value, NULL, &value_type, (BYTE *)text, &size);
+    if (ret) return ret == ERROR_MORE_DATA ? ERROR_INSUFFICIENT_BUFFER : ERROR_NOT_FOUND;
+
+    if (class_values[index].type == DEVPROP_TYPE_BOOLEAN)
+    {
+        *type = DEVPROP_TYPE_BOOLEAN;
+        if (req_size) *req_size = sizeof(DEVPROP_BOOLEAN);
+        if (buf_size < sizeof(DEVPROP_BOOLEAN)) return ERROR_INSUFFICIENT_BUFFER;
+        *(DEVPROP_BOOLEAN *)buf = DEVPROP_TRUE;
+        return ERROR_SUCCESS;
+    }
+    size = (wcslen(text) + 1) * sizeof(WCHAR);
+    if (class_values[index].type == DEVPROP_TYPE_STRING_LIST)
+    {
+        const WCHAR *p = text;
+
+        while (*p) p += wcslen(p) + 1;
+        size = (p - text + 1) * sizeof(WCHAR);
+    }
+    *type = class_values[index].type;
+    if (req_size) *req_size = size;
+    if (buf_size < size) return ERROR_INSUFFICIENT_BUFFER;
+    memcpy(buf, text, size);
+    return ERROR_SUCCESS;
+}
+
+/***********************************************************************
+ *             SetupDiGetClassPropertyKeysExW  (SETUPAPI.@)
+ */
+BOOL WINAPI SetupDiGetClassPropertyKeysExW(const GUID *class, DEVPROPKEY *keys, DWORD count, DWORD *required,
+                                           DWORD flags, const WCHAR *machine, void *reserved)
+{
+    DWORD i, found = 0, stored;
+    LSTATUS ret;
+    HKEY key;
+
+    TRACE("%s %p %lu %p %#lx %s %p\n", debugstr_guid(class), keys, count, required, flags, debugstr_w(machine),
+          reserved);
+
+    if (!(ret = open_class_property_key(class, flags, machine, &key)))
+    {
+        if (flags == DICLASSPROP_INSTALLER)
+        {
+            for (i = 0; i < ARRAY_SIZE(class_values); i++)
+            {
+                DEVPROPTYPE type;
+                DWORD size;
+                BYTE byte;
+
+                if (get_class_value_property(class, key, i, &type, &byte, 0, &size) == ERROR_NOT_FOUND) continue;
+                if (found < count) keys[found] = *class_values[i].key;
+                found++;
+            }
+        }
+        ret = get_device_reg_properties(key, found < count ? keys + found : NULL, found < count ? count - found : 0,
+                                        &stored);
+        if (ret == ERROR_INSUFFICIENT_BUFFER || (!ret && found > count)) ret = ERROR_INSUFFICIENT_BUFFER;
+        if (required) *required = found + stored;
+        RegCloseKey(key);
+    }
+    else if (ret == ERROR_FILE_NOT_FOUND) ret = ERROR_INVALID_CLASS;
+    SetLastError(ret);
+    return !ret;
+}
+
+/***********************************************************************
+ *             SetupDiGetClassPropertyKeys  (SETUPAPI.@)
+ */
+BOOL WINAPI SetupDiGetClassPropertyKeys(const GUID *class, DEVPROPKEY *keys, DWORD count, DWORD *required,
+                                        DWORD flags)
+{
+    return SetupDiGetClassPropertyKeysExW(class, keys, count, required, flags, NULL, NULL);
+}
+
+/***********************************************************************
+ *             SetupDiGetClassPropertyExW  (SETUPAPI.@)
+ */
+BOOL WINAPI SetupDiGetClassPropertyExW(const GUID *class, const DEVPROPKEY *prop_key, DEVPROPTYPE *type,
+                                       BYTE *buffer, DWORD size, DWORD *required, DWORD flags,
+                                       const WCHAR *machine, void *reserved)
+{
+    LSTATUS ret;
+    HKEY key;
+
+    TRACE("%s %p %p %p %lu %p %#lx %s %p\n", debugstr_guid(class), prop_key, type, buffer, size, required, flags,
+          debugstr_w(machine), reserved);
+
+    if (!(ret = open_class_property_key(class, flags, machine, &key)))
+    {
+        unsigned int i;
+
+        for (i = 0; i < ARRAY_SIZE(class_values); i++)
+            if (prop_key && flags == DICLASSPROP_INSTALLER && IsEqualDevPropKey(*prop_key, *class_values[i].key)) break;
+        if (!type || (!buffer && size)) ret = ERROR_INVALID_USER_BUFFER;
+        else if (i < ARRAY_SIZE(class_values))
+        {
+            if ((ret = get_class_value_property(class, key, i, type, buffer, size, required)) == ERROR_NOT_FOUND)
+            {
+                *type = DEVPROP_TYPE_EMPTY;
+                if (required) *required = 0;
+            }
+        }
+        else if (prop_key && IsEqualGUID(&prop_key->fmtid, &DEVPKEY_DeviceClass_UpperFilters.fmtid)
+                 && prop_key->pid >= 21 && prop_key->pid <= 24)
+            ret = ERROR_INVALID_REG_PROPERTY;
+        else
+            ret = get_device_reg_property(key, prop_key, type, buffer, size, required, 0);
+        RegCloseKey(key);
+    }
+    else if (ret == ERROR_FILE_NOT_FOUND) ret = ERROR_INVALID_CLASS;
+    SetLastError(ret);
+    return !ret;
+}
+
+/***********************************************************************
+ *             SetupDiGetClassPropertyW  (SETUPAPI.@)
+ */
+BOOL WINAPI SetupDiGetClassPropertyW(const GUID *class, const DEVPROPKEY *prop_key, DEVPROPTYPE *type,
+                                     BYTE *buffer, DWORD size, DWORD *required, DWORD flags)
+{
+    return SetupDiGetClassPropertyExW(class, prop_key, type, buffer, size, required, flags, NULL, NULL);
+}
+
+
 /***********************************************************************
  *              SetupDiBuildDriverInfoList (SETUPAPI.@)
  */
@@ -4891,6 +5252,68 @@ BOOL WINAPI SetupDiGetSelectedDriverW(HDEVINFO devinfo, SP_DEVINFO_DATA *device_
     }
 
     return copy_driver_data(driver_data, device->selected_driver);
+}
+
+/***********************************************************************
+ *              SetupDiSetSelectedDriverW (SETUPAPI.@)
+ *
+ * Selects one of the device's compatible drivers, or none for NULL.
+ */
+BOOL WINAPI SetupDiSetSelectedDriverW(HDEVINFO devinfo, SP_DEVINFO_DATA *device_data, SP_DRVINFO_DATA_W *driver_data)
+{
+    struct device *device;
+    unsigned int i;
+
+    TRACE("devinfo %p, device_data %p, driver_data %p.\n", devinfo, device_data, driver_data);
+
+    if (!(device = get_device(devinfo, device_data)))
+        return FALSE;
+    if (!driver_data)
+    {
+        device->selected_driver = NULL;
+        return TRUE;
+    }
+    if (driver_data->cbSize != sizeof(*driver_data))
+    {
+        SetLastError(ERROR_INVALID_USER_BUFFER);
+        return FALSE;
+    }
+    for (i = 0; i < device->driver_count; i++)
+    {
+        if (driver_data->Reserved != (ULONG_PTR)&device->drivers[i]) continue;
+        device->selected_driver = &device->drivers[i];
+        return TRUE;
+    }
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
+/***********************************************************************
+ *              SetupDiChangeState (SETUPAPI.@)
+ *
+ * Wine can't enable, disable or stop a device.
+ */
+BOOL WINAPI SetupDiChangeState(HDEVINFO devinfo, SP_DEVINFO_DATA *device_data)
+{
+    FIXME("devinfo %p, device_data %p: stub\n", devinfo, device_data);
+    if (!get_device(devinfo, device_data)) return FALSE;
+    SetLastError(ERROR_NOT_DISABLEABLE);
+    return FALSE;
+}
+
+/***********************************************************************
+ *              pSetupGuidFromString (SETUPAPI.@)
+ *
+ * "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}" to a GUID; an RPC status.
+ */
+DWORD WINAPI pSetupGuidFromString(const WCHAR *string, GUID *guid)
+{
+    WCHAR uuid[37];
+
+    if (!string || wcslen(string) != 38 || string[0] != '{' || string[37] != '}') return RPC_S_INVALID_STRING_UUID;
+    memcpy(uuid, string + 1, 36 * sizeof(WCHAR));
+    uuid[36] = 0;
+    return UuidFromStringW(uuid, guid);
 }
 
 /***********************************************************************
@@ -6403,19 +6826,40 @@ BOOL WINAPI SetupDiGetDeviceInfoListClass(HDEVINFO devinfo, GUID *class_guid)
 
 /***********************************************************************
  *		SetupDiGetClassInstallParamsW  (SETUPAPI.@)
- *
- * Wine keeps no class install parameters: none were set.
  */
 BOOL WINAPI SetupDiGetClassInstallParamsW(HDEVINFO devinfo, SP_DEVINFO_DATA *device_data,
         SP_CLASSINSTALL_HEADER *params, DWORD size, DWORD *required)
 {
-    FIXME("devinfo %p, device_data %p, params %p, size %lu, required %p, semi-stub.\n",
-            devinfo, device_data, params, size, required);
+    struct DeviceInfoSet *set;
+    struct device *device = NULL;
+    SP_CLASSINSTALL_HEADER *stored;
+    DWORD stored_size;
 
-    if (!get_device_set(devinfo))
+    TRACE("devinfo %p, device_data %p, params %p, size %lu, required %p.\n", devinfo, device_data, params, size,
+          required);
+
+    if (!(set = get_device_set(devinfo))) return FALSE;
+    if (device_data && !(device = get_device(devinfo, device_data))) return FALSE;
+    stored = device ? device->class_params : set->class_params;
+    stored_size = device ? device->class_params_size : set->class_params_size;
+    if (!stored)
+    {
+        SetLastError(ERROR_NO_CLASSINSTALL_PARAMS);
         return FALSE;
-    SetLastError(ERROR_NO_CLASSINSTALL_PARAMS);
-    return FALSE;
+    }
+    if (required) *required = stored_size;
+    if (params && params->cbSize != sizeof(*params))
+    {
+        SetLastError(ERROR_INVALID_USER_BUFFER);
+        return FALSE;
+    }
+    if (!params || size < stored_size)
+    {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    memcpy(params, stored, stored_size);
+    return TRUE;
 }
 
 /***********************************************************************

@@ -223,6 +223,16 @@ typedef DWORD_PTR RANGE_ELEMENT;
 typedef DWORD_PTR RES_DES;
 typedef ULONG RESOURCEID;
 typedef ULONG_PTR CONFLICT_LIST;
+typedef LOG_CONF *PLOG_CONF;
+typedef RES_DES *PRES_DES;
+typedef RESOURCEID *PRESOURCEID;
+
+#define BASIC_LOG_CONF                  0x00000000
+#define FILTERED_LOG_CONF               0x00000001
+#define ALLOC_LOG_CONF                  0x00000002
+#define BOOT_LOG_CONF                   0x00000003
+#define FORCED_LOG_CONF                 0x00000004
+#define OVERRIDE_LOG_CONF               0x00000005
 
 #define CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES 0x0001
 typedef enum _CM_NOTIFY_FILTER_TYPE
@@ -572,6 +582,7 @@ CMAPI CONFIGRET WINAPI CM_Register_Device_Interface_ExW( DEVINST node, GUID *cla
 CMAPI CONFIGRET WINAPI CM_Register_Device_InterfaceA( DEVINST node, GUID *class_, const char *reference, char *iface, ULONG *len, ULONG flags );
 CMAPI CONFIGRET WINAPI CM_Register_Device_InterfaceW( DEVINST node, GUID *class_, const WCHAR *reference, WCHAR *iface, ULONG *len, ULONG flags );
 #define                CM_Register_Device_Interface WINELIB_NAME_AW(CM_Register_Device_Interface)
+
 CMAPI CONFIGRET WINAPI CM_Register_Notification( CM_NOTIFY_FILTER *filter, void *context, PCM_NOTIFY_CALLBACK callback, HCMNOTIFICATION *notify );
 CMAPI CONFIGRET WINAPI CM_Remove_SubTree( DEVINST ancestor, ULONG flags );
 CMAPI CONFIGRET WINAPI CM_Remove_SubTree_Ex( DEVINST ancestor, ULONG flags, HMACHINE machine );

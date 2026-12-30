@@ -135,10 +135,11 @@ BOOL WINAPI SetupSetSourceListW(DWORD flags, PCWSTR *list, UINT count)
     return FALSE;
 }
 
-/* win4wine: in the Windows 7 shell's session, the device classes' icons as
- * Windows 7 has them: their class keys' IconPath, "file,-id" (the setup
- * classes of networking point at Windows 7's own files), as Windows 7's
- * Network Connections shows them for an adapter and the items it uses. */
+/* win4wine: the device classes' icons, from their class keys' IconPath,
+ * "file,-id" (in the Windows 7 shell's session the setup classes of
+ * networking point at Windows 7's own files, as its Network Connections shows
+ * them), or their Icon, an icon of the shell's setupapi.dll; the device
+ * managers' pages of each shell show them. */
 #define CLASS_KEY L"System\\CurrentControlSet\\Control\\Class"
 
 struct class_images
@@ -163,7 +164,26 @@ static HICON load_class_icon( const GUID *class, int size )
     memset( path, 0, sizeof(path) );
     if (RegGetValueW( key, name, L"IconPath", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_RT_REG_MULTI_SZ | RRF_NOEXPAND,
                       NULL, path, &len ))
+    {
+        WCHAR id[16];
+        DWORD id_len = sizeof(id);
+
+        /* "Icon", -id, is one of setupapi.dll's icons, which Wine's doesn't
+         * have: the file that has them (HKLM\Software\Wine\Setupapi
+         * ClassIcons, in either view: the shell's own setupapi.dll) */
         path[0] = 0;
+        len = sizeof(path) - sizeof(id);
+        if (!RegGetValueW( key, name, L"Icon", RRF_RT_REG_SZ, NULL, id, &id_len ) && id[0] == '-' &&
+            (!RegGetValueW( HKEY_LOCAL_MACHINE, L"Software\\Wine\\Setupapi", L"ClassIcons",
+                            RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, path, &len ) ||
+             (len = sizeof(path) - sizeof(id),
+              !RegGetValueW( HKEY_LOCAL_MACHINE, L"Software\\Wine\\Setupapi", L"ClassIcons",
+                             RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY, NULL, path, &len ))))
+        {
+            wcscat( path, L"," );
+            wcscat( path, id );
+        }
+    }
     RegCloseKey( key );
     if (!(comma = wcsrchr( path, ',' ))) return NULL;
     *comma = 0;
@@ -177,18 +197,13 @@ static HICON load_class_icon( const GUID *class, int size )
     return icon;
 }
 
-static BOOL win7_shell(void)
-{
-    return win4wine_shell() == WIN4WINE_SHELL_WIN7;
-}
-
 /***********************************************************************
  *      SetupDiDestroyClassImageList (SETUPAPI.@)
  */
 BOOL WINAPI SetupDiDestroyClassImageList(PSP_CLASSIMAGELIST_DATA ClassListImageData)
 {
     TRACE("(%p)\n", ClassListImageData);
-    if (win7_shell() && ClassListImageData && ClassListImageData->Reserved)
+    if (ClassListImageData && ClassListImageData->Reserved)
     {
         ImageList_Destroy( ClassListImageData->ImageList );
         free( (void *)ClassListImageData->Reserved );
@@ -212,11 +227,6 @@ BOOL WINAPI SetupDiGetClassImageList(PSP_CLASSIMAGELIST_DATA ClassImageListData)
     GUID guid;
 
     TRACE("(%p)\n", ClassImageListData);
-    if (!win7_shell())
-    {
-        FIXME("(%p) stub\n", ClassImageListData);
-        return FALSE;
-    }
     if (!ClassImageListData || ClassImageListData->cbSize != sizeof(*ClassImageListData))
     {
         SetLastError( ERROR_INVALID_USER_BUFFER );
@@ -259,11 +269,6 @@ BOOL WINAPI SetupDiGetClassImageIndex(PSP_CLASSIMAGELIST_DATA ClassImageListData
     unsigned int i;
 
     TRACE("%p %s %p\n", ClassImageListData, debugstr_guid(class), index);
-    if (!win7_shell())
-    {
-        FIXME("%p %p %p\n", ClassImageListData, class, index);
-        return FALSE;
-    }
     if (!ClassImageListData || !(images = (struct class_images *)ClassImageListData->Reserved) || !class || !index)
     {
         SetLastError( ERROR_INVALID_PARAMETER );
@@ -364,7 +369,7 @@ BOOL WINAPI SetupDiGetClassBitmapIndex(const GUID *ClassGuid, PINT MiniIconIndex
  */
 BOOL WINAPI SetupDiLoadClassIcon(const GUID *ClassGuid, HICON *LargeIcon, PINT MiniIconIndex)
 {
-    if (!win7_shell() || !ClassGuid || !LargeIcon || MiniIconIndex)
+    if (!ClassGuid || !LargeIcon || MiniIconIndex)
     {
         FIXME(": stub %s, %p, %p\n", debugstr_guid(ClassGuid), LargeIcon, MiniIconIndex);
         SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
@@ -374,6 +379,128 @@ BOOL WINAPI SetupDiLoadClassIcon(const GUID *ClassGuid, HICON *LargeIcon, PINT M
     if (!(*LargeIcon = load_class_icon( ClassGuid, GetSystemMetrics( SM_CXICON ) )))
         *LargeIcon = LoadImageW( NULL, (const WCHAR *)IDI_APPLICATION, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED );
     return *LargeIcon != NULL;
+}
+
+/***********************************************************************
+ *              SetupDiGetClassImageListExW  (SETUPAPI.@)
+ */
+BOOL WINAPI SetupDiGetClassImageListExW(PSP_CLASSIMAGELIST_DATA data, const WCHAR *machine, void *reserved)
+{
+    TRACE("(%p, %s, %p)\n", data, debugstr_w(machine), reserved);
+    if (machine && *machine)
+    {
+        SetLastError( ERROR_INVALID_COMPUTERNAME );
+        return FALSE;
+    }
+    return SetupDiGetClassImageList( data );
+}
+
+/***********************************************************************
+ *              SetupDiGetClassImageListExA  (SETUPAPI.@)
+ */
+BOOL WINAPI SetupDiGetClassImageListExA(PSP_CLASSIMAGELIST_DATA data, const char *machine, void *reserved)
+{
+    TRACE("(%p, %s, %p)\n", data, debugstr_a(machine), reserved);
+    if (machine && *machine)
+    {
+        SetLastError( ERROR_INVALID_COMPUTERNAME );
+        return FALSE;
+    }
+    return SetupDiGetClassImageList( data );
+}
+
+/***********************************************************************
+ *              SetupDiGetClassDevPropertySheetsW  (SETUPAPI.@)
+ *
+ * The pages of the device's property providers.  Windows 7 gives none for
+ * its mice and keyboards (TRUE, 0 pages, 0 required), and Wine has no
+ * providers.
+ */
+BOOL WINAPI SetupDiGetClassDevPropertySheetsW(HDEVINFO devinfo, SP_DEVINFO_DATA *device, PROPSHEETHEADERW *header,
+                                              DWORD size, DWORD *required, DWORD type)
+{
+    TRACE("(%p, %p, %p, %lu, %p, %lu)\n", devinfo, device, header, size, required, type);
+    if (!header || (type != DIGCDP_FLAG_BASIC && type != DIGCDP_FLAG_ADVANCED
+                    && type != DIGCDP_FLAG_REMOTE_BASIC && type != DIGCDP_FLAG_REMOTE_ADVANCED))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (required) *required = 0;
+    return TRUE;
+}
+
+/***********************************************************************
+ *              SetupDiGetClassDevPropertySheetsA  (SETUPAPI.@)
+ */
+BOOL WINAPI SetupDiGetClassDevPropertySheetsA(HDEVINFO devinfo, SP_DEVINFO_DATA *device, PROPSHEETHEADERA *header,
+                                              DWORD size, DWORD *required, DWORD type)
+{
+    return SetupDiGetClassDevPropertySheetsW( devinfo, device, (PROPSHEETHEADERW *)header, size, required, type );
+}
+
+/***********************************************************************
+ *              SetupVerifyInfFileW  (SETUPAPI.@)
+ */
+BOOL WINAPI SetupVerifyInfFileW(const WCHAR *inf, SP_ALTPLATFORM_INFO *platform, SP_INF_SIGNER_INFO_W *signer)
+{
+    FIXME("%s %p %p: stub\n", debugstr_w(inf), platform, signer);
+    SetLastError( ERROR_NO_CATALOG_FOR_OEM_INF );
+    return FALSE;
+}
+
+#ifdef _WIN64
+/* Windows 7's device manager imports these undocumented functions; their
+ * arguments are traced and they fail. */
+
+/***********************************************************************
+ *              pSetupDiBuildInfoDataFromStrongName  (SETUPAPI.@)
+ */
+BOOL WINAPI pSetupDiBuildInfoDataFromStrongName(void *a1, void *a2, void *a3)
+{
+    FIXME("%p %p %p: stub\n", a1, a2, a3);
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
+}
+
+/***********************************************************************
+ *              pSetupInfGetDigitalSignatureInfo  (SETUPAPI.@)
+ */
+BOOL WINAPI pSetupInfGetDigitalSignatureInfo(void *a1, void *a2, void *a3, void *a4)
+{
+    FIXME("%p %p %p %p: stub\n", a1, a2, a3, a4);
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
+}
+
+/***********************************************************************
+ *              pSetupInfIsInbox  (SETUPAPI.@)
+ */
+BOOL WINAPI pSetupInfIsInbox(void *a1)
+{
+    FIXME("%p: stub\n", a1);
+    return FALSE;
+}
+#endif
+
+/***********************************************************************
+ *              SetupDiLoadDeviceIcon  (SETUPAPI.@)
+ *
+ * The device's class icon (Windows 7's device manager pages show it for the
+ * device; the caller destroys it).
+ */
+BOOL WINAPI SetupDiLoadDeviceIcon(HDEVINFO devinfo, SP_DEVINFO_DATA *device_data, UINT cx, UINT cy, DWORD flags,
+                                  HICON *icon)
+{
+    TRACE("%p, %p, %u, %u, %#lx, %p\n", devinfo, device_data, cx, cy, flags, icon);
+    if (!device_data || device_data->cbSize != sizeof(*device_data) || !icon)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!(*icon = load_class_icon( &device_data->ClassGuid, cx ? cx : GetSystemMetrics( SM_CXICON ) )))
+        *icon = CopyIcon( LoadImageW( NULL, (const WCHAR *)IDI_APPLICATION, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED ) );
+    return *icon != NULL;
 }
 
 /***********************************************************************

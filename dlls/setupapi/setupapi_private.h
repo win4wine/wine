@@ -103,6 +103,9 @@ extern OSVERSIONINFOW OsVersionInfo;
 
 /* win4wine: the Linux network interfaces as network adapters (netadapters.c) */
 extern void win4wine_net_adapters( const GUID *class_guid );
+BOOL WINAPI pSetupLoadIndirectString( const WCHAR *source, WCHAR *buffer, DWORD size, DWORD *required );
+/* win4wine: the Linux mice and keyboards as mouse and keyboard devices (inputdevs.c) */
+extern void win4wine_input_devices( const GUID *class_guid );
 
 extern BOOL create_fake_dll( const WCHAR *name, const WCHAR *source );
 extern void cleanup_fake_dlls(void);
