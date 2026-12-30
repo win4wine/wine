@@ -12,10 +12,10 @@
 @ stub WinBioCaptureSample
 @ stub WinBioCaptureSampleWithCallback
 @ stub WinBioCloseFramework
-@ stub WinBioCloseSession
+@ stdcall WinBioCloseSession(long)
 @ stub WinBioControlUnit
 @ stub WinBioControlUnitPrivileged
-@ stub WinBioDeleteTemplate
+@ stdcall WinBioDeleteTemplate(long long ptr long)
 @ stub WinBioDiscardTicket
 @ stub WinBioEnrollAuthorize
 @ stub WinBioEnrollBegin
@@ -25,12 +25,13 @@
 @ stub WinBioEnrollDiscard
 @ stub WinBioEnrollRevoke
 @ stub WinBioEnrollSelect
-@ stub WinBioEnumBiometricUnits
+@ stdcall WinBioEnumBiometricUnits(long ptr ptr)
 @ stub WinBioEnumDatabases
-@ stub WinBioEnumEnrollments
-@ stub WinBioEnumServiceProviders
-@ stub WinBioFree
-@ stub WinBioGetCredentialState
+@ stdcall WinBioEnumEnrollments(long long ptr ptr ptr)
+@ stdcall WinBioEnumServiceProviders(long ptr ptr)
+@ stdcall WinBioFree(ptr)
+@ stdcall -arch=win64 WinBioGetCredentialState(ptr long ptr)
+@ stub -arch=win32 WinBioGetCredentialState
 @ stub WinBioGetCredentialWithTicket
 @ stub WinBioGetDomainLogonSetting
 @ stub WinBioGetEnabledSetting
@@ -53,15 +54,16 @@
 @ stub WinBioNgcCloseAuthorizationSession
 @ stub WinBioNgcGetAuthorizationWithTicket
 @ stub WinBioNgcOpenAuthorizationSession
-@ stub WinBioOpenSession
+@ stdcall WinBioOpenSession(long long long ptr long ptr ptr)
 @ stub WinBioProtectData
 @ stub WinBioProtectDataWithPolicy
 @ stub WinBioRegisterEventMonitor
 @ stub WinBioRegisterServiceMonitor
 @ stub WinBioReleaseFocus
-@ stub WinBioRemoveAllCredentials
-@ stub WinBioRemoveAllDomainCredentials
-@ stub WinBioRemoveCredential
+@ stdcall WinBioRemoveAllCredentials()
+@ stdcall WinBioRemoveAllDomainCredentials()
+@ stdcall -arch=win64 WinBioRemoveCredential(ptr long)
+@ stub -arch=win32 WinBioRemoveCredential
 @ stub WinBioSetCredential
 @ stub WinBioSetMSACredential
 @ stub WinBioSetProperty
