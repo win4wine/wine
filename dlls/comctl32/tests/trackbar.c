@@ -1418,6 +1418,28 @@ static void test_create(void)
     DestroyWindow(hWndTrackbar);
 }
 
+static void test_channel_rect(void)
+{
+    RECT channel, client;
+    HWND hwnd;
+
+    /* a vertical trackbar's channel comes with its x and y swapped */
+    hwnd = CreateWindowA(TRACKBAR_CLASSA, "", WS_CHILD | WS_VISIBLE | TBS_VERT | TBS_NOTICKS, 0, 0, 30, 169,
+                         hWndParent, NULL, NULL, NULL);
+    GetClientRect(hwnd, &client);
+    SendMessageA(hwnd, TBM_GETCHANNELRECT, 0, (LPARAM)&channel);
+    ok(channel.right - channel.left > client.right, "Unexpected channel %s\n", wine_dbgstr_rect(&channel));
+    ok(channel.bottom - channel.top < client.right, "Unexpected channel %s\n", wine_dbgstr_rect(&channel));
+    DestroyWindow(hwnd);
+
+    hwnd = CreateWindowA(TRACKBAR_CLASSA, "", WS_CHILD | WS_VISIBLE | TBS_NOTICKS, 0, 0, 169, 30,
+                         hWndParent, NULL, NULL, NULL);
+    SendMessageA(hwnd, TBM_GETCHANNELRECT, 0, (LPARAM)&channel);
+    ok(channel.right - channel.left > 100, "Unexpected channel %s\n", wine_dbgstr_rect(&channel));
+    ok(channel.bottom - channel.top < 30, "Unexpected channel %s\n", wine_dbgstr_rect(&channel));
+    DestroyWindow(hwnd);
+}
+
 START_TEST(trackbar)
 {
     ULONG_PTR cookie;
@@ -1453,6 +1475,7 @@ START_TEST(trackbar)
     test_TBS_AUTOTICKS();
     test_ignore_selection();
     test_initial_state();
+    test_channel_rect();
 
     if (!load_v6_module(&cookie, &ctxt))
         return;

@@ -1159,6 +1159,17 @@ TRACKBAR_GetChannelRect (const TRACKBAR_INFO *infoPtr, LPRECT lprc)
 {
     if (lprc == NULL) return 0;
 
+    /* win4wine: a vertical trackbar's channel comes as if it were horizontal,
+     * its x and y swapped (Windows 7, measured); Windows 7's Volume Mixer
+     * sizes its meter from it. */
+    if (infoPtr->dwStyle & TBS_VERT)
+    {
+        lprc->left   = infoPtr->rcChannel.top;
+        lprc->right  = infoPtr->rcChannel.bottom;
+        lprc->top    = infoPtr->rcChannel.left;
+        lprc->bottom = infoPtr->rcChannel.right;
+        return 0;
+    }
     lprc->left   = infoPtr->rcChannel.left;
     lprc->right  = infoPtr->rcChannel.right;
     lprc->bottom = infoPtr->rcChannel.bottom;
