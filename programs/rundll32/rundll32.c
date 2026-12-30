@@ -39,6 +39,7 @@
 #include "wine/winbase16.h"
 #include "wine/asm.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(rundll32);
 
@@ -214,6 +215,47 @@ static WCHAR *parse_arguments( WCHAR *cmdline, WCHAR **dll, WCHAR **entrypoint )
     return p;
 }
 
+/* In the Windows 7 and ReactOS shells' sessions, an entry point of shell32.dll
+ * that Wine's shell32 does not have (Options_RunDLL: the Control Panel's Folder
+ * Options and Taskbar and Start Menu) runs in the copy of rundll32 that the
+ * prefix keeps under a name that gets the shell's own DLLs, where rundll32.exe
+ * keeps Wine's: C:\\w7\\w7-rundll32.exe (prefix/win7.py, Windows 7's 64-bit
+ * DLLs) or C:\\ros\\ros-rundll32.exe (prefix/reactos.py, ReactOS's 32-bit
+ * DLLs). In Windows 2000's every entry point of shell32.dll does, in
+ * C:\\win2k\\win2k-rundll32.exe (prefix/win2k.py, Windows 2000's 32-bit DLLs):
+ * its Control Panel applets run with its shell32, as XP's with XP's. */
+static void reexec_shell_dlls( WCHAR *args, const WCHAR *dll )
+{
+    const WCHAR *name = wcsrchr( dll, '\\' ) ? wcsrchr( dll, '\\' ) + 1 : dll;
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    WCHAR self[MAX_PATH], *cmdline;
+    const WCHAR *app;
+    DWORD exit_code;
+    SIZE_T len;
+
+    switch (win4wine_shell())
+    {
+    case WIN4WINE_SHELL_WIN7: app = L"C:\\w7\\w7-rundll32.exe"; break;
+    case WIN4WINE_SHELL_REACTOS: app = L"C:\\ros\\ros-rundll32.exe"; break;
+    case WIN4WINE_SHELL_WIN2K: app = L"C:\\win2k\\win2k-rundll32.exe"; break;
+    default: return;
+    }
+    if (wcsicmp( name, L"shell32.dll" ) && wcsicmp( name, L"shell32" )) return;
+    if (GetFileAttributesW( app ) == INVALID_FILE_ATTRIBUTES) return;
+    if (GetModuleFileNameW( NULL, self, MAX_PATH ) && !wcsicmp( self, app )) return;
+
+    len = wcslen(app) + wcslen(args) + 4;
+    cmdline = malloc( len * sizeof(WCHAR) );
+    swprintf( cmdline, len, L"\"%s\" %s", app, args );
+    TRACE( "restarting with the shell's DLLs: %s\n", debugstr_w(cmdline) );
+    GetStartupInfoW( &si );
+    if (!CreateProcessW( app, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )) return;
+    WaitForSingleObject( pi.hProcess, INFINITE );
+    GetExitCodeProcess( pi.hProcess, &exit_code );
+    ExitProcess( exit_code );
+}
+
 static void reexec_self( WCHAR *args, WORD machine )
 {
     SYSTEM_SUPPORTED_PROCESSOR_ARCHITECTURES_INFORMATION machines[8];
@@ -323,6 +365,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE hOldInstance, LPWSTR szCmdLine
         }
 #endif
     }
+
+    if ((!entry_point || win4wine_shell() == WIN4WINE_SHELL_WIN2K) && hDll)
+        reexec_shell_dlls( szCmdLine, szDllName );
 
     if (!entry_point)
     {
