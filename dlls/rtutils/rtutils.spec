@@ -33,24 +33,24 @@
 @ stub RouterLogRegisterA
 @ stub RouterLogRegisterW
 @ stub SetIoCompletionProc
-@ stub TraceDeregisterA
-@ stub TraceDeregisterExA
-@ stub TraceDeregisterExW
-@ stub TraceDeregisterW
+@ stdcall TraceDeregisterA(long)
+@ stdcall TraceDeregisterExA(long long)
+@ stdcall TraceDeregisterExW(long long)
+@ stdcall TraceDeregisterW(long)
 @ stub TraceDumpExA
 @ stub TraceDumpExW
 @ stub TraceGetConsoleA
 @ stub TraceGetConsoleW
-@ stub TracePrintfA
-@ stub TracePrintfExA
-@ stub TracePrintfExW
-@ stub TracePrintfW
-@ stub TracePutsExA
-@ stub TracePutsExW
+@ varargs TracePrintfA(long str)
+@ varargs TracePrintfExA(long long str)
+@ varargs TracePrintfExW(long long wstr)
+@ varargs TracePrintfW(long wstr)
+@ stdcall TracePutsExA(long long str)
+@ stdcall TracePutsExW(long long wstr)
 @ stdcall TraceRegisterExA(str long)
 @ stdcall TraceRegisterExW(wstr long)
-@ stub TraceVprintfExA
-@ stub TraceVprintfExW
+@ stdcall TraceVprintfExA(long long str ptr)
+@ stdcall TraceVprintfExW(long long wstr ptr)
 @ stub UpdateWaitTimer
 @ stub WTFreeEvent
 @ stub WTFreeTimer
