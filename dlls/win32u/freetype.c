@@ -207,6 +207,9 @@ struct font_private_data
 {
     FT_Face ft_face;
     struct font_mapping *mapping;
+    /* win4wine: the glyphs of characters asked before, by the character's low
+     * bits; FreeType searches the font's table each time */
+    struct { UINT code, glyph; } glyphs[128];
 };
 
 static inline FT_Face get_ft_face( struct gdi_font *font )
@@ -2195,7 +2198,19 @@ static BOOL freetype_get_glyph_index( struct gdi_font *font, UINT *glyph, BOOL u
         }
         return TRUE;
     }
-    *glyph = pFT_Get_Char_Index( ft_face, *glyph );
+    if (*glyph)
+    {
+        struct font_private_data *data = font->private;
+        unsigned int i = *glyph % ARRAY_SIZE(data->glyphs);
+
+        if (data->glyphs[i].code != *glyph)
+        {
+            data->glyphs[i].glyph = pFT_Get_Char_Index( ft_face, *glyph );
+            data->glyphs[i].code = *glyph;
+        }
+        *glyph = data->glyphs[i].glyph;
+    }
+    else *glyph = pFT_Get_Char_Index( ft_face, *glyph );
     return TRUE;
 }
 
