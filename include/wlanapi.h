@@ -166,6 +166,87 @@ typedef enum _WLAN_OPCODE_VALUE_TYPE
     wlan_opcode_value_type_invalid
 } WLAN_OPCODE_VALUE_TYPE, *PWLAN_OPCODE_VALUE_TYPE;
 
+typedef enum _WLAN_CONNECTION_MODE
+{
+    wlan_connection_mode_profile,
+    wlan_connection_mode_temporary_profile,
+    wlan_connection_mode_discovery_secure,
+    wlan_connection_mode_discovery_unsecure,
+    wlan_connection_mode_auto,
+    wlan_connection_mode_invalid
+} WLAN_CONNECTION_MODE, *PWLAN_CONNECTION_MODE;
+
+typedef struct _WLAN_ASSOCIATION_ATTRIBUTES
+{
+    DOT11_SSID dot11Ssid;
+    DOT11_BSS_TYPE dot11BssType;
+    DOT11_MAC_ADDRESS dot11Bssid;
+    DOT11_PHY_TYPE dot11PhyType;
+    ULONG uDot11PhyIndex;
+    WLAN_SIGNAL_QUALITY wlanSignalQuality;
+    ULONG ulRxRate;
+    ULONG ulTxRate;
+} WLAN_ASSOCIATION_ATTRIBUTES, *PWLAN_ASSOCIATION_ATTRIBUTES;
+
+typedef struct _WLAN_SECURITY_ATTRIBUTES
+{
+    BOOL bSecurityEnabled;
+    BOOL bOneXEnabled;
+    DOT11_AUTH_ALGORITHM dot11AuthAlgorithm;
+    DOT11_CIPHER_ALGORITHM dot11CipherAlgorithm;
+} WLAN_SECURITY_ATTRIBUTES, *PWLAN_SECURITY_ATTRIBUTES;
+
+typedef struct _WLAN_CONNECTION_ATTRIBUTES
+{
+    WLAN_INTERFACE_STATE isState;
+    WLAN_CONNECTION_MODE wlanConnectionMode;
+    WCHAR strProfileName[256];
+    WLAN_ASSOCIATION_ATTRIBUTES wlanAssociationAttributes;
+    WLAN_SECURITY_ATTRIBUTES wlanSecurityAttributes;
+} WLAN_CONNECTION_ATTRIBUTES, *PWLAN_CONNECTION_ATTRIBUTES;
+
+typedef struct _WLAN_CONNECTION_NOTIFICATION_DATA
+{
+    WLAN_CONNECTION_MODE wlanConnectionMode;
+    WCHAR strProfileName[256];
+    DOT11_SSID dot11Ssid;
+    DOT11_BSS_TYPE dot11BssType;
+    BOOL bSecurityEnabled;
+    WLAN_REASON_CODE wlanReasonCode;
+    DWORD dwFlags;
+    WCHAR strProfileXml[1];
+} WLAN_CONNECTION_NOTIFICATION_DATA, *PWLAN_CONNECTION_NOTIFICATION_DATA;
+
+typedef struct _WLAN_MSM_NOTIFICATION_DATA
+{
+    WLAN_CONNECTION_MODE wlanConnectionMode;
+    WCHAR strProfileName[256];
+    DOT11_SSID dot11Ssid;
+    DOT11_BSS_TYPE dot11BssType;
+    DOT11_MAC_ADDRESS dot11MacAddr;
+    BOOL bSecurityEnabled;
+    BOOL bFirstPeer;
+    BOOL bLastPeer;
+    WLAN_REASON_CODE wlanReasonCode;
+} WLAN_MSM_NOTIFICATION_DATA, *PWLAN_MSM_NOTIFICATION_DATA;
+
+#define WLAN_AVAILABLE_NETWORK_CONNECTED   0x00000001
+#define WLAN_AVAILABLE_NETWORK_HAS_PROFILE 0x00000002
+
+#define WLAN_NOTIFICATION_SOURCE_NONE 0x0000
+#define WLAN_NOTIFICATION_SOURCE_ACM  0x0008
+#define WLAN_NOTIFICATION_SOURCE_MSM  0x0010
+#define WLAN_NOTIFICATION_SOURCE_ALL  0xffff
+
+/* the auto configuration module's (ACM) and the media specific module's (MSM) codes */
+#define wlan_notification_acm_connection_complete   10
+#define wlan_notification_acm_interface_arrival     13
+#define wlan_notification_acm_interface_removal     14
+#define wlan_notification_acm_disconnected          21
+#define wlan_notification_msm_connected             4
+#define wlan_notification_msm_signal_quality_change 8
+#define wlan_notification_msm_disconnected          10
+
 typedef struct _WLAN_AVAILABLE_NETWORK_LIST
 {
     DWORD dwNumberOfItems;

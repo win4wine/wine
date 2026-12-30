@@ -33,6 +33,7 @@
 #include "wine/debug.h"
 
 #include "wlanapi.h"
+#include "wireless.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(wlanapi);
 
@@ -83,6 +84,8 @@ DWORD WINAPI WlanEnumInterfaces(HANDLE handle, void *reserved, WLAN_INTERFACE_IN
     if (!wlan)
         return ERROR_INVALID_HANDLE;
 
+    if (wireless_enabled()) return wireless_enum(interface_list);
+
     ret_list = WlanAllocateMemory(sizeof(WLAN_INTERFACE_INFO_LIST));
     if (!ret_list)
         return ERROR_NOT_ENOUGH_MEMORY;
@@ -108,6 +111,7 @@ DWORD WINAPI WlanCloseHandle(HANDLE handle, void *reserved)
     if (!wlan)
         return ERROR_INVALID_HANDLE;
 
+    if (wireless_enabled()) wireless_register(handle, 0, NULL, NULL, NULL);
     wlan->magic = 0;
     return ERROR_SUCCESS;
 }
@@ -152,6 +156,12 @@ DWORD WINAPI WlanRegisterNotification(HANDLE handle, DWORD notify_source, BOOL i
     FIXME("(%p, %ld, %d, %p, %p, %p, %p) stub\n",
           handle, notify_source, ignore_dup, callback, context, reserved, notify_prev);
 
+    if (wireless_enabled())
+    {
+        if (!handle || reserved) return ERROR_INVALID_PARAMETER;
+        if (!handle_index(handle)) return ERROR_INVALID_HANDLE;
+        return wireless_register(handle, notify_source, callback, context, notify_prev);
+    }
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
@@ -161,6 +171,12 @@ DWORD WINAPI WlanGetAvailableNetworkList(HANDLE handle, const GUID *guid, DWORD 
     FIXME("(%p, %s, 0x%lx, %p, %p) stub\n",
           handle, wine_dbgstr_guid(guid), flags, reserved, network_list);
 
+    if (wireless_enabled())
+    {
+        if (!handle || !guid || reserved || !network_list) return ERROR_INVALID_PARAMETER;
+        if (!handle_index(handle)) return ERROR_INVALID_HANDLE;
+        return wireless_networks(guid, network_list);
+    }
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
@@ -170,6 +186,13 @@ DWORD WINAPI WlanQueryInterface(HANDLE handle, const GUID *guid, WLAN_INTF_OPCOD
     FIXME("(%p, %s, 0x%x, %p, %p, %p, %p) stub\n",
           handle, wine_dbgstr_guid(guid), opcode, reserved, data_size, data, opcode_type);
 
+    if (wireless_enabled())
+    {
+        if (!handle || !guid || reserved || !data_size || !data) return ERROR_INVALID_PARAMETER;
+        if (!handle_index(handle)) return ERROR_INVALID_HANDLE;
+        if (opcode_type) *opcode_type = wlan_opcode_value_type_query_only;
+        return wireless_query(guid, opcode, data_size, data);
+    }
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 

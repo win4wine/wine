@@ -1,7 +1,11 @@
 MODULE    = wlanapi.dll
 IMPORTLIB = wlanapi
+UNIXLIB   = wlanapi.so
+DELAYIMPORTS = iphlpapi
 
 EXTRADLLFLAGS = -Wb,--prefer-native
 
 SOURCES = \
-	main.c
+	main.c \
+	unixlib.c \
+	wireless.c
