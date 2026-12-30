@@ -112,9 +112,9 @@
 116 stub -noname RandomAccessStreamCopyAsync
 117 stub -noname CreateRandomAccessStreamOnPlaceholderFile
 120 stub -noname SHRegGetCLSIDKey
-121 stub -noname SHRegSetValue
+121 stdcall -noname SHRegSetValue(long wstr wstr long long ptr long)
 122 stub SHRegGetValueFromHKCUHKLM
-123 stub -noname SHRegGetBoolValueFromHKCUHKLM
+123 stdcall -noname SHRegGetBoolValueFromHKCUHKLM(wstr wstr long)
 124 stub -noname SHGetValueGoodBootA
 125 stub -noname SHGetValueGoodBootW
 126 stub -noname SHLoadRegUIStringW

@@ -2596,3 +2596,69 @@ void WINAPI RecordFeatureUsage(UINT32 feature_id, UINT32 kind, UINT32 addend, co
 {
     FIXME("(%u, %u, %u, %s) stub!\n", feature_id, kind, addend, wine_dbgstr_a(origin_name));
 }
+
+/* The boolean that a registry value's data gives: 1, 0 or -1 when it is not one
+ * (Windows 7, measured: numbers and binary data are TRUE when not zero, strings
+ * are "1", "yes", "true", "0", "no" or "false" in any case). */
+static int registry_bool(DWORD type, const void *data, DWORD size)
+{
+    const BYTE *bytes = data;
+    DWORD i;
+
+    switch (type)
+    {
+    case REG_DWORD:
+    case REG_QWORD:
+    case REG_BINARY:
+        for (i = 0; i < size; i++) if (bytes[i]) return 1;
+        return 0;
+    case REG_SZ:
+    case REG_EXPAND_SZ:
+        if (!wcsicmp(data, L"1") || !wcsicmp(data, L"yes") || !wcsicmp(data, L"true")) return 1;
+        if (!wcsicmp(data, L"0") || !wcsicmp(data, L"no") || !wcsicmp(data, L"false")) return 0;
+        return -1;
+    }
+    return -1;
+}
+
+/*************************************************************************
+ * SHRegGetBoolValueFromHKCUHKLM        [SHCORE.123]
+ *
+ * The value in HKEY_CURRENT_USER, or in HKEY_LOCAL_MACHINE when the user
+ * has none; DEFAULT_VALUE when neither has it or its data is not a boolean.
+ */
+BOOL WINAPI SHRegGetBoolValueFromHKCUHKLM(const WCHAR *subkey, const WCHAR *value, BOOL default_value)
+{
+    static const HKEY roots[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+    WCHAR data[64];
+    DWORD type, size;
+    unsigned int i;
+    LSTATUS status;
+    int ret;
+
+    TRACE("%s, %s, %d\n", debugstr_w(subkey), debugstr_w(value), default_value);
+
+    for (i = 0; i < ARRAY_SIZE(roots); i++)
+    {
+        size = sizeof(data) - sizeof(WCHAR);
+        memset(data, 0, sizeof(data));
+        status = RegGetValueW(roots[i], subkey, value, RRF_RT_ANY | RRF_NOEXPAND, &type, data, &size);
+        if (status == ERROR_MORE_DATA) return default_value;
+        if (status) continue;
+        ret = registry_bool(type, data, size);
+        return ret == -1 ? default_value : ret;
+    }
+    return default_value;
+}
+
+/*************************************************************************
+ * SHRegSetValue        [SHCORE.121]
+ *
+ * Sets a value, creating the key first (Windows 7: whatever the flags).
+ */
+LSTATUS WINAPI SHRegSetValue(HKEY hkey, const WCHAR *subkey, const WCHAR *value, DWORD flags, DWORD type,
+                             const void *data, DWORD size)
+{
+    TRACE("%p, %s, %s, %#lx, %lu, %p, %lu\n", hkey, debugstr_w(subkey), debugstr_w(value), flags, type, data, size);
+    return RegSetKeyValueW(hkey, subkey, value, type, data, size);
+}

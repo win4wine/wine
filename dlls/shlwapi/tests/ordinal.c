@@ -3116,6 +3116,65 @@ static void test_DllGetVersion(void)
     ok(hr == E_INVALIDARG, "got 0x%08lx\n", hr);
 }
 
+static void test_registry_hkcu_hklm(void)
+{
+    BOOL (WINAPI *pSHRegGetBoolValueFromHKCUHKLM)(const WCHAR *, const WCHAR *, BOOL);
+    LSTATUS (WINAPI *pSHRegSetValue)(HKEY, const WCHAR *, const WCHAR *, DWORD, DWORD, const void *, DWORD);
+    static const WCHAR key[] = L"Software\\Wine\\shlwapi_ordinal_test";
+    static const struct { DWORD type; const void *data; DWORD size; int expect; } tests[] =
+    {
+        { REG_DWORD, "\0\0\0\0", 4, 0 },
+        { REG_DWORD, "\1\0\0\0", 4, 1 },
+        { REG_DWORD, "\2\0\0\0", 4, 1 },
+        { REG_BINARY, "\1", 1, 1 },
+        { REG_BINARY, "\0\0\0\0", 4, 0 },
+        { REG_SZ, L"1", 4, 1 },
+        { REG_SZ, L"TRUE", 10, 1 },
+        { REG_SZ, L"yes", 8, 1 },
+        { REG_SZ, L"0", 4, 0 },
+        { REG_SZ, L"no", 6, 0 },
+        { REG_SZ, L"false", 12, 0 },
+        { REG_SZ, L"2", 4, -1 },
+        { REG_SZ, L"Y", 4, -1 },
+        { REG_SZ, L"", 2, -1 },
+    };
+    DWORD type, data, size;
+    unsigned int i;
+    LSTATUS status;
+    HKEY hkey;
+
+    pSHRegGetBoolValueFromHKCUHKLM = (void *)GetProcAddress(hShlwapi, (LPSTR)630);
+    pSHRegSetValue = (void *)GetProcAddress(hShlwapi, (LPSTR)631);
+    if (!pSHRegGetBoolValueFromHKCUHKLM || !pSHRegSetValue)
+    {
+        win_skip("ordinals 630 and 631 not available\n");
+        return;
+    }
+    RegDeleteKeyW(HKEY_CURRENT_USER, key);
+
+    ok(!pSHRegGetBoolValueFromHKCUHKLM(key, L"v", FALSE), "got TRUE\n");
+    ok(pSHRegGetBoolValueFromHKCUHKLM(key, L"v", TRUE), "got FALSE\n");
+
+    data = 5;
+    status = pSHRegSetValue(HKEY_CURRENT_USER, key, L"v", 0, REG_DWORD, &data, sizeof(data));
+    ok(!status, "got %ld\n", status);
+    status = RegOpenKeyExW(HKEY_CURRENT_USER, key, 0, KEY_ALL_ACCESS, &hkey);
+    ok(!status, "got %ld\n", status);
+    size = sizeof(data);
+    data = 0;
+    status = RegQueryValueExW(hkey, L"v", NULL, &type, (BYTE *)&data, &size);
+    ok(!status && type == REG_DWORD && data == 5, "got %ld type %lu data %lu\n", status, type, data);
+
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        RegSetValueExW(hkey, L"v", 0, tests[i].type, tests[i].data, tests[i].size);
+        ok(pSHRegGetBoolValueFromHKCUHKLM(key, L"v", FALSE) == (tests[i].expect == 1), "%u: got TRUE\n", i);
+        ok(pSHRegGetBoolValueFromHKCUHKLM(key, L"v", TRUE) == (tests[i].expect != 0), "%u: got FALSE\n", i);
+    }
+    RegCloseKey(hkey);
+    RegDeleteKeyW(HKEY_CURRENT_USER, key);
+}
+
 START_TEST(ordinal)
 {
     SYSTEMTIME st;
@@ -3168,4 +3227,5 @@ START_TEST(ordinal)
     test_SHSetParentHwnd();
     test_IUnknown_GetClassID();
     test_DllGetVersion();
+    test_registry_hkcu_hklm();
 }
