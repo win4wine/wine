@@ -156,6 +156,7 @@ AddService=Winmgmt,0,WinmgmtService
 AddService=wuauserv,0,wuauService
 AddService=NDIS,0x800,NDISService
 AddService=nsiproxy,0x800,NsiProxyService
+AddService=Tcpip,0x800,TcpipService
 
 [DefaultInstall.ntx86.Services]
 AddService=BITS,0,BITSService
@@ -180,6 +181,7 @@ AddService=Winmgmt,0,WinmgmtService
 AddService=wuauserv,0,wuauService
 AddService=NDIS,0x800,NDISService
 AddService=nsiproxy,0x800,NsiProxyService
+AddService=Tcpip,0x800,TcpipService
 
 [DefaultInstall.ntamd64.Services]
 AddService=BITS,0,BITSService
@@ -204,6 +206,7 @@ AddService=Winmgmt,0,WinmgmtService
 AddService=wuauserv,0,wuauService
 AddService=NDIS,0x800,NDISService
 AddService=nsiproxy,0x800,NsiProxyService
+AddService=Tcpip,0x800,TcpipService
 
 [DefaultInstall.ntarm64.Services]
 AddService=BITS,0,BITSService
@@ -228,6 +231,7 @@ AddService=Winmgmt,0,WinmgmtService
 AddService=wuauserv,0,wuauService
 AddService=NDIS,0x800,NDISService
 AddService=nsiproxy,0x800,NsiProxyService
+AddService=Tcpip,0x800,TcpipService
 
 [Strings]
 MciExtStr="Software\Microsoft\Windows NT\CurrentVersion\MCI Extensions"
@@ -979,6 +983,15 @@ LoadOrderGroup="System Bus Extender"
 
 [NDISServiceKeys]
 HKR,,"Tag",0x10001,2
+
+[TcpipService]
+Description="TCP/IP Protocol Driver"
+DisplayName="TCP/IP Protocol Driver"
+ServiceBinary="%12%\tcpip.sys"
+ServiceType=1
+StartType=2
+ErrorControl=1
+LoadOrderGroup="System Bus Extender"
 
 [NsiProxyService]
 AddReg=NsiProxyServiceKeys
