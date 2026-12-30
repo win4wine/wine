@@ -148,6 +148,7 @@ AddService=PlugPlay,0x800,PlugPlayService
 AddService=FontCache3.0.0.0,0,WPFFontCacheService
 AddService=LanmanServer,0,LanmanServerService
 AddService=LanmanWorkstation,0x800,LanmanWorkstationService
+AddService=AudioSrv,0,AudioSrvService
 AddService=FontCache,0,FontCacheService
 AddService=Schedule,0,TaskSchedulerService
 AddService=Winmgmt,0,WinmgmtService
@@ -170,6 +171,7 @@ AddService=PlugPlay,0x800,PlugPlayService
 AddService=FontCache3.0.0.0,0,WPFFontCacheService
 AddService=LanmanServer,0,LanmanServerService
 AddService=LanmanWorkstation,0x800,LanmanWorkstationService
+AddService=AudioSrv,0,AudioSrvService
 AddService=FontCache,0,FontCacheService
 AddService=Schedule,0,TaskSchedulerService
 AddService=Winmgmt,0,WinmgmtService
@@ -192,6 +194,7 @@ AddService=PlugPlay,0x800,PlugPlayService
 AddService=FontCache3.0.0.0,0,WPFFontCacheService
 AddService=LanmanServer,0,LanmanServerService
 AddService=LanmanWorkstation,0x800,LanmanWorkstationService
+AddService=AudioSrv,0,AudioSrvService
 AddService=FontCache,0,FontCacheService
 AddService=Schedule,0,TaskSchedulerService
 AddService=Winmgmt,0,WinmgmtService
@@ -214,6 +217,7 @@ AddService=PlugPlay,0x800,PlugPlayService
 AddService=FontCache3.0.0.0,0,WPFFontCacheService
 AddService=LanmanServer,0,LanmanServerService
 AddService=LanmanWorkstation,0x800,LanmanWorkstationService
+AddService=AudioSrv,0,AudioSrvService
 AddService=FontCache,0,FontCacheService
 AddService=Schedule,0,TaskSchedulerService
 AddService=Winmgmt,0,WinmgmtService
@@ -1113,6 +1117,21 @@ ErrorControl=1
 [LanmanWorkstationServiceKeys]
 HKR,Parameters,"ServiceDll",,"%11%\srvsvc.dll"
 HKLM,%CurrentVersionNT%\SvcHost,"LocalServiceNetworkRestricted",0x00010008,"LanmanWorkstation"
+
+; win4wine: Windows Audio. Windows 7's notification area shows its volume
+; crossed out while the service does not run. In EventLog's group too.
+[AudioSrvService]
+AddReg=AudioSrvServiceKeys
+Description="Manages audio for Windows-based programs."
+DisplayName="Windows Audio"
+ServiceBinary="%11%\svchost.exe -k LocalServiceNetworkRestricted"
+ServiceType=32
+StartType=2
+ErrorControl=1
+
+[AudioSrvServiceKeys]
+HKR,Parameters,"ServiceDll",,"%11%\audiosrv.dll"
+HKLM,%CurrentVersionNT%\SvcHost,"LocalServiceNetworkRestricted",0x00010008,"AudioSrv"
 
 [FontCacheService]
 AddReg=FontCacheServiceKeys
