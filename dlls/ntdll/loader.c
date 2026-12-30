@@ -3347,6 +3347,60 @@ static BOOL native_module_context(void)
     return ret;
 }
 
+/* The first letter of the DllOverrides value for comctl32 in KEY, under
+ * the current user's key USER ('b' builtin, 'n' native), or 0 for none. */
+static WCHAR comctl32_override( HANDLE user, const WCHAR *key )
+{
+    ULONG buffer[64];
+    KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
+    UNICODE_STRING nameW, valueW = RTL_CONSTANT_STRING( L"comctl32" );
+    OBJECT_ATTRIBUTES attr;
+    ULONG size = sizeof(buffer);
+    WCHAR ret = 0;
+    HANDLE hkey;
+
+    RtlInitUnicodeString( &nameW, key );
+    InitializeObjectAttributes( &attr, &nameW, OBJ_CASE_INSENSITIVE, user, NULL );
+    if (NtOpenKey( &hkey, KEY_READ, &attr )) return 0;
+    if (!NtQueryValueKey( hkey, &valueW, KeyValuePartialInformation, buffer, size, &size ) &&
+        info->Type == REG_SZ && info->DataLength >= sizeof(WCHAR))
+    {
+        const WCHAR *value = (const WCHAR *)info->Data;
+        if (*value == 'b' || *value == 'B') ret = 'b';
+        else if (*value) ret = 'n';
+    }
+    NtClose( hkey );
+    return ret;
+}
+
+/* win4wine: whether the program loads Wine's builtin comctl32 (DllOverrides,
+ * as Wine's own programs in the Windows 7 session have it, its control.exe
+ * among them). Windows 7's Common Controls 6 in C:\w7 would load there as
+ * Wine's version 5, which has none of the user controls (Edit). */
+static BOOL builtin_comctl32( const UNICODE_STRING *image, unsigned int dir )
+{
+    static const WCHAR app[] = L"Software\\Wine\\AppDefaults\\", overrides[] = L"\\DllOverrides";
+    static int builtin = -1;
+    unsigned int len = image->Length / sizeof(WCHAR) - dir;
+    WCHAR key[MAX_PATH + 48], order = 0;
+    HANDLE user;
+
+    if (builtin != -1) return builtin;
+    builtin = 0;
+    if (RtlOpenCurrentUser( KEY_READ, &user )) return FALSE;
+    if (len < MAX_PATH)
+    {
+        wcscpy( key, app );
+        memcpy( key + wcslen( app ), image->Buffer + dir, len * sizeof(WCHAR) );
+        wcscpy( key + wcslen( app ) + len, overrides );
+        order = comctl32_override( user, key );
+    }
+    if (!order) order = comctl32_override( user, L"Software\\Wine\\DllOverrides" );
+    NtClose( user );
+    builtin = order == 'b';
+    return builtin;
+}
+
 /***********************************************************************
  *	shell_comctl32
  *
@@ -3356,7 +3410,9 @@ static BOOL native_module_context(void)
  * DLLs (its shell32 and explorerframe in their file dialogs) take it from
  * C:\w7 (C:\w7\wow64 for 32-bit programs) when they ask for it in their own
  * manifest's context; the programs themselves keep Wine's assembly. A copy
- * there that is a Wine builtin is not used.
+ * there that is a Wine builtin is not used, and a program that loads Wine's
+ * builtin comctl32 (control.exe with Windows 7's applets) keeps Wine's
+ * assembly for its DLLs too.
  */
 /* win4wine: whether the process is one of Windows 7's own programs: an .exe
  * that is not a Wine builtin, where Windows 7 keeps its programs
@@ -3395,7 +3451,8 @@ static WCHAR *shell_comctl32(void)
         memcpy( path, image->Buffer, dir * sizeof(WCHAR) );
         wcscpy( path + dir, L"comctl32.dll" );
     }
-    else if (kind == WIN4WINE_SHELL_WIN7 && (native_module_context() || windows_program( image )))
+    else if (kind == WIN4WINE_SHELL_WIN7 && ((native_module_context() && !builtin_comctl32( image, dir )) ||
+                                             windows_program( image )))
     {
         /* A Windows 7 DLL that another program loaded (the shell's DLLs in its file
          * dialogs) binds to Windows 7's Common Controls 6, the program to Wine's;
