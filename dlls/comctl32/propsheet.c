@@ -3308,6 +3308,32 @@ BOOL WINAPI DestroyPropertySheetPage(HPROPSHEETPAGE hpsp)
     return TRUE;
 }
 
+#if __WINE_COMCTL32_VERSION == 6
+/******************************************************************************
+ *            PROPSHEET_LastChanceApply
+ *
+ * Windows sends PSN_LASTCHANCEAPPLY to every page once OK or Apply has been
+ * handled. Some pages, such as Windows 7's power options, save then.
+ */
+static void PROPSHEET_LastChanceApply(HWND hwndDlg, BOOL ok)
+{
+    PropSheetInfo *psInfo = GetPropW(hwndDlg, PropSheetInfoStr);
+    PSHNOTIFY psn;
+    int i;
+
+    if (!psInfo) return;
+
+    psn.hdr.hwndFrom = hwndDlg;
+    psn.hdr.idFrom = 0;
+    psn.hdr.code = PSN_LASTCHANCEAPPLY;
+    psn.lParam = ok;
+
+    for (i = 0; i < psInfo->nPages; i++)
+        if (psInfo->proppage[i].hwndPage)
+            SendMessageW(psInfo->proppage[i].hwndPage, WM_NOTIFY, 0, (LPARAM)&psn);
+}
+#endif
+
 /******************************************************************************
  *            PROPSHEET_DoCommand
  */
@@ -3342,6 +3368,9 @@ static BOOL PROPSHEET_DoCommand(HWND hwnd, WORD wID)
 	    else
 		EnableWindow(hwndApplyBtn, FALSE);
 
+#if __WINE_COMCTL32_VERSION == 6
+	    PROPSHEET_LastChanceApply(hwnd, wID == IDOK);
+#endif
 	    break;
 	}
 
