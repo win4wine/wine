@@ -3960,6 +3960,7 @@ static UINT get_glyph_index( struct gdi_font *font, UINT glyph )
     unsigned char ch;
 
     if (font_funcs->get_glyph_index( font, &glyph, TRUE )) return glyph;
+    if (glyph > 0xffff) return 0;
 
     if (font->codepage == CP_SYMBOL)
     {
@@ -4151,7 +4152,7 @@ static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
         {
             UINT orig = index;
             index = get_GSUB_vert_glyph( font, index );
-            if (index == orig) tategaki = check_unicode_tategaki( glyph );
+            if (index == orig) tategaki = glyph > 0xffff || check_unicode_tategaki( glyph );
         }
     }
 
@@ -4624,8 +4625,13 @@ static BOOL font_GetTextExtentExPoint( PHYSDEV dev, const WCHAR *str, INT count,
     pthread_mutex_lock( &font_lock );
     for (i = pos = 0; i < count; i++)
     {
-        get_glyph_outline( physdev->font, str[i], GGO_METRICS, NULL, &abc, 0, NULL, NULL );
-        pos += abc.abcA + abc.abcB + abc.abcC;
+        UINT ch = get_text_char( str, count, i, 0 );
+
+        if (ch != TEXT_CHAR_NONE)
+        {
+            get_glyph_outline( physdev->font, ch, GGO_METRICS, NULL, &abc, 0, NULL, NULL );
+            pos += abc.abcA + abc.abcB + abc.abcC;
+        }
         dxs[i] = pos;
     }
     pthread_mutex_unlock( &font_lock );
@@ -5934,15 +5940,16 @@ static RECT get_total_extents( HDC hdc, INT x, INT y, UINT flags, UINT aa_flags,
     reset_bounds( &bounds );
     for (i = 0; i < count; i++)
     {
-        GLYPHMETRICS metrics;
+        GLYPHMETRICS metrics = {0};
+        UINT ch = get_text_char( str, count, i, flags );
 
-        if (get_glyph_bitmap( hdc, str[i], flags, aa_flags, &metrics, NULL )) continue;
+        if (ch != TEXT_CHAR_NONE && get_glyph_bitmap( hdc, ch, flags, aa_flags, &metrics, NULL )) continue;
 
         rect.left   = x + metrics.gmptGlyphOrigin.x;
         rect.top    = y - metrics.gmptGlyphOrigin.y;
         rect.right  = rect.left + metrics.gmBlackBoxX;
         rect.bottom = rect.top  + metrics.gmBlackBoxY;
-        add_bounds_rect( &bounds, &rect );
+        if (ch != TEXT_CHAR_NONE) add_bounds_rect( &bounds, &rect );
 
         if (dx)
         {
@@ -6125,11 +6132,15 @@ BOOL nulldrv_ExtTextOut( PHYSDEV dev, INT x, INT y, UINT flags, const RECT *rect
 
     for (i = 0; i < count; i++)
     {
-        GLYPHMETRICS metrics;
-        struct gdi_image_bits image;
+        GLYPHMETRICS metrics = {0};
+        struct gdi_image_bits image = {0};
+        UINT ch = get_text_char( str, count, i, flags );
 
-        err = get_glyph_bitmap( dev->hdc, str[i], flags, GGO_BITMAP, &metrics, &image );
-        if (err) continue;
+        if (ch != TEXT_CHAR_NONE)
+        {
+            err = get_glyph_bitmap( dev->hdc, ch, flags, GGO_BITMAP, &metrics, &image );
+            if (err) continue;
+        }
 
         if (image.ptr) draw_glyph( dc, x, y, &metrics, &image, (flags & ETO_CLIPPED) ? rect : NULL );
         if (image.free) image.free( &image );
@@ -6645,12 +6656,13 @@ DWORD WINAPI NtGdiGetGlyphOutline( HDC hdc, UINT ch, UINT format, GLYPHMETRICS *
     TRACE( "(%p, %04x, %04x, %p, %d, %p, %p)\n", hdc, ch, format, metrics, size, buffer, mat2 );
 
     if (!mat2) return GDI_ERROR;
+    if (ch > 0x2ffff || (format & GGO_GLYPH_INDEX)) ch &= 0xffff;  /* see get_text_char */
 
     dc = get_dc_ptr(hdc);
     if(!dc) return GDI_ERROR;
 
     dev = GET_DC_PHYSDEV( dc, pGetGlyphOutline );
-    ret = dev->funcs->pGetGlyphOutline( dev, ch & 0xffff, format, metrics, size, buffer, mat2 );
+    ret = dev->funcs->pGetGlyphOutline( dev, ch, format, metrics, size, buffer, mat2 );
     release_dc_ptr( dc );
     return ret;
 }

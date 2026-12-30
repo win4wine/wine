@@ -42,6 +42,8 @@ enum glyph_type
 {
     GLYPH_INDEX,
     GLYPH_WCHAR,
+    GLYPH_PLANE1,  /* U+1xxxx */
+    GLYPH_PLANE2,  /* U+2xxxx */
     GLYPH_NBTYPES
 };
 
@@ -644,12 +646,18 @@ void release_cached_font( struct cached_font *font )
     if (font) InterlockedDecrement( &font->ref );
 }
 
+static inline enum glyph_type get_glyph_type( UINT index, UINT flags )
+{
+    if (flags & ETO_GLYPH_INDEX) return GLYPH_INDEX;
+    return GLYPH_WCHAR + (index >> 16);
+}
+
 static struct cached_glyph *add_cached_glyph( struct cached_font *font, UINT index, UINT flags,
                                               struct cached_glyph *glyph, UINT size )
 {
     struct cached_glyph *ret;
-    enum glyph_type type = (flags & ETO_GLYPH_INDEX) ? GLYPH_INDEX : GLYPH_WCHAR;
-    UINT page = index / GLYPH_CACHE_PAGE_SIZE;
+    enum glyph_type type = get_glyph_type( index, flags );
+    UINT page = (index & 0xffff) / GLYPH_CACHE_PAGE_SIZE;
     UINT entry = index % GLYPH_CACHE_PAGE_SIZE;
 
     if (!font->glyphs[type][page])
@@ -679,8 +687,8 @@ static struct cached_glyph *add_cached_glyph( struct cached_font *font, UINT ind
 
 static struct cached_glyph *get_cached_glyph( struct cached_font *font, UINT index, UINT flags )
 {
-    enum glyph_type type = (flags & ETO_GLYPH_INDEX) ? GLYPH_INDEX : GLYPH_WCHAR;
-    UINT page = index / GLYPH_CACHE_PAGE_SIZE;
+    enum glyph_type type = get_glyph_type( index, flags );
+    UINT page = (index & 0xffff) / GLYPH_CACHE_PAGE_SIZE;
 
     if (!font->glyphs[type][page]) return NULL;
     return font->glyphs[type][page][index % GLYPH_CACHE_PAGE_SIZE];
@@ -861,8 +869,21 @@ static void render_string( DC *dc, dib_info *dib, struct cached_font *font, INT 
 
     for (i = 0; i < count; i++)
     {
-        if (!(glyph = get_cached_glyph( font, str[i], flags )) &&
-            !(glyph = cache_glyph_bitmap( dc, font, str[i], flags ))) continue;
+        UINT ch = get_text_char( str, count, i, flags );
+
+        if (ch == TEXT_CHAR_NONE)
+        {
+            if (dx && (flags & ETO_PDY))
+            {
+                x += dx[ i * 2 ];
+                y += dx[ i * 2 + 1];
+            }
+            else if (dx) x += dx[ i ];
+            continue;
+        }
+
+        if (!(glyph = get_cached_glyph( font, ch, flags )) &&
+            !(glyph = cache_glyph_bitmap( dc, font, ch, flags ))) continue;
 
         glyph_dib.width       = glyph->metrics.gmBlackBoxX;
         glyph_dib.height      = glyph->metrics.gmBlackBoxY;

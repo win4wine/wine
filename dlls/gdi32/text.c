@@ -1971,7 +1971,8 @@ DWORD WINAPI GetGlyphOutlineA( HDC hdc, UINT ch, UINT format, GLYPHMETRICS *metr
 DWORD WINAPI GetGlyphOutlineW( HDC hdc, UINT ch, UINT format, GLYPHMETRICS *metrics,
                                DWORD size, void *buffer, const MAT2 *mat2 )
 {
-    return NtGdiGetGlyphOutline( hdc, ch, format, metrics, size, buffer, mat2, FALSE );
+    /* only the lower 16 bits count; win32u takes surrogate pairs as one character */
+    return NtGdiGetGlyphOutline( hdc, ch & 0xffff, format, metrics, size, buffer, mat2, FALSE );
 }
 
 /*************************************************************************

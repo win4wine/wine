@@ -233,6 +233,25 @@ struct gdi_dc_funcs
 #define GDI_PRIORITY_DIB_DRV       300  /* the DIB driver */
 #define GDI_PRIORITY_PATH_DRV      400  /* the path driver */
 
+/* The character to draw for str[i]: both halves of a surrogate pair are one
+   character, drawn for the first half. The second half has nothing to draw. */
+#define TEXT_CHAR_NONE (~0u)
+
+static inline UINT get_text_char( const WCHAR *str, UINT count, UINT i, UINT flags )
+{
+    UINT ch = str[i];
+
+    if ((ch & 0xf800) != 0xd800 || (flags & ETO_GLYPH_INDEX)) return ch;
+    if (ch < 0xdc00)
+    {
+        /* planes 1 and 2 only: the others have hardly any characters, and no font */
+        if (ch < 0xd880 && i + 1 < count && (str[i + 1] & 0xfc00) == 0xdc00)
+            return 0x10000 + ((ch - 0xd800) << 10) + (str[i + 1] - 0xdc00);
+    }
+    else if (i && str[i - 1] >= 0xd800 && str[i - 1] < 0xd880) return TEXT_CHAR_NONE;
+    return ch;
+}
+
 static inline PHYSDEV get_physdev_entry_point( PHYSDEV dev, size_t offset )
 {
     while (!((void **)dev->funcs)[offset / sizeof(void *)]) dev = dev->next;

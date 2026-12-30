@@ -119,7 +119,7 @@ typedef struct
 
 #define INITIAL_REALIZED_BUF_SIZE 128
 
-enum glyph_type { GLYPH_INDEX, GLYPH_WCHAR, GLYPH_NBTYPES };
+enum glyph_type { GLYPH_INDEX, GLYPH_WCHAR, GLYPH_PLANE1, GLYPH_PLANE2, GLYPH_NBTYPES };
 
 typedef enum { AA_None = 0, AA_Grey, AA_RGB, AA_BGR, AA_VRGB, AA_VBGR, AA_MAXVALUE } AA_Type;
 
@@ -1049,7 +1049,7 @@ static void xrenderdrv_SetDeviceClipping( PHYSDEV dev, HRGN rgn, HRGN monitor_rg
  */
 static void UploadGlyph(struct xrender_physdev *physDev, UINT glyph, enum glyph_type type)
 {
-    unsigned int buflen;
+    unsigned int buflen, code;
     char *buf;
     Glyph gid;
     GLYPHMETRICS gm;
@@ -1095,6 +1095,10 @@ static void UploadGlyph(struct xrender_physdev *physDev, UINT glyph, enum glyph_
     }
     formatEntry = entry->format[type][format];
 
+    /* the entries of the types for planes 1 and 2 are the lower 16 bits */
+    code = glyph;
+    glyph &= 0xffff;
+
     if(formatEntry->nrealized <= glyph) {
         size_t new_size = (glyph / 128 + 1) * 128;
 
@@ -1138,7 +1142,7 @@ static void UploadGlyph(struct xrender_physdev *physDev, UINT glyph, enum glyph_
 
     buf = calloc( 1, buflen );
     if (buflen)
-        NtGdiGetGlyphOutline( physDev->dev.hdc, glyph, ggo_format, &gm, buflen, buf, &identity, FALSE );
+        NtGdiGetGlyphOutline( physDev->dev.hdc, code, ggo_format, &gm, buflen, buf, &identity, FALSE );
     else
         gm.gmBlackBoxX = gm.gmBlackBoxY = 0;  /* empty glyph */
     formatEntry->realized[glyph] = TRUE;
@@ -1315,6 +1319,21 @@ static Picture get_mask_pict( int alpha )
     return pict;
 }
 
+static inline enum glyph_type get_glyph_type( UINT ch, UINT flags )
+{
+    if (flags & ETO_GLYPH_INDEX) return GLYPH_INDEX;
+    return GLYPH_WCHAR + (ch >> 16);
+}
+
+/* the cached glyphs that hold a character, NULL if it is not there yet */
+static gsCacheEntryFormat *get_realized_glyph( gsCacheEntry *entry, UINT ch, UINT flags, UINT aa_flags )
+{
+    gsCacheEntryFormat *ret = entry->format[get_glyph_type( ch, flags )][aa_type_from_flags( aa_flags )];
+
+    ch &= 0xffff;
+    return ret && ch < ret->nrealized && ret->realized[ch] ? ret : NULL;
+}
+
 /***********************************************************************
  *           xrenderdrv_ExtTextOut
  */
@@ -1323,7 +1342,7 @@ static BOOL xrenderdrv_ExtTextOut( PHYSDEV dev, INT x, INT y, UINT flags,
 {
     struct xrender_physdev *physdev = get_xrender_dev( dev );
     gsCacheEntry *entry;
-    gsCacheEntryFormat *formatEntry;
+    gsCacheEntryFormat *formatEntry, *glyphs;
     unsigned int idx;
     DWORD text_color;
     Picture pict, tile_pict = 0;
@@ -1332,7 +1351,8 @@ static BOOL xrenderdrv_ExtTextOut( PHYSDEV dev, INT x, INT y, UINT flags,
     int render_op = PictOpOver;
     XRenderColor col;
     RECT rect, bounds;
-    enum glyph_type type = (flags & ETO_GLYPH_INDEX) ? GLYPH_INDEX : GLYPH_WCHAR;
+    UINT aa_flags, ch, nb_elts = 0;
+    WCHAR *chars;
 
     NtGdiGetDCDword( physdev->dev.hdc, NtGdiGetTextColor, &text_color );
     get_xrender_color( physdev, text_color, &col );
@@ -1366,17 +1386,23 @@ static BOOL xrenderdrv_ExtTextOut( PHYSDEV dev, INT x, INT y, UINT flags,
     pthread_mutex_lock( &xrender_mutex );
 
     entry = glyphsetCache + physdev->cache_index;
-    formatEntry = entry->format[type][aa_type_from_flags( physdev->aa_flags )];
+    formatEntry = NULL;
 
-    for(idx = 0; idx < count; idx++) {
-        if( !formatEntry ) {
-	    UploadGlyph(physdev, wstr[idx], type);
-            /* re-evaluate format entry since aa_flags may have changed */
-            formatEntry = entry->format[type][aa_type_from_flags( physdev->aa_flags )];
-        } else if( wstr[idx] >= formatEntry->nrealized || formatEntry->realized[wstr[idx]] == FALSE) {
-	    UploadGlyph(physdev, wstr[idx], type);
-	}
-    }
+    do  /* aa_flags may change while uploading: all glyphs are needed in the same format */
+    {
+        aa_flags = physdev->aa_flags;
+        for (idx = 0; idx < count; idx++)
+        {
+            if ((ch = get_text_char( wstr, count, idx, flags )) == TEXT_CHAR_NONE) continue;
+            if (!(glyphs = get_realized_glyph( entry, ch, flags, aa_flags )))
+            {
+                UploadGlyph( physdev, ch, get_glyph_type( ch, flags ));
+                if (aa_flags != physdev->aa_flags) break;
+                glyphs = get_realized_glyph( entry, ch, flags, aa_flags );
+            }
+            if (glyphs) formatEntry = glyphs;
+        }
+    } while (aa_flags != physdev->aa_flags);
     if (!formatEntry)
     {
         WARN("could not upload requested glyphs\n");
@@ -1387,7 +1413,8 @@ static BOOL xrenderdrv_ExtTextOut( PHYSDEV dev, INT x, INT y, UINT flags,
     TRACE("Writing %s at %d,%d\n", debugstr_wn(wstr,count),
            physdev->x11dev->dc_rect.left + x, physdev->x11dev->dc_rect.top + y);
 
-    elts = malloc( sizeof(XGlyphElt16) * count );
+    elts = malloc( (sizeof(XGlyphElt16) + sizeof(WCHAR)) * count );
+    chars = (WCHAR *)(elts + count);
 
     /* There's a bug in XRenderCompositeText that ignores the xDst and yDst parameters.
        So we pass zeros to the function and move to our starting position using the first
@@ -1408,27 +1435,39 @@ static BOOL xrenderdrv_ExtTextOut( PHYSDEV dev, INT x, INT y, UINT flags,
     reset_bounds( &bounds );
     for(idx = 0; idx < count; idx++)
     {
-        elts[idx].glyphset = formatEntry->glyphset;
-        elts[idx].chars = wstr + idx;
-        elts[idx].nchars = 1;
-        elts[idx].xOff = desired.x - current.x;
-        elts[idx].yOff = desired.y - current.y;
-
-        current.x += (elts[idx].xOff + formatEntry->gis[wstr[idx]].xOff);
-        current.y += (elts[idx].yOff + formatEntry->gis[wstr[idx]].yOff);
-
-        rect.left   = desired.x - physdev->x11dev->dc_rect.left - formatEntry->gis[wstr[idx]].x;
-        rect.top    = desired.y - physdev->x11dev->dc_rect.top - formatEntry->gis[wstr[idx]].y;
-        rect.right  = rect.left + formatEntry->gis[wstr[idx]].width;
-        rect.bottom = rect.top  + formatEntry->gis[wstr[idx]].height;
-        add_bounds_rect( &bounds, &rect );
-
-        if(!lpDx)
+        ch = get_text_char( wstr, count, idx, flags );
+        if (ch != TEXT_CHAR_NONE && (glyphs = get_realized_glyph( entry, ch, flags, aa_flags )))
         {
-            desired.x += formatEntry->gis[wstr[idx]].xOff;
-            desired.y += formatEntry->gis[wstr[idx]].yOff;
+            XGlyphElt16 *elt = &elts[nb_elts];
+            const XGlyphInfo *gi;
+
+            chars[nb_elts] = ch & 0xffff;
+            gi = &glyphs->gis[chars[nb_elts]];
+
+            elt->glyphset = glyphs->glyphset;
+            elt->chars = chars + nb_elts;
+            elt->nchars = 1;
+            elt->xOff = desired.x - current.x;
+            elt->yOff = desired.y - current.y;
+            nb_elts++;
+
+            current.x += elt->xOff + gi->xOff;
+            current.y += elt->yOff + gi->yOff;
+
+            rect.left   = desired.x - physdev->x11dev->dc_rect.left - gi->x;
+            rect.top    = desired.y - physdev->x11dev->dc_rect.top - gi->y;
+            rect.right  = rect.left + gi->width;
+            rect.bottom = rect.top  + gi->height;
+            add_bounds_rect( &bounds, &rect );
+
+            if (!lpDx)
+            {
+                desired.x += gi->xOff;
+                desired.y += gi->yOff;
+            }
         }
-        else
+
+        if (lpDx)
         {
             if(flags & ETO_PDY)
             {
@@ -1448,7 +1487,7 @@ static BOOL xrenderdrv_ExtTextOut( PHYSDEV dev, INT x, INT y, UINT flags,
                             tile_pict,
                             pict,
                             formatEntry->font_format,
-                            0, 0, 0, 0, elts, count);
+                            0, 0, 0, 0, elts, nb_elts);
     free( elts );
 
     pthread_mutex_unlock( &xrender_mutex );
