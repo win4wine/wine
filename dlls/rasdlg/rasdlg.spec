@@ -22,9 +22,9 @@
 @ stub RasSrvIsConnectionConnected
 @ stub RasSrvIsServiceRunning
 @ stub RasSrvQueryShowIcon
-@ stub RasUserEnableManualDial
-@ stub RasUserGetManualDial
-@ stub RasUserPrefsDlg
+@ stdcall RasUserEnableManualDial(ptr long long)
+@ stdcall RasUserGetManualDial(ptr long ptr)
+@ stdcall RasUserPrefsDlg(ptr)
 @ stub RasWizCreateNewEntry
 @ stub RasWizGetNCCFlags
 @ stub RasWizGetSuggestedEntryName

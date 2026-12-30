@@ -32,3 +32,28 @@ BOOL WINAPI RasEntryDlgW(LPWSTR phonebook, LPWSTR entry, RASENTRYDLGW *lpInfo)
     FIXME("(%s %s %p) stub\n", debugstr_w(phonebook), debugstr_w(entry), lpInfo);
     return FALSE;
 }
+
+/* Operator-assisted dialing, a setting of Network Connections' Advanced menu
+ * (Windows 7's netshell.dll asks for it). As on Windows 7 without the setting
+ * (a probe on the reference machine): off, and 0 for the user's setting
+ * (flag 0); for the logon's (flag 1) ERROR_ACCESS_DENIED for one who is not
+ * an administrator, the value written FALSE all the same. Here 0 for both,
+ * as for an administrator. */
+DWORD WINAPI RasUserGetManualDial(HWND hwnd, BOOL logon, BOOL *enabled)
+{
+    TRACE("(%p %d %p)\n", hwnd, logon, enabled);
+    if (enabled) *enabled = FALSE;
+    return 0;
+}
+
+DWORD WINAPI RasUserEnableManualDial(HWND hwnd, BOOL logon, BOOL enable)
+{
+    FIXME("(%p %d %d) stub\n", hwnd, logon, enable);
+    return 0;
+}
+
+DWORD WINAPI RasUserPrefsDlg(HWND hwnd)
+{
+    FIXME("(%p) stub\n", hwnd);
+    return 0;
+}
