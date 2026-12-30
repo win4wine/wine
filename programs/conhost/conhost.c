@@ -3174,9 +3174,12 @@ int __cdecl wmain(int argc, WCHAR *argv[])
     else
     {
         STARTUPINFOW si;
+        WCHAR title[1024];
         if (!init_window( &console )) return 1;
         GetStartupInfoW( &si );
-        set_console_title( &console, si.lpTitle, wcslen( si.lpTitle ) * sizeof(WCHAR) );
+        get_startup_title( &si, title, ARRAY_SIZE(title) );
+        set_console_title( &console, title, wcslen( title ) * sizeof(WCHAR) );
+        set_startup_icon( &console, &si );
         ShowWindow( console.win, (si.dwFlags & STARTF_USESHOWWINDOW) ? si.wShowWindow : SW_SHOW );
     }
 

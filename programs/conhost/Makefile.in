@@ -1,5 +1,5 @@
 MODULE    = conhost.exe
-IMPORTS   = user32 gdi32 advapi32
+IMPORTS   = user32 gdi32 advapi32 shlwapi
 DELAYIMPORTS = comctl32 winmm
 ENABLE_ARCHS = $(HOST_ARCH)
 

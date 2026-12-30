@@ -23,6 +23,7 @@
 
 #include <commctrl.h>
 #include <winreg.h>
+#include <shlwapi.h>
 
 #include "wine/debug.h"
 #include "wine/win4wine.h"
@@ -2491,6 +2492,136 @@ void update_window_region( struct console *console, const RECT *update )
     window_rect->right  = max( window_rect->right,  update->right );
     window_rect->bottom = max( window_rect->bottom, update->bottom );
     update_window_config( console, TRUE );
+}
+
+/* The title of a console that was opened with a shortcut (STARTF_TITLEISLINKNAME)
+ * is the shortcut's name in its folder, as on Windows. */
+void get_startup_title( const STARTUPINFOW *si, WCHAR *title, unsigned int size )
+{
+    WCHAR ini[MAX_PATH], value[MAX_PATH], *ext;
+    const WCHAR *name;
+
+    lstrcpynW( title, si->lpTitle ? si->lpTitle : L"", size );
+    if (!si->lpTitle || !(si->dwFlags & STARTF_TITLEISLINKNAME)) return;
+
+    name = wcsrchr( si->lpTitle, '\\' );
+    name = name ? name + 1 : si->lpTitle;
+    if (name > si->lpTitle && name - si->lpTitle + ARRAY_SIZE(L"desktop.ini") <= ARRAY_SIZE(ini))
+    {
+        /* the localized one, as for the Start menu's items */
+        lstrcpynW( ini, si->lpTitle, name - si->lpTitle + 1 );
+        wcscat( ini, L"desktop.ini" );
+        if (GetPrivateProfileStringW( L"LocalizedFileNames", name, NULL, value, ARRAY_SIZE(value), ini ) &&
+            SUCCEEDED(SHLoadIndirectString( value, title, size, NULL )) && title[0])
+            return;
+    }
+    lstrcpynW( title, name, size );
+    if ((ext = wcsrchr( title, '.' )) && (!wcsicmp( ext, L".lnk" ) || !wcsicmp( ext, L".pif" ))) *ext = 0;
+}
+
+static BOOL read_file( HANDLE file, void *buffer, DWORD size )
+{
+    DWORD read;
+    return ReadFile( file, buffer, size, &read, NULL ) && read == size;
+}
+
+/* The icon that a shortcut names itself (the public shell link file format). */
+static BOOL get_link_icon( const WCHAR *link, WCHAR *path, int *index )
+{
+    enum { HAS_IDLIST = 1, HAS_LINKINFO = 2, HAS_NAME = 4, HAS_ICON = 0x40, IS_UNICODE = 0x80 };
+    DWORD header[19], size, flag;
+    WCHAR text[MAX_PATH];
+    char textA[MAX_PATH];
+    BOOL ret = FALSE;
+    HANDLE file;
+    WORD len;
+
+    file = CreateFileW( link, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        NULL, OPEN_EXISTING, 0, 0 );
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    if (!read_file( file, header, sizeof(header) ) || header[0] != sizeof(header) || !(header[5] & HAS_ICON)) goto done;
+    *index = header[14];
+    if (header[5] & HAS_IDLIST)
+    {
+        if (!read_file( file, &len, sizeof(len) )) goto done;
+        SetFilePointer( file, len, NULL, FILE_CURRENT );
+    }
+    if (header[5] & HAS_LINKINFO)
+    {
+        if (!read_file( file, &size, sizeof(size) ) || size < sizeof(size) || size > 0x100000) goto done;
+        SetFilePointer( file, size - sizeof(size), NULL, FILE_CURRENT );
+    }
+    /* the name, relative path, working directory and arguments come first */
+    for (flag = HAS_NAME; flag <= HAS_ICON; flag <<= 1)
+    {
+        if (!(header[5] & flag)) continue;
+        if (!read_file( file, &len, sizeof(len) )) goto done;
+        size = header[5] & IS_UNICODE ? len * sizeof(WCHAR) : len;
+        if (flag != HAS_ICON) SetFilePointer( file, size, NULL, FILE_CURRENT );
+        else if (len && len < MAX_PATH)
+        {
+            if (header[5] & IS_UNICODE) ret = read_file( file, text, size );
+            else if (read_file( file, textA, size ))
+                ret = (len = MultiByteToWideChar( CP_ACP, 0, textA, len, text, MAX_PATH - 1 )) != 0;
+        }
+    }
+    if (ret)
+    {
+        text[len] = 0;
+        ret = ExpandEnvironmentStringsW( text, path, MAX_PATH ) - 1 < MAX_PATH;
+    }
+
+done:
+    CloseHandle( file );
+    return ret;
+}
+
+static BOOL set_window_icon( struct console *console, const WCHAR *path, int index )
+{
+    WCHAR directory[MAX_PATH], redirected[MAX_PATH];
+    HICON large_icon = 0, small_icon = 0;
+    UINT len;
+
+    /* All shells but Windows 7's are 32-bit programs: what they and their
+     * shortcuts call system32 is syswow64 for this one. */
+    if (win4wine_external_shell() && win4wine_shell() != WIN4WINE_SHELL_WIN7 &&
+        (len = GetSystemDirectoryW( directory, MAX_PATH )) && len < MAX_PATH &&
+        !wcsnicmp( path, directory, len ) && path[len] == '\\' &&
+        (len = GetSystemWow64DirectoryW( redirected, MAX_PATH )) &&
+        len + wcslen( path + wcslen( directory )) < MAX_PATH)
+    {
+        wcscat( redirected, path + wcslen( directory ));
+        if (GetFileAttributesW( redirected ) != INVALID_FILE_ATTRIBUTES) path = redirected;
+    }
+
+    PrivateExtractIconsW( path, index, GetSystemMetrics( SM_CXICON ), GetSystemMetrics( SM_CYICON ),
+                          &large_icon, NULL, 1, 0 );
+    PrivateExtractIconsW( path, index, GetSystemMetrics( SM_CXSMICON ), GetSystemMetrics( SM_CYSMICON ),
+                          &small_icon, NULL, 1, 0 );
+    if (!large_icon && !small_icon) return FALSE;
+    SendMessageW( console->win, WM_SETICON, ICON_BIG, (LPARAM)large_icon );
+    SendMessageW( console->win, WM_SETICON, ICON_SMALL, (LPARAM)small_icon );
+    return TRUE;
+}
+
+/* The icon of the shortcut, or else of the program that the console is for:
+ * the one that started this process. */
+void set_startup_icon( struct console *console, const STARTUPINFOW *si )
+{
+    PROCESS_BASIC_INFORMATION info;
+    DWORD size = MAX_PATH;
+    WCHAR path[MAX_PATH];
+    HANDLE process;
+    int index;
+
+    if ((si->dwFlags & STARTF_TITLEISLINKNAME) && si->lpTitle && get_link_icon( si->lpTitle, path, &index ) &&
+        set_window_icon( console, path, index ))
+        return;
+
+    if (NtQueryInformationProcess( GetCurrentProcess(), ProcessBasicInformation, &info, sizeof(info), NULL )) return;
+    if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, info.InheritedFromUniqueProcessId ))) return;
+    if (QueryFullProcessImageNameW( process, 0, path, &size )) set_window_icon( console, path, 0 );
+    CloseHandle( process );
 }
 
 BOOL init_window( struct console *console )

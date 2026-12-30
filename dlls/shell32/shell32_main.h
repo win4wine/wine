@@ -278,4 +278,7 @@ WCHAR *shell_get_resource_string(UINT id);
 /* win4wine: Windows 7's shell32.dll.mui in its shell session (control.c) */
 HMODULE win7_shell32_resources(void);
 
+/* not in the headers of Windows: lpClass is the shortcut's path */
+#define SEE_MASK_HASLINKNAME 0x00010000
+
 #endif

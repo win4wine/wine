@@ -342,6 +342,12 @@ static UINT_PTR SHELL_ExecuteW(const WCHAR *lpCmd, WCHAR *env, BOOL shWait,
     startup.cb = sizeof(STARTUPINFOW);
     startup.dwFlags = STARTF_USESHOWWINDOW;
     startup.wShowWindow = psei->nShow;
+    if ((psei->fMask & SEE_MASK_HASLINKNAME) && psei->lpClass)
+    {
+        /* opened with a shortcut (ShellLink_InvokeCommand): a console shows its name and icon */
+        startup.dwFlags |= STARTF_TITLEISLINKNAME;
+        startup.lpTitle = (WCHAR *)psei->lpClass;
+    }
     dwCreationFlags = CREATE_UNICODE_ENVIRONMENT;
     if (!(psei->fMask & SEE_MASK_NO_CONSOLE))
         dwCreationFlags |= CREATE_NEW_CONSOLE;

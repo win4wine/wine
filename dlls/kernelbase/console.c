@@ -458,7 +458,10 @@ static BOOL alloc_console( BOOL headless )
         console_si.StartupInfo.wShowWindow = app_si.wShowWindow;
     }
     if (app_si.lpTitle)
+    {
         console_si.StartupInfo.lpTitle = app_si.lpTitle;
+        console_si.StartupInfo.dwFlags |= app_si.dwFlags & STARTF_TITLEISLINKNAME;
+    }
     else if (GetModuleFileNameW(0, buffer, ARRAY_SIZE(buffer)))
     {
         buffer[ARRAY_SIZE(buffer) - 1] = 0;
