@@ -93,7 +93,7 @@ static void *libcups_handle;
     DO_FUNC(cupsServer); \
     DO_FUNC(cupsSetPasswordCB2); \
     DO_FUNC(cupsUser); \
-    DO_FUNC(httpAssembleURIf); \
+    DO_FUNC(httpAssembleURI); \
     DO_FUNC(httpClose); \
     DO_FUNC(httpClearFields); \
     DO_FUNC(httpConnect2); \
@@ -101,7 +101,6 @@ static void *libcups_handle;
     DO_FUNC(httpGetFd); \
     DO_FUNC(httpGetLength2); \
     DO_FUNC(httpRead2); \
-    DO_FUNC(httpSetTimeout); \
     DO_FUNC(httpUpdate); \
     DO_FUNC(httpWait); \
     DO_FUNC(ippAddInteger); \
@@ -118,13 +117,15 @@ static void *libcups_handle;
     DO_FUNC(ippPort);
 #define CUPS_OPT_FUNCS \
     DO_FUNC(cupsGetPPD); \
-    DO_FUNC(cupsGetPPD3);
+    DO_FUNC(cupsGetPPD3); \
+    DO_FUNC(httpSetTimeout);
 
 #define DO_FUNC(f) static typeof(f) *p##f
 CUPS_FUNCS;
 #undef DO_FUNC
 static const char *  (*pcupsGetPPD)(const char *);
 static http_status_t (*pcupsGetPPD3)(http_t *, const char *, time_t *, char *, size_t);
+static typeof(httpSetTimeout) *phttpSetTimeout;
 
 #endif /* SONAME_LIBCUPS */
 
@@ -213,7 +214,7 @@ static http_t *cups_connect( void )
         phttpClose( http );
         return NULL;
     }
-    phttpSetTimeout( http, 2.0, cups_timed_out, NULL );
+    if (phttpSetTimeout) phttpSetTimeout( http, 2.0, cups_timed_out, NULL );
     return http;
 }
 
@@ -639,7 +640,7 @@ static NTSTATUS cups_request( void *args )
 {
     const struct cups_request_params *params = args;
 #ifdef SONAME_LIBCUPS
-    char *queue, uri[1024];
+    char *queue, uri[1024], resource[1024];
     ipp_status_t error;
     BOOL job_op, ok;
     ipp_op_t op = 0;
@@ -682,8 +683,8 @@ static NTSTATUS cups_request( void *args )
     {
         ipp_t *request = pippNewRequest( op ), *response;
 
-        phttpAssembleURIf( HTTP_URI_CODING_ALL, uri, sizeof(uri), "ipp", NULL, "localhost", 0,
-                           "/printers/%s", queue );
+        snprintf( resource, sizeof(resource), "/printers/%s", queue );
+        phttpAssembleURI( HTTP_URI_CODING_ALL, uri, sizeof(uri), "ipp", NULL, "localhost", 0, resource );
         pippAddString( request, IPP_TAG_OPERATION, IPP_TAG_URI, "printer-uri", NULL, uri );
         if (job_op) pippAddInteger( request, IPP_TAG_OPERATION, IPP_TAG_INTEGER, "job-id", params->job );
         pippAddString( request, IPP_TAG_OPERATION, IPP_TAG_NAME, "requesting-user-name", NULL, pcupsUser() );
