@@ -182,6 +182,14 @@ void set_impersonating( HANDLE thread, BOOL impersonating )
     else if (impersonating) WriteNoFence( &other_impersonated, TRUE );
 }
 
+/* whether the calling thread surely has no token of its own */
+BOOL is_not_impersonating(void)
+{
+    return win4wine_external_shell() && !get_thread_data()->impersonating &&
+           !ReadNoFence( &other_impersonated ) &&
+           !__atomic_load_n( &get_shared_changes( user_shared_data )->foreign_tokens, __ATOMIC_SEQ_CST );
+}
+
 static struct missing_key *missing_key_entry( const struct missing_key *key )
 {
     unsigned int i, hash = HandleToULong( key->root ) ^ key->access;

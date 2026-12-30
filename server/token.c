@@ -38,6 +38,9 @@
 #include "process.h"
 #include "request.h"
 #include "security.h"
+#include "file.h"
+#include "ddk/wdm.h"
+#include "wine/shared_changes.h"
 
 #define MAX_SUBAUTH_COUNT 1
 
@@ -187,6 +190,9 @@ void security_set_thread_token( struct thread *thread, obj_handle_t handle )
             if (thread->token)
                 release_object( thread->token );
             thread->token = token;
+            /* win4wine: the thread does not know */
+            if (thread != current && user_shared_data)
+                __atomic_add_fetch( &get_shared_changes( user_shared_data )->foreign_tokens, 1, __ATOMIC_SEQ_CST );
         }
     }
 }

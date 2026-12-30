@@ -205,6 +205,9 @@ NTSTATUS WINAPI NtOpenThreadTokenEx( HANDLE thread, DWORD access, BOOLEAN self, 
 
     *handle = 0;
 
+    /* win4wine: COM and the registry's classes ask each time */
+    if (thread == GetCurrentThread() && is_not_impersonating()) return STATUS_NO_TOKEN;
+
     SERVER_START_REQ( open_token )
     {
         req->handle     = wine_server_obj_handle( thread );

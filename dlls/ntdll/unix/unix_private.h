@@ -342,6 +342,7 @@ extern void missing_keys_forget_root( HANDLE handle );
 extern void forget_key_handle( HANDLE handle );
 extern BOOL is_key_aside( HANDLE handle );
 extern void set_impersonating( HANDLE thread, BOOL impersonating );
+extern BOOL is_not_impersonating(void);
 extern BOOL set_key_aside( HANDLE *handle, NTSTATUS *status );
 extern void virtual_init_user_shared_data(void);
 extern NTSTATUS virtual_handle_fault( struct thread_data *data, EXCEPTION_RECORD *rec, void *stack );

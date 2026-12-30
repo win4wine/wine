@@ -21,6 +21,7 @@ struct shared_changes
     LONG winevents[2];    /* events some WinEvent hook was ever set for: see winevent_bit */
     LONG child_winevents[2];  /* the same, without the hooks with WINEVENT_TOPLEVEL_ONLY */
     LONG registry_values; /* counts registry values that were set or deleted */
+    LONG foreign_tokens;  /* counts tokens that a thread got from another one */
 };
 
 #define SHARED_CHANGES_OFFSET 0xf00
