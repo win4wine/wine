@@ -235,6 +235,11 @@ static inline struct key *get_parent( const struct key *key )
 /* dump the full path of a key */
 static void dump_path( const struct key *key, const struct key *base, FILE *f )
 {
+    if (!key->obj.name)  /* deleted, but still open */
+    {
+        fprintf( f, "<deleted>" );
+        return;
+    }
     if (get_parent( key ) && get_parent( key ) != base)
     {
         dump_path( get_parent( key ), base, f );
