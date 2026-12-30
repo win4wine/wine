@@ -458,25 +458,40 @@ static ULONG WINAPI directwriterlock_Release(IDirectWriterLock *iface)
   return IStorage_Release(&This->IStorage_iface);
 }
 
+static HRESULT StorageImpl_TryWriteAccess(StorageBaseImpl *base);
+static void StorageImpl_DropWriteAccess(StorageBaseImpl *base);
+
 static HRESULT WINAPI directwriterlock_WaitForWriteAccess(IDirectWriterLock *iface, DWORD timeout)
 {
   StorageBaseImpl *This = impl_from_IDirectWriterLock(iface);
-  FIXME("%p, %ld: stub\n", This, timeout);
-  return E_NOTIMPL;
+  DWORD start = GetTickCount(), elapsed;
+  HRESULT hr;
+
+  TRACE("%p, %ld\n", This, timeout);
+
+  while ((hr = StorageImpl_TryWriteAccess(This)) == STG_E_INUSE)
+  {
+    elapsed = GetTickCount() - start;
+    if (timeout != INFINITE && elapsed >= timeout) break;
+    Sleep(timeout == INFINITE ? 50 : min(50, timeout - elapsed));
+  }
+  return hr;
 }
 
 static HRESULT WINAPI directwriterlock_ReleaseWriteAccess(IDirectWriterLock *iface)
 {
   StorageBaseImpl *This = impl_from_IDirectWriterLock(iface);
-  FIXME("(%p): stub\n", This);
-  return E_NOTIMPL;
+  TRACE("(%p)\n", This);
+  StorageImpl_DropWriteAccess(This);
+  return S_OK;
 }
 
+/* Windows 7 gives S_FALSE with the access as well as without it. */
 static HRESULT WINAPI directwriterlock_HaveWriteAccess(IDirectWriterLock *iface)
 {
   StorageBaseImpl *This = impl_from_IDirectWriterLock(iface);
-  FIXME("(%p): stub\n", This);
-  return E_NOTIMPL;
+  TRACE("(%p)\n", This);
+  return S_FALSE;
 }
 
 static const IDirectWriterLockVtbl DirectWriterLockVtbl =
@@ -5126,7 +5141,8 @@ static HRESULT StorageImpl_GrabLocks(StorageImpl *This, DWORD openFlags)
         hr = StorageImpl_CheckLockRange(This, RANGELOCK_COMMIT, RANGELOCK_COMMIT, STG_E_LOCKVIOLATION);
 
     if (SUCCEEDED(hr) && (STGM_ACCESS_MODE(openFlags) != STGM_WRITE))
-        hr = StorageImpl_CheckLockRange(This, RANGELOCK_DENY_READ_FIRST, RANGELOCK_DENY_READ_LAST, STG_E_SHAREVIOLATION);
+        hr = StorageImpl_CheckLockRange(This, RANGELOCK_DENY_READ_FIRST, RANGELOCK_DENY_READ_LAST,
+                                        openFlags & STGM_DIRECT_SWMR ? STG_E_LOCKVIOLATION : STG_E_SHAREVIOLATION);
 
     if (SUCCEEDED(hr) && (STGM_ACCESS_MODE(openFlags) != STGM_READ))
         hr = StorageImpl_CheckLockRange(This, RANGELOCK_DENY_WRITE_FIRST, RANGELOCK_DENY_WRITE_LAST, STG_E_SHAREVIOLATION);
@@ -5173,6 +5189,61 @@ static HRESULT StorageImpl_GrabLocks(StorageImpl *This, DWORD openFlags)
     StorageImpl_UnlockRegion(This, offset, cb, LOCK_ONLYONCE);
 
     return hr;
+}
+
+/* The writer of a single-writer, multiple-reader file has write access while
+ * it denies reading and nobody else reads. */
+static HRESULT StorageImpl_TryWriteAccess(StorageBaseImpl *base)
+{
+    StorageImpl *This = (StorageImpl *)base;
+    ULONG start = RANGELOCK_READ_FIRST;
+    ULARGE_INTEGER offset, cb;
+    BOOL supported;
+    HRESULT hr;
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(This->locked_bytes); i++)
+        if (This->locked_bytes[i] >= RANGELOCK_DENY_READ_FIRST && This->locked_bytes[i] <= RANGELOCK_DENY_READ_LAST)
+            return S_OK;
+
+    offset.QuadPart = RANGELOCK_CHECKLOCKS;
+    cb.QuadPart = 1;
+    hr = StorageImpl_LockRegionSync(This, offset, cb, LOCK_ONLYONCE, &supported);
+    if (!supported) return S_OK;
+    if (FAILED(hr)) return hr;
+
+    /* The writer reads too: leave its own byte out. */
+    for (i = 0; i < ARRAY_SIZE(This->locked_bytes); i++)
+    {
+        ULONG own = This->locked_bytes[i];
+        if (own < RANGELOCK_READ_FIRST || own > RANGELOCK_READ_LAST) continue;
+        if (own > start) hr = StorageImpl_CheckLockRange(This, start, own - 1, STG_E_INUSE);
+        start = own + 1;
+        break;
+    }
+    if (SUCCEEDED(hr) && start <= RANGELOCK_READ_LAST)
+        hr = StorageImpl_CheckLockRange(This, start, RANGELOCK_READ_LAST, STG_E_INUSE);
+    if (SUCCEEDED(hr))
+        hr = StorageImpl_LockOne(This, RANGELOCK_DENY_READ_FIRST, RANGELOCK_DENY_READ_LAST);
+
+    StorageImpl_UnlockRegion(This, offset, cb, LOCK_ONLYONCE);
+    return hr;
+}
+
+static void StorageImpl_DropWriteAccess(StorageBaseImpl *base)
+{
+    StorageImpl *This = (StorageImpl *)base;
+    ULARGE_INTEGER offset, cb;
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(This->locked_bytes); i++)
+    {
+        if (This->locked_bytes[i] < RANGELOCK_DENY_READ_FIRST || This->locked_bytes[i] > RANGELOCK_DENY_READ_LAST) continue;
+        offset.QuadPart = This->locked_bytes[i];
+        cb.QuadPart = 1;
+        StorageImpl_UnlockRegion(This, offset, cb, LOCK_ONLYONCE);
+        This->locked_bytes[i] = 0;
+    }
 }
 
 static HRESULT StorageImpl_Flush(StorageBaseImpl *storage)
@@ -5326,7 +5397,7 @@ static HRESULT StorageImpl_Construct(
   This->base.ref = 1;
   This->base.create = create;
 
-  if (openFlags == (STGM_DIRECT_SWMR|STGM_READWRITE|STGM_SHARE_DENY_WRITE))
+  if ((openFlags & ~STGM_CREATE) == (STGM_DIRECT_SWMR|STGM_READWRITE|STGM_SHARE_DENY_WRITE))
     This->base.lockingrole = SWMR_Writer;
   else if (openFlags == (STGM_DIRECT_SWMR|STGM_READ|STGM_SHARE_DENY_NONE))
     This->base.lockingrole = SWMR_Reader;
@@ -8547,8 +8618,10 @@ static HRESULT create_storagefile(
     goto end;
   }
 
-  /* in direct mode, can only use SHARE_EXCLUSIVE */
-  if (!(grfMode & STGM_TRANSACTED) && (STGM_SHARE_MODE(grfMode) != STGM_SHARE_EXCLUSIVE))
+  /* in direct mode, can only use SHARE_EXCLUSIVE, or SHARE_DENY_WRITE as the
+   * writer of a single-writer, multiple-reader file */
+  if (!(grfMode & STGM_TRANSACTED) && (STGM_SHARE_MODE(grfMode) != STGM_SHARE_EXCLUSIVE) &&
+      (grfMode & ~STGM_CREATE) != (STGM_DIRECT_SWMR|STGM_READWRITE|STGM_SHARE_DENY_WRITE))
     goto end;
 
   /* but in transacted mode, any share mode is valid */

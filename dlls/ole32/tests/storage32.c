@@ -3332,12 +3332,12 @@ static void test_direct_swmr(void)
 
     /* it's possible to create in writer mode */
     hr = StgCreateDocfile(fileW, STGM_CREATE | STGM_READWRITE | STGM_SHARE_DENY_WRITE | STGM_DIRECT_SWMR, 0, &stg);
-    todo_wine
     ok(hr == S_OK, "got %08lx\n", hr);
-if (hr == S_OK) {
+    hr = IStorage_QueryInterface(stg, &IID_IDirectWriterLock, (void**)&dwlock);
+    ok(hr == S_OK, "got %08lx\n", hr);
+    IDirectWriterLock_Release(dwlock);
     IStorage_Release(stg);
     DeleteFileW(fileW);
-}
 
     hr = StgCreateDocfile(fileW, STGM_CREATE | STGM_READWRITE | STGM_SHARE_DENY_WRITE | STGM_TRANSACTED, 0, &stg);
     ok(hr == S_OK, "got %08lx\n", hr);
