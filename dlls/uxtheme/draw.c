@@ -150,8 +150,32 @@ static BOOL external_shell_taskbar_background(HWND hwnd, HDC dc, const RECT *cli
     return SUCCEEDED(result);
 }
 
+/* The parent that DrawThemeParentBackground is asking for its background, and
+ * which of the two messages it left to DefWindowProc. */
+struct parent_background
+{
+    HWND parent;
+    UINT unhandled;
+};
+
+DWORD parent_background_tls = TLS_OUT_OF_INDEXES;
+
+void WINAPI UXTHEME_DefWindowProcBackground(HWND hwnd, UINT msg)
+{
+    struct parent_background *pb;
+
+    if (parent_background_tls == TLS_OUT_OF_INDEXES) return;
+    if (!(pb = TlsGetValue(parent_background_tls)) || pb->parent != hwnd) return;
+    pb->unhandled |= msg == WM_ERASEBKGND ? 1 : 2;
+}
+
 /***********************************************************************
  *      DrawThemeParentBackground                           (UXTHEME.@)
+ *
+ * On Windows 7 it answers S_FALSE when the parent leaves both WM_ERASEBKGND
+ * and WM_PRINTCLIENT to DefWindowProc (even if DefWindowProc fills the class
+ * brush); the themed check boxes and radio buttons then fill with the
+ * WM_CTLCOLORSTATIC brush, and otherwise leave the parent's background.
  */
 HRESULT WINAPI DrawThemeParentBackground(HWND hwnd, HDC hdc, RECT *prc)
 {
@@ -159,6 +183,8 @@ HRESULT WINAPI DrawThemeParentBackground(HWND hwnd, HDC hdc, RECT *prc)
     HWND hParent;
     HRGN clip = NULL;
     int hasClip = -1;
+    struct parent_background pb, *prev = NULL;
+    BOOL track;
 
     TRACE("(%p,%p,%p)\n", hwnd, hdc, prc);
     if (external_shell_taskbar_background(hwnd, hdc, prc)) return S_OK;
@@ -179,8 +205,20 @@ HRESULT WINAPI DrawThemeParentBackground(HWND hwnd, HDC hdc, RECT *prc)
     MapWindowPoints(hwnd, hParent, &origin, 1);
     OffsetViewportOrgEx(hdc, -origin.x, -origin.y, &org);
 
+    track = win4wine_shell() == WIN4WINE_SHELL_WIN7 && parent_background_tls != TLS_OUT_OF_INDEXES &&
+            GetWindowThreadProcessId(hParent, NULL) == GetCurrentThreadId();
+    if (track)
+    {
+        prev = TlsGetValue(parent_background_tls);
+        pb.parent = hParent;
+        pb.unhandled = 0;
+        TlsSetValue(parent_background_tls, &pb);
+    }
+
     SendMessageW(hParent, WM_ERASEBKGND, (WPARAM)hdc, 0);
     SendMessageW(hParent, WM_PRINTCLIENT, (WPARAM)hdc, PRF_CLIENT);
+
+    if (track) TlsSetValue(parent_background_tls, prev);
 
     SetViewportOrgEx(hdc, org.x, org.y, NULL);
     if(prc) {
@@ -190,7 +228,7 @@ HRESULT WINAPI DrawThemeParentBackground(HWND hwnd, HDC hdc, RECT *prc)
             SelectClipRgn(hdc, clip);
         DeleteObject(clip);
     }
-    return S_OK;
+    return track && pb.unhandled == 3 ? S_FALSE : S_OK;
 }
 
 

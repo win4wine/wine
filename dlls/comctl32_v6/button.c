@@ -3088,11 +3088,13 @@ static void CB_ThemedPaint(HTHEME theme, const BUTTON_INFO *infoPtr, HDC hDC, in
     cdrf = SendMessageW(parent, WM_NOTIFY, nmcd.hdr.idFrom, (LPARAM)&nmcd);
     if (cdrf & CDRF_SKIPDEFAULT) goto cleanup;
 
-    DrawThemeParentBackground(infoPtr->hwnd, hDC, NULL);
+    hr = DrawThemeParentBackground(infoPtr->hwnd, hDC, NULL);
     /* Tests show that the brush from WM_CTLCOLORSTATIC is used for filling background after a
-     * DrawThemeParentBackground() call */
+     * DrawThemeParentBackground() call. Windows 7 fills only when the parent left its
+     * background to DefWindowProc (S_FALSE); the Power Options plans have no grey bars. */
     brush = (HBRUSH)SendMessageW(parent, WM_CTLCOLORSTATIC, (WPARAM)hDC, (LPARAM)infoPtr->hwnd);
-    FillRect(hDC, &client_rect, brush ? brush : GetSysColorBrush(COLOR_BTNFACE));
+    if (win4wine_shell() != WIN4WINE_SHELL_WIN7 || hr == S_FALSE)
+        FillRect(hDC, &client_rect, brush ? brush : GetSysColorBrush(COLOR_BTNFACE));
 
     if (cdrf & CDRF_NOTIFYPOSTERASE)
     {

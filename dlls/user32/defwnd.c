@@ -497,6 +497,9 @@ LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
     }
     hwnd = full_handle;
 
+    if ((msg == WM_ERASEBKGND || msg == WM_PRINTCLIENT) && user_api->pDefWindowProcBackground)
+        user_api->pDefWindowProcBackground( hwnd, msg );
+
     SPY_EnterMessage( SPY_DEFWNDPROC, hwnd, msg, wParam, lParam );
     held = external_shell_hold_frame( hwnd, msg );
 
@@ -588,6 +591,9 @@ LRESULT WINAPI DefWindowProcW(
         return 0;
     }
     hwnd = full_handle;
+    if ((msg == WM_ERASEBKGND || msg == WM_PRINTCLIENT) && user_api->pDefWindowProcBackground)
+        user_api->pDefWindowProcBackground( hwnd, msg );
+
     SPY_EnterMessage( SPY_DEFWNDPROC, hwnd, msg, wParam, lParam );
     held = external_shell_hold_frame( hwnd, msg );
 

@@ -116,6 +116,8 @@ void WINAPI UXTHEME_ScrollBarDraw(HWND hwnd, HDC dc, INT bar, enum SCROLL_HITTES
                                   const struct SCROLL_TRACKING_INFO *tracking_info,
                                   BOOL draw_arrows, BOOL draw_interior, RECT *rect, UINT enable_flags,
                                   INT arrowsize, INT thumbpos, INT thumbsize, BOOL vertical);
+extern DWORD parent_background_tls;
+void WINAPI UXTHEME_DefWindowProcBackground(HWND hwnd, UINT msg);
 LRESULT WINAPI UXTHEME_ScrollbarWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
                                         BOOL unicode);
 

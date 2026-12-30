@@ -37,11 +37,13 @@ BOOL WINAPI DllMain(HINSTANCE hInstDLL, DWORD fdwReason, void *reserved)
     switch(fdwReason) {
         case DLL_PROCESS_ATTACH:
             DisableThreadLibraryCalls(hInstDLL);
+            parent_background_tls = TlsAlloc();
             UXTHEME_InitSystem(hInstDLL);
             break;
         case DLL_PROCESS_DETACH:
             if (reserved) break;
             UXTHEME_UninitSystem();
+            if (parent_background_tls != TLS_OUT_OF_INDEXES) TlsFree(parent_background_tls);
             break;
     }
     return TRUE;

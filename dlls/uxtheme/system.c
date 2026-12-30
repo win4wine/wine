@@ -2113,6 +2113,7 @@ BOOL WINAPI ThemeHooksInstall(void)
     hooks.pNonClientButtonDraw = UXTHEME_NonClientButtonDraw;
     hooks.pScrollBarDraw = UXTHEME_ScrollBarDraw;
     hooks.pScrollBarWndProc = UXTHEME_ScrollbarWndProc;
+    hooks.pDefWindowProcBackground = UXTHEME_DefWindowProcBackground;
     return RegisterUserApiHook(&hooks, &user_api);
 }
 
