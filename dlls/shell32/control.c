@@ -938,6 +938,28 @@ static BOOL win7_power_options_page(void)
                                   NULL, SW_SHOWNORMAL) > 32;
 }
 
+/* win4wine: Windows 7's sysdm.cpl has no applet; a program for each tab of System
+ * Properties shows it. PARAMS is the tab's number ("sysdm.cpl,,3": Advanced),
+ * Computer Name without one or where the tab's program is not there. */
+static BOOL win7_system_properties(const WCHAR *params)
+{
+    static const WCHAR * const tabs[] = { L"ComputerName", L"ComputerName", L"Hardware", L"Advanced", L"Protection", L"Remote" };
+    int tab = params ? wcstol(params, NULL, 10) : 0;
+    WCHAR dir[MAX_PATH], path[MAX_PATH + 40];
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+
+    if (tab < 0 || tab >= ARRAY_SIZE(tabs)) tab = 0;
+    GetSystemDirectoryW(dir, ARRAY_SIZE(dir));
+    swprintf(path, ARRAY_SIZE(path), L"%s\\SystemProperties%s.exe", dir, tabs[tab]);
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+        swprintf(path, ARRAY_SIZE(path), L"%s\\SystemProperties%s.exe", dir, tabs[0]);
+    if (!CreateProcessW(path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return FALSE;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return TRUE;
+}
+
 static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
    /* forms to parse:
     *	foo.cpl,@sp,str
@@ -1095,6 +1117,14 @@ static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
 
     TRACE("cmd %s, extra %s, sp %d\n", debugstr_w(buffer), debugstr_w(extraPmts), sp);
 
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7 && !wcsicmp(PathFindFileNameW(buffer), L"sysdm.cpl")
+            && win7_system_properties(extraPmts ? extraPmts : win7_applet_name))
+    {
+        free(win7_params);
+        free(buffer);
+        return;
+    }
+
     applet = Control_LoadApplet(hWnd, buffer, panel);
     if (applet)
     {
@@ -1214,9 +1244,15 @@ static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
 void WINAPI Control_RunDLLW(HWND hWnd, HINSTANCE hInst, LPCWSTR cmd, DWORD nCmdShow)
 {
     CPanel	panel;
+    HRESULT     hr = E_FAIL;
 
     TRACE("(%p, %p, %s, 0x%08lx)\n",
 	  hWnd, hInst, debugstr_w(cmd), nCmdShow);
+
+    /* win4wine: Windows 7's ncpa.cpl creates the shell's objects without
+     * initializing COM itself */
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7)
+        hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
     memset(&panel, 0, sizeof(panel));
     list_init( &panel.applets );
@@ -1226,6 +1262,7 @@ void WINAPI Control_RunDLLW(HWND hWnd, HINSTANCE hInst, LPCWSTR cmd, DWORD nCmdS
     } else {
         Control_DoLaunch(&panel, hWnd, cmd);
     }
+    if (SUCCEEDED(hr)) CoUninitialize();
 }
 
 /*************************************************************************

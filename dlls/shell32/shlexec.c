@@ -1885,6 +1885,21 @@ static BOOL SHELL_execute( LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc )
         }
     }
 
+    /* win4wine: the parsing name of a shell folder, which Windows 7's ncpa.cpl
+     * opens Network Connections with: the shell's explorer opens it */
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7 && !wcsncmp(sei_tmp.lpFile, L"::{", 3) && !*sei_tmp.lpParameters)
+    {
+        WCHAR *folder = malloc((lstrlenW(sei_tmp.lpFile) + 7) * sizeof(WCHAR));
+
+        retval = SE_ERR_OOM;
+        if (!folder) goto end;
+        lstrcpyW(folder, L"shell:");
+        lstrcatW(folder, sei_tmp.lpFile);
+        retval = (UINT_PTR)ShellExecuteW(sei_tmp.hwnd, NULL, L"explorer.exe", folder, NULL, sei_tmp.nShow);
+        free(folder);
+        goto end;
+    }
+
     /* Else, try to execute the filename */
     TRACE("execute:%s,%s,%s\n", debugstr_w(wszApplicationName), debugstr_w(wszParameters), debugstr_w(wszDir));
     lpFile = sei_tmp.lpFile;

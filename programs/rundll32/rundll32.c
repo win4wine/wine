@@ -215,6 +215,24 @@ static WCHAR *parse_arguments( WCHAR *cmdline, WCHAR **dll, WCHAR **entrypoint )
     return p;
 }
 
+/* win4wine: waits for the process that does the work and answers messages: a
+ * program that sent one to all windows (DDE: Windows 2000's ncpa.cpl opening its
+ * folder) waited 30 seconds for this process's */
+static void wait_for_process( HANDLE process )
+{
+    MSG msg;
+
+    if (win4wine_external_shell())
+    {
+        while (MsgWaitForMultipleObjects( 1, &process, FALSE, INFINITE, QS_ALLINPUT ) == WAIT_OBJECT_0 + 1)
+        {
+            while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE ))
+                if (msg.message != WM_QUIT) DispatchMessageW( &msg );
+        }
+    }
+    WaitForSingleObject( process, INFINITE );
+}
+
 /* In the Windows 7 and ReactOS shells' sessions, an entry point of shell32.dll
  * that Wine's shell32 does not have (Options_RunDLL: the Control Panel's Folder
  * Options and Taskbar and Start Menu) runs in the copy of rundll32 that the
@@ -251,7 +269,7 @@ static void reexec_shell_dlls( WCHAR *args, const WCHAR *dll )
     TRACE( "restarting with the shell's DLLs: %s\n", debugstr_w(cmdline) );
     GetStartupInfoW( &si );
     if (!CreateProcessW( app, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )) return;
-    WaitForSingleObject( pi.hProcess, INFINITE );
+    wait_for_process( pi.hProcess );
     GetExitCodeProcess( pi.hProcess, &exit_code );
     ExitProcess( exit_code );
 }
@@ -292,7 +310,7 @@ static void reexec_self( WCHAR *args, WORD machine )
                         NULL, NULL, &si.StartupInfo, &pi ))
     {
         DWORD exit_code;
-        WaitForSingleObject( pi.hProcess, INFINITE );
+        wait_for_process( pi.hProcess );
         GetExitCodeProcess( pi.hProcess, &exit_code );
         ExitProcess( exit_code );
     }

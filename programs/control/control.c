@@ -246,6 +246,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpszCmdLine, INT nC
     /* no parameters - pop up whole "Control Panel" by default */
     if (!*lpszCmdLine) {
         if (shell_folders()) launch_folder(CONTROL_PANEL);
+        if (win4wine_shell() == WIN4WINE_SHELL_WIN7)
+            launch_folder(L"shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}");
         launch(lpszCmdLine);
     }
 
@@ -275,6 +277,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpszCmdLine, INT nC
     if (!lstrcmpiW(lpszCmdLine, L"PRINTERS"))
     {
         if (shell_folders()) launch_folder(CONTROL_PANEL L"\\::{2227A280-3AEA-1069-A2DE-08002B30309D}");
+        if (win4wine_shell() == WIN4WINE_SHELL_WIN7)
+            launch_folder(L"shell:::{A8A91A66-3A7D-4424-8D24-04E180695C7A}");
         launch(L"main.cpl @2");
     }
 
