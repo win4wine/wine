@@ -1108,16 +1108,111 @@ LONG WINAPI DisplayConfigSetDeviceInfo( DISPLAYCONFIG_DEVICE_INFO_HEADER *packet
     return RtlNtStatusToDosError( STATUS_NOT_IMPLEMENTED );
 }
 
+/* The mode of one active path of a supplied configuration, as ChangeDisplaySettingsEx takes it. */
+static BOOL display_config_devmode( const DISPLAYCONFIG_PATH_INFO *path, UINT32 mode_info_count,
+                                    const DISPLAYCONFIG_MODE_INFO *mode_info, WCHAR *device, DEVMODEW *devmode )
+{
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME source = {{0}};
+    const DISPLAYCONFIG_SOURCE_MODE *mode;
+    UINT32 index = path->sourceInfo.modeInfoIdx;
+
+    if (!(path->flags & DISPLAYCONFIG_PATH_ACTIVE) || index >= mode_info_count ||
+        mode_info[index].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
+        return FALSE;
+    mode = &mode_info[index].sourceMode;
+
+    source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+    source.header.size = sizeof(source);
+    source.header.adapterId = path->sourceInfo.adapterId;
+    source.header.id = path->sourceInfo.id;
+    if (DisplayConfigGetDeviceInfo( &source.header )) return FALSE;
+    lstrcpynW( device, source.viewGdiDeviceName, CCHDEVICENAME );
+
+    memset( devmode, 0, sizeof(*devmode) );
+    devmode->dmSize = sizeof(*devmode);
+    devmode->dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
+    devmode->dmPelsWidth = mode->width;
+    devmode->dmPelsHeight = mode->height;
+    devmode->dmPosition.x = mode->position.x;
+    devmode->dmPosition.y = mode->position.y;
+    switch (mode->pixelFormat)
+    {
+    case DISPLAYCONFIG_PIXELFORMAT_8BPP:  devmode->dmBitsPerPel = 8; break;
+    case DISPLAYCONFIG_PIXELFORMAT_16BPP: devmode->dmBitsPerPel = 16; break;
+    case DISPLAYCONFIG_PIXELFORMAT_24BPP: devmode->dmBitsPerPel = 24; break;
+    case DISPLAYCONFIG_PIXELFORMAT_32BPP: devmode->dmBitsPerPel = 32; break;
+    default: break;
+    }
+    if (devmode->dmBitsPerPel) devmode->dmFields |= DM_BITSPERPEL;
+    switch (path->targetInfo.rotation)
+    {
+    case DISPLAYCONFIG_ROTATION_ROTATE90:  devmode->dmDisplayOrientation = DMDO_90; break;
+    case DISPLAYCONFIG_ROTATION_ROTATE180: devmode->dmDisplayOrientation = DMDO_180; break;
+    case DISPLAYCONFIG_ROTATION_ROTATE270: devmode->dmDisplayOrientation = DMDO_270; break;
+    default: devmode->dmDisplayOrientation = DMDO_DEFAULT; break;
+    }
+    devmode->dmFields |= DM_DISPLAYORIENTATION;
+    /* The path keeps the refresh rate of the mode it had; a new size may not have it. */
+    if (path->targetInfo.refreshRate.Denominator)
+    {
+        devmode->dmDisplayFrequency = (path->targetInfo.refreshRate.Numerator +
+                                       path->targetInfo.refreshRate.Denominator / 2) /
+                                      path->targetInfo.refreshRate.Denominator;
+        devmode->dmFields |= DM_DISPLAYFREQUENCY;
+        if (ChangeDisplaySettingsExW( device, devmode, NULL, CDS_TEST, NULL ) != DISP_CHANGE_SUCCESSFUL)
+        {
+            devmode->dmFields &= ~DM_DISPLAYFREQUENCY;
+            devmode->dmDisplayFrequency = 0;
+        }
+    }
+    return TRUE;
+}
+
 /***********************************************************************
  *              SetDisplayConfig (USER32.@)
+ *
+ * A supplied configuration (SDC_USE_SUPPLIED_DISPLAY_CONFIG), as Windows 7's
+ * Screen Resolution page passes, is validated and applied through
+ * ChangeDisplaySettingsEx; SDC_SAVE_TO_DATABASE keeps it in the registry.
  */
 LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *path_info, UINT32 mode_info_count,
         DISPLAYCONFIG_MODE_INFO *mode_info, UINT32 flags)
 {
-    FIXME("path_info_count %u, path_info %p, mode_info_count %u, mode_info %p, flags %#x stub.\n",
+    WCHAR device[CCHDEVICENAME];
+    DEVMODEW devmode;
+    DWORD cds;
+    UINT32 i;
+    LONG ret;
+
+    TRACE("path_info_count %u, path_info %p, mode_info_count %u, mode_info %p, flags %#x.\n",
             path_info_count, path_info, mode_info_count, mode_info, flags);
 
-    return ERROR_SUCCESS;
+    if (!(flags & SDC_USE_SUPPLIED_DISPLAY_CONFIG) || !path_info || !mode_info)
+    {
+        FIXME("flags %#x not supported, nothing set.\n", flags);
+        return ERROR_SUCCESS;
+    }
+
+    for (i = 0; i < path_info_count; i++)
+    {
+        if (!display_config_devmode( &path_info[i], mode_info_count, mode_info, device, &devmode )) continue;
+        if (ChangeDisplaySettingsExW( device, &devmode, NULL, CDS_TEST, NULL ) != DISP_CHANGE_SUCCESSFUL)
+            return ERROR_BAD_CONFIGURATION;
+    }
+    if (!(flags & SDC_APPLY)) return ERROR_SUCCESS;
+
+    cds = CDS_NORESET | ((flags & SDC_SAVE_TO_DATABASE) ? CDS_UPDATEREGISTRY : 0);
+    for (i = 0; i < path_info_count; i++)
+    {
+        if (!display_config_devmode( &path_info[i], mode_info_count, mode_info, device, &devmode )) continue;
+        if ((ret = ChangeDisplaySettingsExW( device, &devmode, NULL, cds, NULL )) != DISP_CHANGE_SUCCESSFUL)
+        {
+            WARN("%s: %ld\n", debugstr_w(device), ret);
+            return ERROR_GEN_FAILURE;
+        }
+    }
+    ret = ChangeDisplaySettingsExW( NULL, NULL, NULL, 0, NULL );
+    return ret == DISP_CHANGE_SUCCESSFUL ? ERROR_SUCCESS : ERROR_GEN_FAILURE;
 }
 
 
