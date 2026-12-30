@@ -1487,12 +1487,13 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG 
     char *parent_path;
     char attr_data[65];
     int attr_len, ret;
+    BOOL is_link;
 
     *attr = 0;
     ret = lstat( path, st );
     if (ret == -1) return ret;
     if (reparse_tag) *reparse_tag = 0;
-    if (S_ISLNK( st->st_mode ))
+    if ((is_link = S_ISLNK( st->st_mode )))
     {
         ret = stat( path, st );
         if (ret == -1) return ret;
@@ -1521,11 +1522,15 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG 
     }
     *attr |= get_file_attributes( st );
 
-    attr_len = xattr_get( path, XATTR_REPARSE, buffer, sizeof(buffer) );
-    if (attr_len >= 0 && attr_len >= sizeof(ULONG))
+    /* the server gives the attribute only to files it renames to end with '?' */
+    if (is_link || (len && path[len - 1] == '?'))
     {
-        *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
-        if (reparse_tag) memcpy( reparse_tag, buffer, sizeof(ULONG) );
+        attr_len = xattr_get( path, XATTR_REPARSE, buffer, sizeof(buffer) );
+        if (attr_len >= 0 && attr_len >= sizeof(ULONG))
+        {
+            *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
+            if (reparse_tag) memcpy( reparse_tag, buffer, sizeof(ULONG) );
+        }
     }
 
     attr_len = xattr_get( path, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
@@ -2787,16 +2792,20 @@ NTSTATUS WINAPI NtQueryDirectoryFile( HANDLE handle, HANDLE event, PIO_APC_ROUTI
  * Find a file in a directory the hard way, by doing a case-insensitive search.
  * The file found is appended to unix_name at pos.
  * There must be at least MAX_DIR_ENTRY_LEN+2 chars available at pos.
+ * If no_reparse is not NULL, it is set to TRUE when the whole directory was read
+ * and has no reparse point of that name (which has a '?' added) either.
  */
 static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const WCHAR *name, int length,
-                                  BOOLEAN check_case )
+                                  BOOLEAN check_case, BOOL *no_reparse )
 {
     WCHAR buffer[MAX_DIR_ENTRY_LEN];
-    BOOLEAN is_name_8_dot_3;
+    BOOLEAN is_name_8_dot_3, reparse_seen = FALSE;
     DIR *dir;
     struct dirent *de;
     struct stat st;
     int fd, ret;
+
+    if (no_reparse) *no_reparse = FALSE;
 
     /* try a shortcut for this directory */
 
@@ -2878,6 +2887,9 @@ static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const W
         return errno_to_status( errno );
     }
 
+    /* the short names made below always have a '~' there */
+    if (length < 8 || name[4] != '~') is_name_8_dot_3 = FALSE;
+
     unix_name[pos - 1] = '/';
     while ((de = readdir( dir )))
     {
@@ -2888,6 +2900,8 @@ static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const W
             closedir( dir );
             return STATUS_SUCCESS;
         }
+
+        if (ret == length + 1 && buffer[length] == '?' && !wcsnicmp( buffer, name, length )) reparse_seen = TRUE;
 
         if (!is_name_8_dot_3) continue;
 
@@ -2904,6 +2918,7 @@ static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const W
         }
     }
     closedir( dir );
+    if (no_reparse) *no_reparse = !reparse_seen;
 
 not_found:
     unix_name[pos - 1] = 0;
@@ -3428,6 +3443,7 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
     {
         const WCHAR *end, *next;
         WCHAR *reparse_name;
+        BOOL no_reparse;
 
         end = name;
         while (end < name + name_len && *end != '\\') end++;
@@ -3445,10 +3461,10 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
             unix_name = *buffer = new_name;
         }
 
-        status = find_file_in_dir( root_fd, unix_name, pos, name, end - name, is_unix );
+        status = find_file_in_dir( root_fd, unix_name, pos, name, end - name, is_unix, &no_reparse );
 
         /* try to resolve it as a reparse point */
-        if (status == STATUS_OBJECT_NAME_NOT_FOUND && (reparse_name = malloc( (end - name + 1) * sizeof(WCHAR) )))
+        if (status == STATUS_OBJECT_NAME_NOT_FOUND && !no_reparse && (reparse_name = malloc( (end - name + 1) * sizeof(WCHAR) )))
         {
             int reparse_fd;
 
@@ -3457,11 +3473,11 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
 
             if (!name_len && open_reparse)
             {
-                status = find_file_in_dir( root_fd, unix_name, pos, reparse_name, end - name + 1, is_unix );
+                status = find_file_in_dir( root_fd, unix_name, pos, reparse_name, end - name + 1, is_unix, NULL );
             }
             else
             {
-                if (!find_file_in_dir( root_fd, unix_name, pos, reparse_name, end - name + 1, is_unix )
+                if (!find_file_in_dir( root_fd, unix_name, pos, reparse_name, end - name + 1, is_unix, NULL )
                     && (reparse_fd = openat( root_fd, unix_name, O_RDONLY )) >= 0)
                 {
                     status = resolve_reparse_point( reparse_fd, root_fd, attr, nt_name, nt_pos, next - name, buffer,
