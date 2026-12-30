@@ -411,8 +411,31 @@ static NTSTATUS RTL_ReportRegistryValue(PKEY_VALUE_FULL_INFORMATION pInfo,
 
 static NTSTATUS RTL_KeyHandleCreateObject(ULONG RelativeTo, PCWSTR Path, POBJECT_ATTRIBUTES regkey, PUNICODE_STRING str)
 {
+    UNICODE_STRING user = {0};
     PCWSTR base;
     INT len;
+
+    /* RTL_REGISTRY_USER is the current user's key (\Registry\User\<SID>), as
+     * Windows 7's Display.dll writes LogPixels there. */
+    if ((RelativeTo & 0xff) == RTL_REGISTRY_USER)
+    {
+        NTSTATUS status = RtlFormatCurrentUserKeyPath( &user );
+        if (status) return status;
+        len = user.Length + (1 + wcslen(Path) + 1) * sizeof(WCHAR);
+        if (!(str->Buffer = RtlAllocateHeap(GetProcessHeap(), 0, len)))
+        {
+            RtlFreeUnicodeString( &user );
+            return STATUS_NO_MEMORY;
+        }
+        memcpy(str->Buffer, user.Buffer, user.Length);
+        str->Buffer[user.Length / sizeof(WCHAR)] = '\\';
+        wcscpy(str->Buffer + user.Length / sizeof(WCHAR) + 1, Path);
+        RtlFreeUnicodeString( &user );
+        str->Length = len - sizeof(WCHAR);
+        str->MaximumLength = len;
+        InitializeObjectAttributes(regkey, str, OBJ_CASE_INSENSITIVE, NULL, NULL);
+        return STATUS_SUCCESS;
+    }
 
     switch (RelativeTo & 0xff)
     {
@@ -430,10 +453,6 @@ static NTSTATUS RTL_KeyHandleCreateObject(ULONG RelativeTo, PCWSTR Path, POBJECT
 
     case RTL_REGISTRY_SERVICES:
         base = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\";
-        break;
-
-    case RTL_REGISTRY_USER:
-        base = L"\\Registry\\User\\CurrentUser\\";
         break;
 
     case RTL_REGISTRY_WINDOWS_NT:

@@ -154,6 +154,7 @@ static NTSTATUS (WINAPI * pRtlFreeHeap)(PVOID, ULONG, PVOID);
 static LPVOID   (WINAPI * pRtlAllocateHeap)(PVOID,ULONG,ULONG);
 static NTSTATUS (WINAPI * pRtlZeroMemory)(PVOID, ULONG);
 static NTSTATUS (WINAPI * pRtlCreateRegistryKey)(ULONG, PWSTR);
+static NTSTATUS (WINAPI * pRtlWriteRegistryValue)(ULONG, PCWSTR, PCWSTR, ULONG, void *, ULONG);
 static NTSTATUS (WINAPI * pRtlpNtQueryValueKey)(HANDLE,ULONG*,PBYTE,DWORD*,void *);
 static NTSTATUS (WINAPI * pNtNotifyChangeKey)(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,ULONG,BOOLEAN,PVOID,ULONG,BOOLEAN);
 static NTSTATUS (WINAPI * pNtNotifyChangeMultipleKeys)(HANDLE,ULONG,OBJECT_ATTRIBUTES*,HANDLE,PIO_APC_ROUTINE,
@@ -209,6 +210,7 @@ static BOOL InitFunctionPtrs(void)
     NTDLL_GET_PROC(RtlZeroMemory)
     NTDLL_GET_PROC(RtlCreateRegistryKey)
     NTDLL_GET_PROC(RtlpNtQueryValueKey)
+    NTDLL_GET_PROC(RtlWriteRegistryValue)
     NTDLL_GET_PROC(RtlOpenCurrentUser)
     NTDLL_GET_PROC(NtWaitForSingleObject)
     NTDLL_GET_PROC(NtLoadKeyEx);
@@ -3153,6 +3155,42 @@ static void test_RtlQueryRegistryValues(void)
     ok(status == ERROR_FILE_NOT_FOUND, "Registry value WindowsDrive should have been deleted already\n");
 }
 
+static void test_RtlWriteRegistryValue_user(void)
+{
+    static const WCHAR path[] = L"Software\\Wine\\RtlRegistryUserTest";
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attr;
+    char buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(DWORD)];
+    KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
+    HANDLE user, key;
+    DWORD value = 120, len;
+    NTSTATUS status;
+
+    /* RTL_REGISTRY_USER is relative to the current user's key */
+    status = pRtlCreateRegistryKey(RTL_REGISTRY_USER, (WCHAR *)path);
+    ok(status == STATUS_SUCCESS, "RtlCreateRegistryKey failed: %08lx\n", status);
+    status = pRtlWriteRegistryValue(RTL_REGISTRY_USER, path, L"LogPixels", REG_DWORD, &value, sizeof(value));
+    ok(status == STATUS_SUCCESS, "RtlWriteRegistryValue failed: %08lx\n", status);
+
+    status = pRtlOpenCurrentUser(KEY_ALL_ACCESS, &user);
+    ok(status == STATUS_SUCCESS, "RtlOpenCurrentUser failed: %08lx\n", status);
+    pRtlInitUnicodeString(&name, path);
+    InitializeObjectAttributes(&attr, &name, OBJ_CASE_INSENSITIVE, user, NULL);
+    status = pNtOpenKey(&key, KEY_ALL_ACCESS, &attr);
+    ok(status == STATUS_SUCCESS, "NtOpenKey failed: %08lx\n", status);
+    if (!status)
+    {
+        pRtlInitUnicodeString(&name, L"LogPixels");
+        status = pNtQueryValueKey(key, &name, KeyValuePartialInformation, buffer, sizeof(buffer), &len);
+        ok(status == STATUS_SUCCESS, "NtQueryValueKey failed: %08lx\n", status);
+        ok(info->Type == REG_DWORD && *(DWORD *)info->Data == 120, "got type %lu value %lu\n",
+           info->Type, *(DWORD *)info->Data);
+        pNtDeleteKey(key);
+        pNtClose(key);
+    }
+    pNtClose(user);
+}
+
 START_TEST(reg)
 {
     LSTATUS status;
@@ -3179,6 +3217,7 @@ START_TEST(reg)
     test_long_value_name();
     test_notify();
     test_RtlCreateRegistryKey();
+    test_RtlWriteRegistryValue_user();
     test_NtDeleteKey();
     test_symlinks();
     test_redirection();
