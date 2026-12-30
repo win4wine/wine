@@ -572,6 +572,16 @@ HWND WINAPI NtUserGetForegroundWindow(void)
         hwnd = wine_server_ptr_handle( input_shm->active );
     if (status) hwnd = 0;
 
+    /* win4wine: on Windows a mouse press makes the thread of the window under
+     * it the foreground thread at once; when the window answers
+     * WM_MOUSEACTIVATE with MA_NOACTIVATE the thread has no active window and
+     * there is no foreground window (tests/noactivate-click.c on Windows 2000).
+     * Windows 2000's taskbar minimizes the active task's window only when it
+     * is not told that the window is still the foreground window. Only the
+     * pressed thread is told so, until it has handled the release: the
+     * window in front keeps the keyboard. */
+    if (hwnd && get_user_thread_info()->inactive_press && !is_current_thread_window( hwnd )) return 0;
+
     return hwnd;
 }
 
@@ -2504,6 +2514,7 @@ BOOL set_foreground_window( HWND hwnd, BOOL mouse, BOOL internal )
 
     TRACE( "hwnd %p, mouse %u, internal %u -> ret %u, previous %p\n", hwnd, mouse, internal, ret, previous );
 
+    if (ret) get_user_thread_info()->inactive_press = 0;
     if (ret && previous != hwnd)
     {
         /* win4wine: when the foreground window changed; the old window's

@@ -3113,6 +3113,12 @@ static BOOL process_mouse_message( MSG *msg, UINT hw_id, ULONG_PTR extra_info, H
 
     if (remove) accept_hardware_message( hw_id );
 
+    /* win4wine: see NtUserGetForegroundWindow */
+    if (remove && get_user_thread_info()->inactive_press &&
+        (msg->message == WM_LBUTTONUP || msg->message == WM_RBUTTONUP ||
+         msg->message == WM_MBUTTONUP || msg->message == WM_XBUTTONUP))
+        get_user_thread_info()->inactive_press = 2;
+
     if (!remove || info.hwndCapture)
     {
         msg->message = message;
@@ -3148,6 +3154,7 @@ static BOOL process_mouse_message( MSG *msg, UINT hw_id, ULONG_PTR extra_info, H
                     eat_msg = TRUE;
                     /* fall through */
                 case MA_NOACTIVATE:
+                    if (win4wine_shell() == WIN4WINE_SHELL_WIN2K) get_user_thread_info()->inactive_press = 1;
                     break;
                 case MA_ACTIVATEANDEAT:
                     eat_msg = TRUE;
@@ -3275,6 +3282,7 @@ static int peek_message( MSG *msg, const struct peek_message_filter *filter )
 
     if (!first && !last) last = ~0;
     if (hwnd == HWND_BROADCAST) hwnd = HWND_TOPMOST;
+    if (thread_info->inactive_press == 2) thread_info->inactive_press = 0; /* the release was handled */
 
     for (;;)
     {
