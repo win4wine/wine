@@ -735,8 +735,8 @@ static UINT SYSLINK_ParseText (SYSLINK_INFO *infoPtr, LPCWSTR Text)
     int taglen = 0, textlen = 0, linklen = 0, docitems = 0;
     PDOC_ITEM Last = NULL;
     SL_ITEM_TYPE CurrentType = slText;
-    LPCWSTR lpID, lpUrl;
-    UINT lenId, lenUrl;
+    LPCWSTR lpID, lpUrl, lpOther;
+    UINT lenId, lenUrl, lenOther;
 
     TRACE("(%p %s)\n", infoPtr, debugstr_w(Text));
 
@@ -788,7 +788,17 @@ CheckParameter:
                     }
                     else
                     {
-                        ValidParam = FALSE;
+                        /* win4wine: other attributes (title, target) are skipped */
+                        UINT len = 0;
+
+                        while((tmp[len] >= 'a' && tmp[len] <= 'z') || (tmp[len] >= 'A' && tmp[len] <= 'Z')) len++;
+                        ValidParam = len && tmp[len] == '=' && tmp[len + 1] == '\"';
+                        if(ValidParam)
+                        {
+                            taglen += len + 2;
+                            CurrentParameter = &lpOther;
+                            CurrentParameterLen = &lenOther;
+                        }
                     }
                     
                     if(ValidParam)
