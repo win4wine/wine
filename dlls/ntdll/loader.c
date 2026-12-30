@@ -3385,8 +3385,11 @@ static BOOL module_context( BOOL builtin )
                                                    info, size, NULL ) && info->lpRootManifestPath)
         {
             size_t len = wcslen( info->lpRootManifestPath );
-            ret = len > 4 && !wcsicmp( info->lpRootManifestPath + len - 4, L".dll" ) &&
-                  windows_place( info->lpRootManifestPath, len ) && pe_file( info->lpRootManifestPath, builtin );
+            /* Windows 7's comctl32 makes its own controls (a list view's header)
+             * in the context of this file, which Wine does not have */
+            if (!wcsicmp( info->lpRootManifestPath, L"C:\\windows\\WindowsShell.Manifest" )) ret = !builtin;
+            else ret = len > 4 && !wcsicmp( info->lpRootManifestPath + len - 4, L".dll" ) &&
+                       windows_place( info->lpRootManifestPath, len ) && pe_file( info->lpRootManifestPath, builtin );
         }
         RtlFreeHeap( GetProcessHeap(), 0, info );
     }
