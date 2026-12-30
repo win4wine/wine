@@ -3200,11 +3200,13 @@ static void dump_set_window_layered_info_request( const struct set_window_layere
 static void dump_alloc_user_handle_request( const struct alloc_user_handle_request *req )
 {
     fprintf( stderr, " type=%04x", req->type );
+    dump_varargs_user_handles( ", freed=", cur_size );
 }
 
 static void dump_alloc_user_handle_reply( const struct alloc_user_handle_reply *req )
 {
     fprintf( stderr, " handle=%08x", req->handle );
+    dump_varargs_user_handles( ", more=", cur_size );
 }
 
 static void dump_free_user_handle_request( const struct free_user_handle_request *req )

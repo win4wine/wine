@@ -1116,6 +1116,12 @@ typedef volatile struct
     unsigned int         child_serial;
     unsigned int         erase_count;
     user_handle_t        owner;
+    user_handle_t        parent;
+    user_handle_t        next_sibling;
+    user_handle_t        prev_sibling;
+    user_handle_t        first_child;
+    user_handle_t        last_child;
+    int                  __pad;
     struct window_info   info;
     char                 extra[];
 } window_shm_t;
@@ -5744,12 +5750,14 @@ struct alloc_user_handle_request
 {
     struct request_header __header;
     unsigned short type;
+    /* VARARG(freed,user_handles); */
     char __pad_14[2];
 };
 struct alloc_user_handle_reply
 {
     struct reply_header __header;
     user_handle_t  handle;
+    /* VARARG(more,user_handles); */
     char __pad_12[4];
 };
 
@@ -7263,6 +7271,6 @@ union generic_reply
     struct get_shared_icon_reply get_shared_icon_reply;
 };
 
-#define SERVER_PROTOCOL_VERSION 998
+#define SERVER_PROTOCOL_VERSION 999
 
 #endif /* __WINE_WINE_SERVER_PROTOCOL_H */

@@ -676,6 +676,7 @@ struct window_state
 /* x11drv private window data */
 struct x11drv_win_data
 {
+    struct list entry;          /* entry in the list of all of them (win_data_mutex) */
     Display    *display;        /* display connection for the thread owning the window */
     XVisualInfo vis;            /* X visual used by this window */
     Colormap    whole_colormap; /* colormap if non-default visual */

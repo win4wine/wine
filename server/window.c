@@ -382,6 +382,59 @@ static unsigned int get_window_dpi( struct window *win )
     return NTUSER_DPI_CONTEXT_GET_DPI( win->shared->dpi_context );
 }
 
+/* let the clients read the place of a window in the tree without asking */
+static void share_tree_links( struct window *win )
+{
+    struct window *next = NULL, *prev = NULL, *first, *last;
+
+    if (!win || !win->shared) return;
+    if (win->parent && win->is_linked)
+    {
+        next = get_next_window( win );
+        prev = get_prev_window( win );
+    }
+    first = get_first_child( win );
+    last = get_last_child( win );
+
+    SHARED_WRITE_BEGIN( win->shared, window_shm_t )
+    {
+        shared->parent       = win->parent ? win->parent->handle : 0;
+        shared->next_sibling = next ? next->handle : 0;
+        shared->prev_sibling = prev ? prev->handle : 0;
+        shared->first_child  = first ? first->handle : 0;
+        shared->last_child   = last ? last->handle : 0;
+    }
+    SHARED_WRITE_END;
+}
+
+/* the same for the parent of a window that was linked, and for its new neighbours */
+static void share_new_place( struct window *win )
+{
+    share_tree_links( win );
+    share_tree_links( get_next_window( win ));
+    share_tree_links( get_prev_window( win ));
+    share_tree_links( win->parent );
+}
+
+/* take a window out of the siblings list */
+static void unlink_window( struct window *win )
+{
+    struct window *next = NULL, *prev = NULL;
+
+    if (win->is_linked)
+    {
+        next = get_next_window( win );
+        prev = get_prev_window( win );
+    }
+    list_remove( &win->entry );
+    list_init( &win->entry );
+    if (!win->is_linked) return;
+    win->is_linked = 0;
+    share_tree_links( next );
+    share_tree_links( prev );
+    share_tree_links( win->parent );
+}
+
 /* link a window at the right place in the siblings list */
 static int link_window( struct window *win, struct window *previous )
 {
@@ -396,7 +449,7 @@ static int link_window( struct window *win, struct window *previous )
     }
 
     old_prev = win->is_linked ? win->entry.prev : NULL;
-    list_remove( &win->entry );  /* unlink it from the previous location */
+    unlink_window( win );  /* unlink it from the previous location */
 
     if (previous == WINPTR_BOTTOM)
     {
@@ -446,6 +499,7 @@ static int link_window( struct window *win, struct window *previous )
     SHARED_WRITE_END;
 
     win->is_linked = 1;
+    share_new_place( win );
     return old_prev != win->entry.prev;
 }
 
@@ -560,6 +614,7 @@ static int set_parent_window( struct window *win, struct window *parent )
         {
             foreign_child_changed( win );
             add_erase_count( win->parent, -win->erase_count );
+            unlink_window( win );
             release_object( win->parent );
         }
         win->parent = (struct window *)grab_object( parent );
@@ -576,10 +631,10 @@ static int set_parent_window( struct window *win, struct window *parent )
     }
     else  /* move it to parent unlinked list */
     {
-        list_remove( &win->entry );  /* unlink it from the previous location */
+        unlink_window( win );  /* unlink it from the previous location */
         list_add_head( &win->parent->unlinked, &win->entry );
-        win->is_linked = 0;
         win->is_orphan = 1;
+        share_tree_links( win );
     }
     return 1;
 }
@@ -844,6 +899,11 @@ static struct window *create_window( struct window *parent, struct window *owner
         shared->erase_count     = 0;
         memset( (void *)shared->extra, 0, extra_size );
         shared->owner           = win->owner;
+        shared->parent          = parent ? parent->handle : 0;
+        shared->next_sibling    = 0;
+        shared->prev_sibling    = 0;
+        shared->first_child     = 0;
+        shared->last_child      = 0;
     }
     SHARED_WRITE_END;
 
@@ -3304,8 +3364,10 @@ void set_window_rect_visible( user_handle_t window, struct rectangle rect )
         /* making sure to not violate the topmost rule */
         if (!is_topmost( ptr ) || is_topmost( win ))
         {
-            list_remove( &win->entry );
+            unlink_window( win );
             list_add_before( &ptr->entry, &win->entry );
+            win->is_linked = 1;
+            share_new_place( win );
         }
         break;
     }

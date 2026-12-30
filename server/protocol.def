@@ -1132,6 +1132,12 @@ typedef volatile struct
     unsigned int         child_serial;     /* top-level window: changed when a child of another process changes */
     unsigned int         erase_count;      /* windows to be erased or to get WM_NCPAINT, this one and all below it */
     user_handle_t        owner;            /* owner window */
+    user_handle_t        parent;           /* parent window; this and the next ones as in get_window_tree */
+    user_handle_t        next_sibling;     /* next sibling in Z-order */
+    user_handle_t        prev_sibling;     /* prev sibling in Z-order */
+    user_handle_t        first_child;      /* first child */
+    user_handle_t        last_child;       /* last child */
+    int                  __pad;
     struct window_info   info;             /* window info (GWLP_*) */
     char                 extra[];          /* extra bytes storage */
 } window_shm_t;
@@ -4060,8 +4066,10 @@ struct handle_info
 /* Allocate an arbitrary user handle */
 @REQ(alloc_user_handle)
     unsigned short type;          /* user object type */
+    VARARG(freed,user_handles);   /* handles that the client freed before, of any type */
 @REPLY
     user_handle_t  handle;        /* allocated handle */
+    VARARG(more,user_handles);    /* as many further ones as fit */
 @END
 
 

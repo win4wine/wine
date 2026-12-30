@@ -77,19 +77,62 @@ void init_startup_info(void)
     set_startup_info_flags( ~0u, p->dwFlags );
 }
 
+/* A menu is made and destroyed for each command that a folder window's menus,
+ * toolbars and shell extensions have, and nothing but its owner uses its handle.
+ * Get the handles of such objects from the server in groups, and give them back
+ * with the next request. The server still sets their generation. Under user_lock. */
+#define HANDLE_GROUP 16
+#define MAX_FREED_HANDLES 64
+
+struct handle_pool
+{
+    unsigned int  count;
+    user_handle_t handles[HANDLE_GROUP - 1];
+};
+
+static struct handle_pool menu_pool, winpos_pool;
+static user_handle_t freed_handles[MAX_FREED_HANDLES];
+static unsigned int freed_count;
+
+static struct handle_pool *get_handle_pool( unsigned short type )
+{
+    if (!win4wine_external_shell()) return NULL;
+    if (type == NTUSER_OBJ_MENU) return &menu_pool;
+    if (type == NTUSER_OBJ_WINPOS) return &winpos_pool;
+    return NULL;
+}
+
 /***********************************************************************
  *           alloc_user_handle
  */
 HANDLE alloc_user_handle( void *ptr, unsigned short type )
 {
+    struct handle_pool *pool = get_handle_pool( type );
     HANDLE handle = 0;
 
-    SERVER_START_REQ( alloc_user_handle )
+    if (pool) user_lock();
+
+    if (pool && pool->count) handle = wine_server_ptr_handle( pool->handles[--pool->count] );
+    else
     {
-        req->type = type;
-        if (!wine_server_call_err( req )) handle = wine_server_ptr_handle( reply->handle );
+        SERVER_START_REQ( alloc_user_handle )
+        {
+            req->type = type;
+            if (pool)
+            {
+                wine_server_add_data( req, freed_handles, freed_count * sizeof(*freed_handles) );
+                wine_server_set_reply( req, pool->handles, sizeof(pool->handles) );
+            }
+            if (!wine_server_call_err( req )) handle = wine_server_ptr_handle( reply->handle );
+            if (pool)
+            {
+                freed_count = 0;
+                if (handle) pool->count = wine_server_reply_size( reply ) / sizeof(*pool->handles);
+                while (pool->count && !pool->handles[pool->count - 1]) pool->count--; /* the server ran out */
+            }
+        }
+        SERVER_END_REQ;
     }
-    SERVER_END_REQ;
 
     if (handle)
     {
@@ -98,6 +141,7 @@ HANDLE alloc_user_handle( void *ptr, unsigned short type )
         assert( index < MAX_USER_HANDLES );
         InterlockedExchangePointer( &client_objects[index], ptr );
     }
+    if (pool) user_unlock();
     return handle;
 }
 
@@ -279,6 +323,17 @@ void *free_user_handle( HANDLE handle, unsigned short type )
 
     if ((ptr = get_user_handle_ptr( handle, type )) && ptr != OBJ_OTHER_PROCESS)
     {
+        if (get_handle_pool( type ) && freed_count < MAX_FREED_HANDLES)
+        {
+            struct user_entry entry;
+
+            get_user_entry( handle, type, &entry, &handle );  /* the application may have given a short one */
+            freed_handles[freed_count++] = wine_server_user_handle( handle );
+            InterlockedExchangePointer( &client_objects[index], NULL );
+            user_unlock();
+            return ptr;
+        }
+
         SERVER_START_REQ( free_user_handle )
         {
             req->type = type;
@@ -751,6 +806,44 @@ HWND get_parent( HWND hwnd )
     return retval;
 }
 
+/* get_window_relative with what the server shares; fails if it has to be asked */
+static BOOL get_shared_relative( HWND hwnd, UINT rel, HWND *ret )
+{
+    struct object_lock lock = OBJECT_LOCK_INIT;
+    const window_shm_t *window_shm = NULL;
+    user_handle_t handle = 0;
+    NTSTATUS status;
+
+    if (!win4wine_external_shell()) return FALSE;
+
+    while ((status = get_shared_window( hwnd, &lock, &window_shm )) == STATUS_PENDING)
+    {
+        switch (rel)
+        {
+        case GW_HWNDFIRST:
+        case GW_HWNDLAST:  handle = window_shm->parent; break;
+        case GW_HWNDNEXT:  handle = window_shm->next_sibling; break;
+        case GW_HWNDPREV:  handle = window_shm->prev_sibling; break;
+        case GW_CHILD:     handle = window_shm->first_child; break;
+        default:           return FALSE;
+        }
+    }
+    if (status) return FALSE;
+
+    if (handle && (rel == GW_HWNDFIRST || rel == GW_HWNDLAST))
+    {
+        struct object_lock parent_lock = OBJECT_LOCK_INIT;
+        HWND parent = wine_server_ptr_handle( handle );
+
+        window_shm = NULL;
+        while ((status = get_shared_window( parent, &parent_lock, &window_shm )) == STATUS_PENDING)
+            handle = rel == GW_HWNDFIRST ? window_shm->first_child : window_shm->last_child;
+        if (status) return FALSE;
+    }
+    *ret = wine_server_ptr_handle( handle );
+    return TRUE;
+}
+
 /*****************************************************************
  *           NtUserSetParent (win32u.@)
  */
@@ -912,6 +1005,7 @@ HWND get_window_relative( HWND hwnd, UINT rel )
         }
         /* else fall through to server call */
     }
+    else if (get_shared_relative( hwnd, rel, &retval )) return retval;
 
     SERVER_START_REQ( get_window_tree )
     {
@@ -1895,6 +1989,17 @@ static struct prop_cache_entry prop_cache[PROP_CACHE_SETS][PROP_CACHE_WAYS];
 static unsigned int prop_cache_next;
 static pthread_mutex_t prop_cache_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* names of properties that are known to be atoms */
+static WCHAR known_prop_names[64][PROP_CACHE_NAME];
+
+static WCHAR (*get_known_prop_name( const WCHAR *str, UINT len ))[PROP_CACHE_NAME]
+{
+    UINT i, hash = len;
+
+    for (i = 0; i < len; i++) hash = hash * 31 + str[i];
+    return &known_prop_names[(hash ^ hash >> 7) % ARRAY_SIZE(known_prop_names)];
+}
+
 static BOOL get_window_prop_serial( HWND hwnd, object_id_t *id, UINT *serial )
 {
     struct object_lock lock = OBJECT_LOCK_INIT;
@@ -1973,7 +2078,7 @@ HANDLE WINAPI NtUserGetProp( HWND hwnd, const WCHAR *str )
     UINT len = IS_INTRESOURCE(str) ? 0 : lstrlenW( str ), serial = 0, i;
     struct prop_cache_entry *entry, *set = NULL;
     object_id_t id = 0;
-    BOOL cacheable, found = FALSE, no_name = FALSE;
+    BOOL cacheable, found = FALSE, no_name = FALSE, known = FALSE;
     NTSTATUS status;
 
     /* the serial is read before the request: a change during it gives the entry a stale serial */
@@ -1991,9 +2096,13 @@ HANDLE WINAPI NtUserGetProp( HWND hwnd, const WCHAR *str )
             found = TRUE;
             break;
         }
+        if (!found && len) known = !wcscmp( *get_known_prop_name( str, len ), str );
         pthread_mutex_unlock( &prop_cache_lock );
         if (no_name) RtlSetLastWin32Error( RtlNtStatusToDosError( STATUS_OBJECT_NAME_NOT_FOUND ));
         if (found) return (HANDLE)ret;
+        /* A window that never had any property has not got this one either. For a name that is
+         * not an atom the server would set an error: ask, unless it was one before. */
+        if (!serial && win4wine_external_shell() && (IS_INTRESOURCE(str) || known)) return 0;
     }
 
     SERVER_START_REQ( get_window_property )
@@ -2027,6 +2136,7 @@ HANDLE WINAPI NtUserGetProp( HWND hwnd, const WCHAR *str )
         if (!entry->atom) memcpy( entry->name, str, (len + 1) * sizeof(WCHAR) );
         entry->data   = ret;
         entry->no_name = no_name;
+        if (len && !no_name) memcpy( *get_known_prop_name( str, len ), str, (len + 1) * sizeof(WCHAR) );
         pthread_mutex_unlock( &prop_cache_lock );
     }
     return (HANDLE)ret;

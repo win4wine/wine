@@ -149,6 +149,7 @@ static const char *debugstr_monitor_indices( const struct monitor_indices *monit
 }
 
 static pthread_mutex_t win_data_mutex;
+static struct list win_data_list = LIST_INIT( win_data_list );
 
 static void host_window_add_ref( struct host_window *win )
 {
@@ -369,22 +370,28 @@ static HWND *build_hwnd_list(void)
     }
 }
 
+/* Whether a managed window of this process is owned by hwnd. Every new popup is
+ * asked about, so go through our own windows, not through all of the desktop. */
 static BOOL has_owned_popups( HWND hwnd )
 {
-    HWND *list;
-    UINT i;
+    struct x11drv_win_data *data;
+    HWND buffer[32], *list = buffer;
+    UINT i, count = 0;
     BOOL ret = FALSE;
 
-    if (!(list = build_hwnd_list())) return FALSE;
+    pthread_mutex_lock( &win_data_mutex );
+    LIST_FOR_EACH_ENTRY( data, &win_data_list, struct x11drv_win_data, entry )
+        if (data->managed) count++;
+    if (count > ARRAY_SIZE(buffer) && !(list = malloc( count * sizeof(*list) ))) count = 0;
+    i = 0;
+    LIST_FOR_EACH_ENTRY( data, &win_data_list, struct x11drv_win_data, entry )
+        if (data->managed && i < count) list[i++] = data->hwnd;
+    pthread_mutex_unlock( &win_data_mutex );
 
-    for (i = 0; list[i] != HWND_BOTTOM; i++)
-    {
-        if (list[i] == hwnd) break;  /* popups are always above owner */
-        if (NtUserGetWindowRelative( list[i], GW_OWNER ) != hwnd) continue;
-        if ((ret = is_managed( list[i] ))) break;
-    }
+    for (i = 0; i < count && !ret; i++)
+        ret = list[i] != hwnd && NtUserGetWindowRelative( list[i], GW_OWNER ) == hwnd;
 
-    free( list );
+    if (list != buffer) free( list );
     return ret;
 }
 
@@ -425,6 +432,7 @@ static struct x11drv_win_data *alloc_win_data( Display *display, HWND hwnd )
         data->hwnd = hwnd;
         data->user_time = -1;
         pthread_mutex_lock( &win_data_mutex );
+        list_add_tail( &win_data_list, &data->entry );
         XSaveContext( gdi_display, (XID)hwnd, win_data_context, (char *)data );
     }
     return data;
@@ -3105,6 +3113,7 @@ void X11DRV_DestroyWindow( HWND hwnd )
     if (data->parent) host_window_release( data->parent );
     free( data->icon_bits );
     XDeleteContext( gdi_display, (XID)hwnd, win_data_context );
+    list_remove( &data->entry );
     release_win_data( data );
     free( data );
 }

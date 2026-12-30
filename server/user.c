@@ -234,7 +234,24 @@ void free_process_user_handles( struct process *process )
 /* allocate an arbitrary user handle */
 DECL_HANDLER(alloc_user_handle)
 {
-    reply->handle = alloc_user_handle( (void *)-1 /* never used */, NULL, req->type );
+    const user_handle_t *freed = get_req_data();
+    data_size_t i, count = get_req_data_size() / sizeof(*freed);
+    user_handle_t *more;
+    user_entry_t *entry;
+
+    for (i = 0; i < count; i++)
+    {
+        /* the client keeps no others back (see is_pooled_type in win32u) */
+        if ((entry = handle_to_entry( freed[i] )) && entry->pid == get_process_id( current->process ) &&
+            (entry->type == NTUSER_OBJ_MENU || entry->type == NTUSER_OBJ_WINPOS))
+            free_user_entry( entry );
+    }
+
+    if (!(reply->handle = alloc_user_handle( (void *)-1 /* never used */, NULL, req->type ))) return;
+    count = min( get_reply_max_size() / sizeof(*more), 64 );
+    if (!count || !(more = set_reply_data_size( count * sizeof(*more) ))) return;
+    for (i = 0; i < count; i++) more[i] = alloc_user_handle( (void *)-1, NULL, req->type );
+    clear_error();  /* the first one is there; missing ones are 0 */
 }
 
 
