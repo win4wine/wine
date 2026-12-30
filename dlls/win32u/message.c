@@ -2594,6 +2594,21 @@ static unsigned int find_shell_hooks( HWND parent, HWND *found, unsigned int cou
     return n;
 }
 
+/* Windows tells the shell hooks when a top-level window's icon changes, and
+ * the taskbar draws the button again: Windows 2000's taskbar takes the icon
+ * only when it draws a button (set_window_icon). */
+void post_shell_redraw( HWND hwnd )
+{
+    static const WCHAR shellhookW[] = {'S','H','E','L','L','H','O','O','K',0};
+    UNICODE_STRING name = RTL_CONSTANT_STRING( shellhookW );
+    UINT message = NtUserRegisterWindowMessage( &name );
+    HWND hooks[8];
+    unsigned int i, count;
+
+    if (!message || !(count = find_shell_hooks( get_desktop_window(), hooks, ARRAY_SIZE(hooks) ))) return;
+    for (i = 0; i < count; i++) NtUserPostMessage( hooks[i], message, HSHELL_REDRAW, (LPARAM)hwnd );
+}
+
 static void post_task_list( BOOL foreground )
 {
     static const WCHAR shellhookW[] = {'S','H','E','L','L','H','O','O','K',0};

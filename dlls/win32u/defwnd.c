@@ -417,6 +417,11 @@ static HICON get_window_icon( HWND hwnd, WPARAM type )
     return ret;
 }
 
+/* The window properties that share a window's icons with other processes
+ * (external shell; set_window_icon, get_nc_icon_for_window). */
+static const WCHAR win4wine_iconW[] = {'W','i','n','4','W','i','n','e','I','c','o','n',0};
+static const WCHAR win4wine_icon_smW[] = {'W','i','n','4','W','i','n','e','I','c','o','n','S','m',0};
+
 static HICON set_window_icon( HWND hwnd, WPARAM type, HICON icon )
 {
     HWND parent = NtUserGetAncestor( hwnd, GA_PARENT );
@@ -466,6 +471,25 @@ static HICON set_window_icon( HWND hwnd, WPARAM type, HICON icon )
     icon_small = win->hIconSmall2 ? win->hIconSmall2 : win->hIconSmall;
     win->has_icons = !is_child;
     release_win_ptr( win );
+
+    /* With an external shell, other processes draw this window's icon in
+     * their captions, as Windows 2000's taskbar does for each button
+     * (DrawCaptionTemp with DC_ICON and DC_NOSENDMSG, so no WM_GETICON).
+     * Windows keeps a window's icons in the kernel; here they are window
+     * properties on the server, whose handles other processes can draw
+     * (foreign icons). */
+    if (win4wine_external_shell())
+    {
+        BOOL changed = NtUserGetProp( hwnd, win4wine_iconW ) != icon ||
+                       NtUserGetProp( hwnd, win4wine_icon_smW ) != icon_small;
+        if (icon) NtUserSetProp( hwnd, win4wine_iconW, icon );
+        else NtUserRemoveProp( hwnd, win4wine_iconW );
+        if (icon_small) NtUserSetProp( hwnd, win4wine_icon_smW, icon_small );
+        else NtUserRemoveProp( hwnd, win4wine_icon_smW );
+        /* As Windows does, a top-level window's new icon is news for the
+         * shell hooks (HSHELL_REDRAW), and the taskbar draws its button again. */
+        if (changed && !is_child) post_shell_redraw( hwnd );
+    }
 
     if (!is_child && (icon = get_window_icon_info( hwnd, ICON_BIG, icon, &ii )))
     {
@@ -1308,6 +1332,12 @@ static HICON get_nc_icon_for_window( HWND hwnd )
         icon = win->hIconSmall;
         if (!icon) icon = win->hIcon;
         release_win_ptr( win );
+    }
+    /* Another process's window: the icons its owner shared (set_window_icon). */
+    else if (win == WND_OTHER_PROCESS && win4wine_external_shell())
+    {
+        icon = NtUserGetProp( hwnd, win4wine_icon_smW );
+        if (!icon) icon = NtUserGetProp( hwnd, win4wine_iconW );
     }
     if (!icon) icon = (HICON) get_class_long_ptr( hwnd, GCLP_HICONSM, FALSE );
     if (!icon) icon = (HICON) get_class_long_ptr( hwnd, GCLP_HICON, FALSE );

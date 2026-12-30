@@ -144,6 +144,7 @@ extern void track_menu_bar_hot_item( HWND hwnd, const POINT *pt );
 
 /* message.c */
 extern NTSTATUS server_send_hardware_message( HWND hwnd, UINT flags, const INPUT *input, LPARAM lparam );
+extern void post_shell_redraw( HWND hwnd );
 extern LRESULT send_internal_message_timeout( DWORD dest_pid, DWORD dest_tid, UINT msg, WPARAM wparam,
                                               LPARAM lparam, UINT flags, UINT timeout,
                                               PDWORD_PTR res_ptr );
