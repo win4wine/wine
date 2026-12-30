@@ -46,6 +46,37 @@ extern "C" {
 
 DWORD WINAPI CommandLineFromMsiDescriptor(WCHAR*,WCHAR*,DWORD*);
 void WINAPI GetLocalManagedApplicationData(WCHAR*,LPWSTR*,LPWSTR*);
+typedef enum _INSTALLSPECTYPE
+{
+    APPNAME = 1,
+    FILEEXT,
+    PROGID,
+    COMCLASS
+} INSTALLSPECTYPE;
+
+typedef union _INSTALLSPEC
+{
+    struct
+    {
+        WCHAR *Name;
+        GUID   GPOId;
+    } AppName;
+    WCHAR *FileExt;
+    WCHAR *ProgId;
+    struct
+    {
+        GUID  Clsid;
+        DWORD ClsCtx;
+    } COMClass;
+} INSTALLSPEC;
+
+typedef struct _INSTALLDATA
+{
+    INSTALLSPECTYPE Type;
+    INSTALLSPEC     Spec;
+} INSTALLDATA, *PINSTALLDATA;
+
+DWORD WINAPI InstallApplication(PINSTALLDATA);
 DWORD WINAPI GetManagedApplications(GUID*,DWORD,DWORD,LPDWORD,PMANAGEDAPPLICATION*);
 
 #ifdef __cplusplus

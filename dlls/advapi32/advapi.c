@@ -634,3 +634,17 @@ DWORD WINAPI GetManagedApplications( GUID *category, DWORD flags, DWORD level, D
     *apps = NULL;
     return ERROR_SUCCESS;
 }
+
+/******************************************************************************
+ * InstallApplication [ADVAPI32.@]
+ *
+ * win4wine: install the application that a domain's Group Policy offers for a
+ * file name extension, a class, ...: there is none.
+ */
+DWORD WINAPI InstallApplication( PINSTALLDATA data )
+{
+    TRACE( "data %p, type %u\n", data, data ? data->Type : 0 );
+
+    if (!data) return ERROR_INVALID_PARAMETER;
+    return CS_E_PACKAGE_NOTFOUND;
+}
