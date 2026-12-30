@@ -1227,6 +1227,39 @@ static void get_value( struct key *key, struct unicode_str name, int *type, data
 }
 
 /* enumerate a key value */
+static void enum_value_list( struct key *key, int first, struct enum_key_value_reply *reply )
+{
+    data_size_t size = 0, entry_size;
+    struct key_value *value;
+    char *data;
+    int i;
+
+    for (i = first; i <= key->last_value; i++)
+    {
+        value = &key->values[i];
+        if (value->len > get_reply_max_size()) break;
+        entry_size = key_value_list_entry_size( value->namelen, value->len );
+        if (entry_size > get_reply_max_size() - size) break;
+        size += entry_size;
+    }
+    reply->type  = i - first;
+    reply->total = key->last_value + 1;
+    if (!size || !(data = set_reply_data_size( size ))) return;
+    memset( data, 0, size );
+    for (i = first; i < first + reply->type; i++)
+    {
+        struct key_value_list_entry *entry = (struct key_value_list_entry *)data;
+
+        value = &key->values[i];
+        entry->type    = value->type;
+        entry->namelen = value->namelen;
+        entry->datalen = value->len;
+        memcpy( entry + 1, value->name, value->namelen );
+        memcpy( (char *)(entry + 1) + value->namelen, value->data, value->len );
+        data += key_value_list_entry_size( value->namelen, value->len );
+    }
+}
+
 static void enum_value( struct key *key, int i, int info_class, struct enum_key_value_reply *reply )
 {
     struct key_value *value;
@@ -1238,6 +1271,7 @@ static void enum_value( struct key *key, int i, int info_class, struct enum_key_
     }
 
     if (i < 0 || i > key->last_value) set_error( STATUS_NO_MORE_ENTRIES );
+    else if (info_class == KEY_VALUE_LIST_INFORMATION) enum_value_list( key, i, reply );
     else
     {
         void *data;

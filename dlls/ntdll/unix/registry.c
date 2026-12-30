@@ -438,6 +438,134 @@ static void add_known_value( struct known_value *value, NTSTATUS status, int typ
     pthread_mutex_unlock( &missing_keys_mutex );
 }
 
+/* The values of the key that is being enumerated (win4wine). Who asks for the
+ * second one will ask for all: they come in one reply, and are used until some
+ * value or key changes anywhere. */
+
+#define LISTED_VALUES_SIZE 32768
+
+static void copy_key_value_info( KEY_VALUE_INFORMATION_CLASS info_class, void *info,
+                                 DWORD length, int type, int name_len, int data_len );
+
+static struct
+{
+    struct known_value id;      /* the key and the counts, without a name */
+    ULONG              last;    /* index that was asked for last */
+    ULONG              first;   /* index of the first value in data */
+    ULONG              count;   /* number of values there */
+    ULONG              total;   /* number of values of the key */
+    ULONG              index;   /* the entry at pos */
+    ULONG              pos;
+    char              *data;
+} listed_values;
+
+static BOOL same_known_key( const struct known_value *a, const struct known_value *b )
+{
+    return a->handle == b->handle && a->use == b->use && a->keys == b->keys && a->values == b->values;
+}
+
+/* answer from the list; FALSE if the server has to be asked */
+static BOOL get_listed_value( const struct known_value *id, ULONG index, KEY_VALUE_INFORMATION_CLASS info_class,
+                              void *info, void *ptr, ULONG fixed_size, ULONG length, DWORD *result_len,
+                              unsigned int *status, BOOL *more )
+{
+    const struct key_value_list_entry *entry;
+    ULONG namelen, total;
+    BOOL ret = FALSE;
+
+    *more = FALSE;
+    if (pthread_mutex_trylock( &missing_keys_mutex )) return FALSE;
+    if (!same_known_key( &listed_values.id, id )) goto done;
+    *more = listed_values.last == index - 1;
+    if (index < listed_values.first || !listed_values.count) goto done;
+    if (index >= listed_values.first + listed_values.count)
+    {
+        if (listed_values.first + listed_values.count != listed_values.total) goto done;
+        *status = STATUS_NO_MORE_ENTRIES;
+        ret = TRUE;
+        goto done;
+    }
+    if (index < listed_values.index)
+    {
+        listed_values.index = listed_values.first;
+        listed_values.pos = 0;
+    }
+    for (;;)
+    {
+        entry = (const struct key_value_list_entry *)(listed_values.data + listed_values.pos);
+        if (listed_values.index == index) break;
+        listed_values.pos += key_value_list_entry_size( entry->namelen, entry->datalen );
+        listed_values.index++;
+    }
+    namelen = info_class == KeyValuePartialInformation ? 0 : entry->namelen;
+    total = namelen + (info_class == KeyValueBasicInformation ? 0 : entry->datalen);
+    if (length < fixed_size + total)  /* the server knows what to give then */
+    {
+        *more = FALSE;
+        goto done;
+    }
+    memcpy( ptr, (const char *)(entry + 1) + entry->namelen - namelen, total );
+    copy_key_value_info( info_class, info, length, entry->type, namelen, total - namelen );
+    *result_len = fixed_size + total;
+    listed_values.last = index;
+    *status = STATUS_SUCCESS;
+    ret = TRUE;
+done:
+    pthread_mutex_unlock( &missing_keys_mutex );
+    return ret;
+}
+
+/* get the values from index on */
+static BOOL list_values( const struct known_value *id, ULONG index )
+{
+    char *data = malloc( LISTED_VALUES_SIZE ), *former = data;
+    ULONG count = 0, total = 0;
+
+    if (!data) return FALSE;
+    SERVER_START_REQ( enum_key_value )
+    {
+        req->hkey       = wine_server_obj_handle( id->handle );
+        req->index      = index;
+        req->info_class = KEY_VALUE_LIST_INFORMATION;
+        wine_server_set_reply( req, data, LISTED_VALUES_SIZE );
+        if (!wine_server_call( req ))
+        {
+            count = reply->type;
+            total = reply->total;
+        }
+    }
+    SERVER_END_REQ;
+
+    if (count && !pthread_mutex_trylock( &missing_keys_mutex ))
+    {
+        former = listed_values.data;
+        listed_values.id    = *id;
+        listed_values.last  = index - 1;
+        listed_values.first = listed_values.index = index;
+        listed_values.count = count;
+        listed_values.total = total;
+        listed_values.pos   = 0;
+        listed_values.data  = data;
+        pthread_mutex_unlock( &missing_keys_mutex );
+    }
+    else count = 0;
+    free( former );
+    return count != 0;
+}
+
+/* the server gave a value: the next one may be asked for now */
+static void value_enumerated( const struct known_value *id, ULONG index )
+{
+    if (pthread_mutex_trylock( &missing_keys_mutex )) return;
+    if (!same_known_key( &listed_values.id, id ))
+    {
+        listed_values.id    = *id;
+        listed_values.count = 0;
+    }
+    listed_values.last = index;
+    pthread_mutex_unlock( &missing_keys_mutex );
+}
+
 /******************************************************************************
  *              NtOpenKeyEx  (NTDLL.@)
  */
@@ -776,6 +904,9 @@ NTSTATUS WINAPI NtEnumerateValueKey( HANDLE handle, ULONG index, KEY_VALUE_INFOR
     unsigned int ret;
     void *ptr;
     size_t fixed_size;
+    UNICODE_STRING no_name = { 0 };
+    struct known_value id;
+    BOOL remember, more;
 
     TRACE( "(%p,%u,%d,%p,%d)\n", handle, index, info_class, info, length );
 
@@ -790,6 +921,15 @@ NTSTATUS WINAPI NtEnumerateValueKey( HANDLE handle, ULONG index, KEY_VALUE_INFOR
         return STATUS_INVALID_PARAMETER;
     }
     fixed_size = (char *)ptr - (char *)info;
+
+    if ((remember = known_value_init( &id, handle, &no_name )) && index)
+    {
+        if (get_listed_value( &id, index, info_class, info, ptr, fixed_size, length, result_len, &ret, &more ))
+            return ret;
+        if (more && list_values( &id, index ) &&
+            get_listed_value( &id, index, info_class, info, ptr, fixed_size, length, result_len, &ret, &more ))
+            return ret;
+    }
 
     SERVER_START_REQ( enum_key_value )
     {
@@ -806,6 +946,7 @@ NTSTATUS WINAPI NtEnumerateValueKey( HANDLE handle, ULONG index, KEY_VALUE_INFOR
         }
     }
     SERVER_END_REQ;
+    if (remember && !ret) value_enumerated( &id, index );
     return ret;
 }
 

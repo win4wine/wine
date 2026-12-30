@@ -32,9 +32,12 @@
 #include "windef.h"
 #include "winternl.h"
 #include "verrsrc.h"
+#include "ddk/wdm.h"
 #include "unix_private.h"
 
 #include "wine/debug.h"
+#include "wine/shared_changes.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(module);
 
@@ -360,6 +363,102 @@ static HANDLE open_app_key( const WCHAR *app_name )
 }
 
 
+/* win4wine: the overrides of a key, read together. Each module asks both keys
+ * for two or three names, most of which are not there. */
+struct override_list
+{
+    HANDLE        key;
+    LONG          keys;      /* the server's counts of changes before the key was looked at */
+    LONG          values;
+    LARGE_INTEGER modified;
+    ULONG         count;
+    ULONG         size;      /* of data, in WCHARs: a load order and a name for each override */
+    WCHAR        *data;
+};
+
+static struct override_list override_lists[2];
+static pthread_mutex_t override_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static BOOL read_override_list( struct override_list *list, HANDLE key, ULONG count )
+{
+    char buffer[2048];
+    KEY_VALUE_FULL_INFORMATION *info = (KEY_VALUE_FULL_INFORMATION *)buffer;
+    ULONG i, len, needed;
+    NTSTATUS status;
+
+    list->count = list->size = 0;
+    if (count > 1000) return FALSE;
+    for (i = 0; ; i++)
+    {
+        WCHAR order[36], *data;
+
+        status = NtEnumerateValueKey( key, i, KeyValueFullInformation, buffer, sizeof(buffer), &len );
+        if (status == STATUS_NO_MORE_ENTRIES) return TRUE;
+        if (status) return FALSE;
+        if (info->DataLength > 80 - offsetof( KEY_VALUE_PARTIAL_INFORMATION, Data )) continue;
+        memcpy( order, buffer + info->DataOffset, info->DataLength );
+        order[info->DataLength / sizeof(WCHAR)] = 0;
+
+        len = info->NameLength / sizeof(WCHAR);
+        needed = list->size + len + 2;
+        if (!(data = realloc( list->data, needed * sizeof(WCHAR) ))) return FALSE;
+        list->data = data;
+        data += list->size;
+        *data++ = parse_load_order( order );
+        memcpy( data, info->Name, len * sizeof(WCHAR) );
+        data[len] = 0;
+        list->size = needed;
+        list->count++;
+    }
+}
+
+/* look the module up in the list of a key; FALSE if the registry has to be asked */
+static BOOL get_listed_override( HANDLE hkey, const WCHAR *module, enum loadorder *ret )
+{
+    volatile struct shared_changes *changes = get_shared_changes( user_shared_data );
+    struct override_list *list = &override_lists[hkey == app_key];
+    KEY_FULL_INFORMATION info = { 0 };
+    LONG keys, values;
+    const WCHAR *p;
+    BOOL valid;
+    ULONG i, len;
+
+    if (!win4wine_external_shell()) return FALSE;
+    if (pthread_mutex_trylock( &override_mutex )) return FALSE;
+
+    keys   = __atomic_load_n( &changes->registry_keys, __ATOMIC_SEQ_CST );
+    values = __atomic_load_n( &changes->registry_values, __ATOMIC_SEQ_CST );
+    valid  = list->key == hkey && list->keys == keys && list->values == values;
+    if (!valid)
+    {
+        NTSTATUS status = NtQueryKey( hkey, KeyFullInformation, &info, sizeof(info), &len );
+
+        if (!status || status == STATUS_BUFFER_OVERFLOW)
+        {
+            /* something changed; this key? */
+            valid = list->key == hkey && list->modified.QuadPart == info.LastWriteTime.QuadPart;
+            if (!valid) valid = read_override_list( list, hkey, info.Values );
+        }
+        list->key      = valid ? hkey : 0;
+        list->keys     = keys;
+        list->values   = values;
+        list->modified = info.LastWriteTime;
+    }
+    if (valid)
+    {
+        *ret = LO_INVALID;
+        for (i = 0, p = list->data; i < list->count; i++, p += wcslen( p + 1 ) + 2)
+        {
+            if (wcsicmp( p + 1, module )) continue;
+            *ret = p[0];
+            break;
+        }
+    }
+    pthread_mutex_unlock( &override_mutex );
+    return valid;
+}
+
+
 /***************************************************************************
  *	get_registry_value
  *
@@ -370,6 +469,9 @@ static enum loadorder get_registry_value( HANDLE hkey, WCHAR *module )
     UNICODE_STRING valueW;
     char buffer[80];
     DWORD count;
+    enum loadorder ret;
+
+    if (get_listed_override( hkey, module, &ret )) return ret;
 
     valueW.Length = wcslen( module ) * sizeof(WCHAR);
     valueW.Buffer = module;

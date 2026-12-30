@@ -25,6 +25,23 @@ struct shared_changes
 
 #define SHARED_CHANGES_OFFSET 0xf00
 
+/* An information class of the server's enum_key_value: as many values from the
+ * index on as fit. The reply's type is their number, total that of the key. */
+#define KEY_VALUE_LIST_INFORMATION 0x57340001
+
+struct key_value_list_entry
+{
+    unsigned int type;
+    unsigned int namelen;  /* in bytes */
+    unsigned int datalen;
+    /* the name, the data, padding to 4 bytes */
+};
+
+static inline unsigned int key_value_list_entry_size( unsigned int namelen, unsigned int datalen )
+{
+    return (sizeof(struct key_value_list_entry) + namelen + datalen + 3) & ~3;
+}
+
 /* A flag for SetWinEventHook: only for events of children of the desktop
  * window. The bridge (win4wine's proxy.exe) follows the tasks, and was told
  * of every control of every window. */
