@@ -1698,6 +1698,8 @@ static DWORD add_property_string( void *base, char **end, const char *string )
     return offset;
 }
 
+static BOOL is_disc_image( const struct disk_device *dev );
+
 static NTSTATUS query_property( struct disk_device *device, IRP *irp )
 {
     IO_STACK_LOCATION *irpsp = IoGetCurrentIrpStackLocation( irp );
@@ -1753,7 +1755,8 @@ static NTSTATUS query_property( struct disk_device *device, IRP *irp )
             descriptor->RemovableMedia = device->hotplug.bus != NULL;
             descriptor->CommandQueueing = FALSE;
             descriptor->ProductRevisionOffset = 0;
-            if (!device->hotplug.bus) descriptor->BusType = BusTypeScsi;
+            /* A disc image's drive is a file's, as a mounted image is on Windows. */
+            if (!device->hotplug.bus) descriptor->BusType = is_disc_image( device ) ? BusTypeFileBackedVirtual : BusTypeScsi;
             else if (!strcmp( device->hotplug.bus, "usb" )) descriptor->BusType = BusTypeUsb;
             else if (!strcmp( device->hotplug.bus, "sdio" )) descriptor->BusType = BusTypeSd;
             else descriptor->BusType = BusTypeScsi;
