@@ -1282,6 +1282,20 @@ static NTSTATUS create_module_activation_context( LDR_DATA_TABLE_ENTRY *module )
         ctx.lpResourceName = (LPCWSTR)ISOLATIONAWARE_MANIFEST_RESOURCE_ID;
         status = RtlCreateActivationContext( &module->ActivationContext, &ctx );
     }
+    else if (win4wine_shell() == WIN4WINE_SHELL_WIN7)
+    {
+        /* win4wine: as Windows, a module without a manifest of its own keeps
+         * the context active when it is loaded. Windows 7's applets ask for it
+         * (by their address) when they have no manifest #3, and need the
+         * Common Controls 6 that Control_RunDLL activates for them. */
+        struct _ACTIVATION_CONTEXT *context;
+
+        if (!RtlGetActiveActivationContext( &context ) && context)
+        {
+            module->ActivationContext = context;  /* holds the reference taken */
+            status = STATUS_SUCCESS;
+        }
+    }
     return status;
 }
 
