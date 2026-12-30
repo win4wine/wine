@@ -549,6 +549,10 @@ static INT_PTR CALLBACK MSGBOX_DlgProc( HWND hwnd, UINT message,
        NtUserSetWindowContextHelpId(hwnd, mbp->dwContextHelpId);
        MSGBOX_OnInit(hwnd, mbp);
        SetPropA(hwnd, "WINE_MSGBOX_HELPCALLBACK", mbp->lpfnMsgBoxCallback);
+       /* The XP, Windows 7 and Windows 2000 sessions: the sound of the box's icon, as Windows plays it */
+       if (win4wine_shell() == WIN4WINE_SHELL_XP || win4wine_shell() == WIN4WINE_SHELL_WIN7 ||
+           win4wine_shell() == WIN4WINE_SHELL_WIN2K)
+           NtUserMessageBeep( mbp->dwStyle & MB_ICONMASK );
        break;
    }
 
