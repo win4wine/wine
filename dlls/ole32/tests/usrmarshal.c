@@ -1235,8 +1235,9 @@ static void test_marshal_HBITMAP(void)
     ok(*(ULONG *)(buffer + 0x8) == (ULONG)(ULONG_PTR)hBitmap, "wirestgm + 0x4 should be bitmap handle instead of 0x%08lx\n", *(ULONG *)(buffer + 0x8));
 
     init_user_marshal_cb(&umcb, &stub_msg, &rpc_msg, buffer, size, MSHCTX_INPROC);
-    HBITMAP_UserUnmarshal(&umcb.Flags, buffer + 1, &hBitmap2);
-    ok(hBitmap2 != NULL, "Didn't unmarshal properly\n");
+    buffer_end = HBITMAP_UserUnmarshal(&umcb.Flags, buffer + 1, &hBitmap2);
+    ok(buffer_end == buffer + 0xc, "HBITMAP_UserUnmarshal() returned wrong size %ld\n", (LONG)(buffer_end - buffer));
+    ok(hBitmap2 == hBitmap, "Didn't unmarshal properly\n");
     free(buffer);
 
     init_user_marshal_cb(&umcb, &stub_msg, &rpc_msg, NULL, 0, MSHCTX_INPROC);

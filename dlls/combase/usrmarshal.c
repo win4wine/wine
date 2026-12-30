@@ -476,8 +476,9 @@ unsigned char * __RPC_USER HBITMAP_UserUnmarshal(ULONG *flags, unsigned char *bu
 
     if (context == WDT_INPROC_CALL)
     {
-        *bmp = *(HBITMAP *)buffer;
-        buffer += sizeof(*bmp);
+        /* HBITMAP_UserMarshal writes the handle as a ULONG */
+        *bmp = (HBITMAP)(LONG_PTR)*(LONG *)buffer;
+        buffer += sizeof(ULONG);
     }
     else if (context == WDT_REMOTE_CALL)
     {
