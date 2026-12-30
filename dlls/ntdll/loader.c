@@ -3290,7 +3290,14 @@ done:
 }
 
 /* whether PATH is a PE file that is not a Wine builtin */
+static BOOL pe_file( const WCHAR *path, BOOL builtin );
 static BOOL native_pe_file( const WCHAR *path )
+{
+    return pe_file( path, FALSE );
+}
+
+/* whether PATH is a PE file, one of Wine's (BUILTIN) or not */
+static BOOL pe_file( const WCHAR *path, BOOL builtin )
 {
     static const char builtin_signature[] = "Wine builtin DLL";
     UNICODE_STRING nt_name;
@@ -3308,7 +3315,7 @@ static BOOL native_pe_file( const WCHAR *path )
     {
         if (!NtReadFile( file, 0, NULL, NULL, &io, header, sizeof(header), &offset, NULL ) &&
             io.Information == sizeof(header) && header[0] == 'M' && header[1] == 'Z')
-            native = memcmp( header + 0x40, builtin_signature, sizeof(builtin_signature) - 1 ) != 0;
+            native = !memcmp( header + 0x40, builtin_signature, sizeof(builtin_signature) - 1 ) == !!builtin;
         NtClose( file );
     }
     RtlFreeUnicodeString( &nt_name );
@@ -3347,7 +3354,23 @@ static BOOL windows_place( const WCHAR *path, size_t len )
 /* whether the active activation context is that of a native Windows DLL's own
  * manifest. A program's own DLL is not one: .NET's System.Windows.Forms.dll has
  * a manifest for the whole program, whose controls are Wine's. */
+static BOOL module_context( BOOL builtin );
 static BOOL native_module_context(void)
+{
+    return module_context( FALSE );
+}
+
+/* Whether the active activation context is the own manifest of one of Wine's
+ * DLLs: comdlg32 shows its file dialogs in its own. They are Wine's code and
+ * take Wine's Common Controls, in Windows 7's programs too (shell_comctl32):
+ * Windows 7's ComboBoxEx32 around Wine's ComboBox gave the file name's edit
+ * control no width in Paint's Open dialog. */
+static BOOL builtin_module_context(void)
+{
+    return module_context( TRUE );
+}
+
+static BOOL module_context( BOOL builtin )
 {
     ACTIVATION_CONTEXT_DETAILED_INFORMATION *info;
     struct _ACTIVATION_CONTEXT *context = NULL;
@@ -3363,7 +3386,7 @@ static BOOL native_module_context(void)
         {
             size_t len = wcslen( info->lpRootManifestPath );
             ret = len > 4 && !wcsicmp( info->lpRootManifestPath + len - 4, L".dll" ) &&
-                  windows_place( info->lpRootManifestPath, len ) && native_pe_file( info->lpRootManifestPath );
+                  windows_place( info->lpRootManifestPath, len ) && pe_file( info->lpRootManifestPath, builtin );
         }
         RtlFreeHeap( GetProcessHeap(), 0, info );
     }
@@ -3476,7 +3499,7 @@ static WCHAR *shell_comctl32(void)
         wcscpy( path + dir, L"comctl32.dll" );
     }
     else if (kind == WIN4WINE_SHELL_WIN7 && ((native_module_context() && !builtin_comctl32( image, dir )) ||
-                                             windows_program( image )))
+                                             (windows_program( image ) && !builtin_module_context())))
     {
         /* A Windows 7 DLL that another program loaded (the shell's DLLs in its file
          * dialogs) binds to Windows 7's Common Controls 6, the program to Wine's;

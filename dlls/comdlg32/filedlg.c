@@ -68,6 +68,7 @@
 #include "filedlgbrowser.h"
 #include "shlwapi.h"
 
+#include "wine/win4wine.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(commdlg);
@@ -340,6 +341,8 @@ static BOOL GetFileName95(FileOpenDlgInfos *fodInfos)
     HRSRC hRes;
     HANDLE hDlgTmpl = 0;
     WORD templateid;
+    ULONG_PTR cookie = 0;
+    BOOL own_context = FALSE;
 
     /* test for missing functionality */
     if (fodInfos->ofnInfos->Flags & UNIMPLEMENTED_FLAGS)
@@ -389,6 +392,15 @@ static BOOL GetFileName95(FileOpenDlgInfos *fodInfos)
       fodInfos->HookMsg.sharevistring = RegisterWindowMessageW(SHAREVISTRINGW);
     }
 
+    /* win4wine: in the Windows 7 shell's session the dialog is made in
+     * comdlg32's own activation context, as the item dialog is (itemdlg.c):
+     * Windows 7's programs and DLLs have Windows 7's Common Controls (ntdll's
+     * shell_comctl32), and a caller's context (UIRibbon.dll's, from which
+     * Paint opens files) gave this dialog their ComboBoxEx32 around Wine's
+     * ComboBox, which left the file name's edit control no width. */
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7 && COMDLG32_hActCtx != INVALID_HANDLE_VALUE)
+        own_context = ActivateActCtx(COMDLG32_hActCtx, &cookie);
+
     if (fodInfos->unicode)
       lRes = DialogBoxIndirectParamW(COMDLG32_hInstance,
                                      template,
@@ -401,6 +413,7 @@ static BOOL GetFileName95(FileOpenDlgInfos *fodInfos)
                                      fodInfos->ofnInfos->hwndOwner,
                                      FileOpenDlgProc95,
                                      (LPARAM) fodInfos);
+    if (own_context) DeactivateActCtx(0, cookie);
     if (fodInfos->ole_initialized)
         OleUninitialize();
 
