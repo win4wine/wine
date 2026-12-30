@@ -151,12 +151,28 @@ struct IOpenControlPanel { const IOpenControlPanelVtbl *lpVtbl; };
 static const CLSID CLSID_OpenControlPanel = {0x06622d85, 0x6856, 0x4460, {0x8d, 0xe1, 0xa8, 0x19, 0x21, 0xb4, 0x1c, 0x4b}};
 static const IID IID_IOpenControlPanel = {0xd11ad862, 0x66de, 0x4df4, {0xbf, 0x6c, 0x1f, 0x56, 0x21, 0x99, 0x6a, 0xf1}};
 
+static HRESULT open_item(const WCHAR *name, const WCHAR *page)
+{
+    IOpenControlPanel *panel;
+    HRESULT hr;
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    hr = CoCreateInstance(&CLSID_OpenControlPanel, NULL, CLSCTX_INPROC_SERVER, &IID_IOpenControlPanel,
+                          (void **)&panel);
+    if (SUCCEEDED(hr))
+    {
+        hr = panel->lpVtbl->Open(panel, name, page, NULL);
+        panel->lpVtbl->Release(panel);
+    }
+    CoUninitialize();
+    return hr;
+}
+
 static void launch_by_name(const WCHAR *cmdline)
 {
     WCHAR **argv;
     const WCHAR *name = NULL, *page = NULL;
-    IOpenControlPanel *panel;
-    HRESULT hr = E_FAIL;
+    HRESULT hr;
     int argc, i;
 
     if (win4wine_shell() != WIN4WINE_SHELL_WIN7) return;
@@ -169,14 +185,7 @@ static void launch_by_name(const WCHAR *cmdline)
     }
     if (name && i == argc)
     {
-        CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-        if (SUCCEEDED(CoCreateInstance(&CLSID_OpenControlPanel, NULL, CLSCTX_INPROC_SERVER, &IID_IOpenControlPanel,
-                                       (void **)&panel)))
-        {
-            hr = panel->lpVtbl->Open(panel, name, page, NULL);
-            panel->lpVtbl->Release(panel);
-        }
-        CoUninitialize();
+        hr = open_item(name, page);
         LocalFree(argv);
         ExitProcess(SUCCEEDED(hr) ? 0 : 1);
     }
@@ -190,8 +199,12 @@ static void launch_by_name(const WCHAR *cmdline)
  * classes that only Windows 7's shell32 has. The applet runs here as
  * Control_RunDLL runs it in Windows 7 (CPL_STARTWPARMSW, CPL_STARTWPARMSA,
  * then CPL_DBLCLK); Windows 7's own Control_RunDLL loads no applet in Wine. */
+static const WCHAR theme_listener[] = L"PersonalizationThemeChangeListener";
+
 static void launch_applet(const WCHAR *cmdline)
 {
+    HWND listener = NULL;
+    BOOL theme;
     APPLET_PROC proc;
     WCHAR file[MAX_PATH];
     const WCHAR *p = cmdline + 7, *end;
@@ -213,6 +226,15 @@ static void launch_applet(const WCHAR *cmdline)
     count = proc(NULL, CPL_GETCOUNT, 0, 0);
     if (index < 0 || index >= count) index = 0;
     proc(NULL, CPL_INQUIRE, index, (LPARAM)&info);
+    /* desk.cpl hands a theme file to the open Personalization page and waits
+     * until that has applied it. Without one it opens the page with the theme
+     * and returns at once: have the page first. */
+    if ((theme = !!wcsstr(p, L"/Action:OpenTheme")) && !FindWindowW(theme_listener, NULL) &&
+        SUCCEEDED(open_item(L"Microsoft.Personalization", NULL)))
+    {
+        DWORD start = GetTickCount();
+        while (!FindWindowW(theme_listener, NULL) && GetTickCount() - start < 15000) Sleep(20);
+    }
     if (*p)
     {
         handled = proc(NULL, CPL_STARTWPARMSW, index, (LPARAM)p);
@@ -230,6 +252,13 @@ static void launch_applet(const WCHAR *cmdline)
         }
     }
     if (!handled) proc(NULL, CPL_DBLCLK, index, info.lData);
+    /* The page had the theme's own notification (WM_SETTINGCHANGE) while it
+     * was applying it, and kept the row with the background, the color and the
+     * sounds of the theme before. Posted: it comes after the messages that end
+     * the applying. */
+    if (theme)
+        while ((listener = FindWindowExW(NULL, listener, theme_listener, NULL)))
+            PostMessageW(listener, WM_THEMECHANGED, 0, 0);
     proc(NULL, CPL_STOP, index, info.lData);
     proc(NULL, CPL_EXIT, 0, 0);
     FreeLibrary(module);
