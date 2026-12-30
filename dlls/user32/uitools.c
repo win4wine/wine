@@ -1504,6 +1504,13 @@ INT WINAPI FillRect( HDC hdc, const RECT *rect, HBRUSH hbrush )
 {
     HBRUSH prev_brush;
 
+    /* XP's folder window fills the four borders of every item, most of them 0 wide */
+    if ((rect->left == rect->right || rect->top == rect->bottom) && win4wine_external_shell())
+    {
+        DWORD type = GetObjectType( hdc );
+        if (type == OBJ_DC || type == OBJ_MEMDC) return 1;
+    }
+
     if (hbrush <= (HBRUSH) (COLOR_MAX + 1)) hbrush = GetSysColorBrush( HandleToULong(hbrush) - 1 );
 
     prev_brush = SelectObject( hdc, hbrush );
