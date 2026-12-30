@@ -309,10 +309,10 @@ INT WINAPI DSA_InsertItem (HDSA hdsa, INT nIndex, LPVOID pSrc)
  *     nIndex [I] index for the element to delete
  *
  * RETURNS
- *     Success: number of the deleted element
- *     Failure: -1
+ *     Success: TRUE
+ *     Failure: FALSE
  */
-INT WINAPI DSA_DeleteItem (HDSA hdsa, INT nIndex)
+BOOL WINAPI DSA_DeleteItem (HDSA hdsa, INT nIndex)
 {
     LPVOID lpDest,lpSrc;
     INT  nSize;
@@ -320,9 +320,9 @@ INT WINAPI DSA_DeleteItem (HDSA hdsa, INT nIndex)
     TRACE("(%p %d)\n", hdsa, nIndex);
 
     if (!hdsa)
-        return -1;
+        return FALSE;
     if (nIndex < 0 || nIndex >= hdsa->nItemCount)
-        return -1;
+        return FALSE;
 
     /* do we need to move ? */
     if (nIndex < hdsa->nItemCount - 1) {
@@ -336,19 +336,19 @@ INT WINAPI DSA_DeleteItem (HDSA hdsa, INT nIndex)
 
     hdsa->nItemCount--;
 
-    /* free memory ? */
-    if ((hdsa->nMaxCount - hdsa->nItemCount) >= hdsa->nGrow) {
-        nSize = hdsa->nItemSize * hdsa->nItemCount;
+    /* free memory ? An empty array keeps its last item's memory: XP's shell32 still reads it. */
+    if ((hdsa->nMaxCount - hdsa->nItemCount) > hdsa->nGrow) {
+        nSize = hdsa->nItemSize * (hdsa->nMaxCount - hdsa->nGrow);
 
         lpDest = ReAlloc (hdsa->pData, nSize);
         if (!lpDest)
-            return -1;
+            return FALSE;
 
-        hdsa->nMaxCount = hdsa->nItemCount;
+        hdsa->nMaxCount -= hdsa->nGrow;
         hdsa->pData = lpDest;
     }
 
-    return nIndex;
+    return TRUE;
 }
 
 
