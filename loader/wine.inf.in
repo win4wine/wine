@@ -150,6 +150,7 @@ AddService=LanmanServer,0,LanmanServerService
 AddService=LanmanWorkstation,0x800,LanmanWorkstationService
 AddService=AudioSrv,0,AudioSrvService
 AddService=W32Time,0,W32TimeService
+AddService=Dnscache,0,DnscacheService
 AddService=FontCache,0,FontCacheService
 AddService=Schedule,0,TaskSchedulerService
 AddService=Winmgmt,0,WinmgmtService
@@ -175,6 +176,7 @@ AddService=LanmanServer,0,LanmanServerService
 AddService=LanmanWorkstation,0x800,LanmanWorkstationService
 AddService=AudioSrv,0,AudioSrvService
 AddService=W32Time,0,W32TimeService
+AddService=Dnscache,0,DnscacheService
 AddService=FontCache,0,FontCacheService
 AddService=Schedule,0,TaskSchedulerService
 AddService=Winmgmt,0,WinmgmtService
@@ -200,6 +202,7 @@ AddService=LanmanServer,0,LanmanServerService
 AddService=LanmanWorkstation,0x800,LanmanWorkstationService
 AddService=AudioSrv,0,AudioSrvService
 AddService=W32Time,0,W32TimeService
+AddService=Dnscache,0,DnscacheService
 AddService=FontCache,0,FontCacheService
 AddService=Schedule,0,TaskSchedulerService
 AddService=Winmgmt,0,WinmgmtService
@@ -225,6 +228,7 @@ AddService=LanmanServer,0,LanmanServerService
 AddService=LanmanWorkstation,0x800,LanmanWorkstationService
 AddService=AudioSrv,0,AudioSrvService
 AddService=W32Time,0,W32TimeService
+AddService=Dnscache,0,DnscacheService
 AddService=FontCache,0,FontCacheService
 AddService=Schedule,0,TaskSchedulerService
 AddService=Winmgmt,0,WinmgmtService
@@ -1157,6 +1161,19 @@ HKLM,%CurrentVersionNT%\SvcHost,"LocalServiceNetworkRestricted",0x00010008,"Audi
 ; win4wine: Windows Time. Date and Time's Internet Time asks it how the
 ; clock is synchronized; it stands for the Linux system's NTP client
 ; (dlls/w32time). In AudioSrv's group, so that no other svchost runs.
+[DnscacheService]
+AddReg=DnscacheServiceKeys
+Description="Resolves Domain Name System (DNS) names for this computer through the host system's resolver."
+DisplayName="DNS Client"
+ServiceBinary="%11%\svchost.exe -k LocalServiceNetworkRestricted"
+ServiceType=32
+StartType=2
+ErrorControl=1
+
+[DnscacheServiceKeys]
+HKR,Parameters,"ServiceDll",,"%11%\dnsrslvr.dll"
+HKLM,%CurrentVersionNT%\SvcHost,"LocalServiceNetworkRestricted",0x00010008,"Dnscache"
+
 [W32TimeService]
 AddReg=W32TimeServiceKeys
 Description="Maintains date and time synchronization with the system's network time servers."

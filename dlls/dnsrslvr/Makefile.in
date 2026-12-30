@@ -1,0 +1,5 @@
+MODULE    = dnsrslvr.dll
+IMPORTS   = advapi32
+
+SOURCES = \
+	main.c
