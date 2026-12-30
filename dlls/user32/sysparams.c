@@ -579,6 +579,8 @@ DWORD_PTR WINAPI SetSysColorsTemp( const COLORREF *pPens, const HBRUSH *pBrushes
         }
         memcpy( colors, pPens, n * sizeof(*colors) );
         memcpy( brushes, pBrushes, n * sizeof(*brushes) );
+        /* and for what win32u draws (DrawCaptionTemp, DrawEdge, ...) */
+        NtUserCallTwoParam( (UINT_PTR)colors, n, NtUserCallTwoParam_SetSysColorsTemp );
         HeapFree( GetProcessHeap(), 0, temp_colors );
         HeapFree( GetProcessHeap(), 0, temp_brushes );
         temp_colors = colors;
@@ -588,6 +590,7 @@ DWORD_PTR WINAPI SetSysColorsTemp( const COLORREF *pPens, const HBRUSH *pBrushes
     }
     if (!pPens && !pBrushes)  /* restore the system's */
     {
+        NtUserCallTwoParam( 0, 0, NtUserCallTwoParam_SetSysColorsTemp );
         HeapFree( GetProcessHeap(), 0, temp_colors );
         HeapFree( GetProcessHeap(), 0, temp_brushes );
         temp_colors = NULL;

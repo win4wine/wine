@@ -1269,6 +1269,7 @@ enum
     NtUserCallTwoParam_AdjustWindowRect,
     NtUserCallTwoParam_GetVirtualScreenRect,
     NtUserCallTwoParam_ReplaceCursor,
+    NtUserCallTwoParam_SetSysColorsTemp,
     /* temporary exports */
     NtUserAllocWinProc,
 };

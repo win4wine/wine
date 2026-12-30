@@ -7681,9 +7681,65 @@ static int get_system_metrics_for_dpi( int index, unsigned int dpi )
     }
 }
 
+/* SetSysColorsTemp's colours for this process (user32), with brushes and pens
+ * of their own, until they are restored: Windows 2000's Display Properties
+ * draw the samples of a colour scheme (DrawCaptionTemp, DrawEdge) with them. */
+static COLORREF *temp_colors;
+static HBRUSH *temp_brushes;
+static HPEN *temp_pens;
+static UINT temp_count;
+
+static void free_sys_colors_temp(void)
+{
+    UINT i;
+
+    for (i = 0; i < temp_count; i++)
+    {
+        make_gdi_object_system( temp_brushes[i], FALSE );
+        NtGdiDeleteObjectApp( temp_brushes[i] );
+        make_gdi_object_system( temp_pens[i], FALSE );
+        NtGdiDeleteObjectApp( temp_pens[i] );
+    }
+    free( temp_colors );
+    free( temp_brushes );
+    free( temp_pens );
+    temp_colors = NULL;
+    temp_brushes = NULL;
+    temp_pens = NULL;
+    temp_count = 0;
+}
+
+static BOOL set_sys_colors_temp( const COLORREF *colors, UINT count )
+{
+    UINT i;
+
+    free_sys_colors_temp();
+    if (!colors) return TRUE;
+    count = min( count, ARRAY_SIZE( system_colors ));
+    if (!(temp_colors = malloc( count * sizeof(*temp_colors) )) ||
+        !(temp_brushes = malloc( count * sizeof(*temp_brushes) )) ||
+        !(temp_pens = malloc( count * sizeof(*temp_pens) )))
+    {
+        free_sys_colors_temp();
+        return FALSE;
+    }
+    for (i = 0; i < count; i++)
+    {
+        temp_colors[i] = colors[i];
+        temp_brushes[i] = NtGdiCreateSolidBrush( colors[i], NULL );
+        make_gdi_object_system( temp_brushes[i], TRUE );
+        temp_pens[i] = NtGdiCreatePen( PS_SOLID, 1, colors[i], NULL );
+        make_gdi_object_system( temp_pens[i], TRUE );
+    }
+    temp_count = count;
+    return TRUE;
+}
+
 COLORREF get_sys_color( int index )
 {
     COLORREF ret = 0;
+
+    if (index >= 0 && index < temp_count) return temp_colors[index];
 
     if (index >= 0 && index < ARRAY_SIZE( system_colors ))
         get_entry( &system_colors[index], 0, &ret );
@@ -7714,6 +7770,7 @@ HBRUSH get_sys_color_brush( unsigned int index )
 {
     if (index == COLOR_55AA_BRUSH) return get_55aa_brush();
     if (index >= ARRAY_SIZE( system_colors )) return 0;
+    if (index < temp_count) return temp_brushes[index];
 
     if (!system_colors[index].brush)
     {
@@ -7731,6 +7788,7 @@ HBRUSH get_sys_color_brush( unsigned int index )
 HPEN get_sys_color_pen( unsigned int index )
 {
     if (index >= ARRAY_SIZE( system_colors )) return 0;
+    if (index < temp_count) return temp_pens[index];
 
     if (!system_colors[index].pen)
     {
@@ -8148,6 +8206,9 @@ ULONG_PTR WINAPI NtUserCallTwoParam( ULONG_PTR arg1, ULONG_PTR arg2, ULONG code 
 
     case NtUserCallTwoParam_ReplaceCursor:
         return replace_cursor( UlongToHandle(arg1), UlongToHandle(arg2) );
+
+    case NtUserCallTwoParam_SetSysColorsTemp:
+        return set_sys_colors_temp( (const COLORREF *)arg1, arg2 );
 
     /* temporary exports */
     case NtUserAllocWinProc:
