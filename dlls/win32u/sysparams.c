@@ -7603,6 +7603,9 @@ static BOOL xp_dpi_metric( int index, UINT dpi, int *ret )
     {
     case SM_CXICON:
     case SM_CYICON:
+        /* Windows 7's grow with the DPI (40 at 120, 48 at 144), and its
+         * taskbar with them */
+        if (win4wine_shell() == WIN4WINE_SHELL_WIN7) return FALSE;
         *ret = 32;
         return TRUE;
     case SM_CXSMICON:
