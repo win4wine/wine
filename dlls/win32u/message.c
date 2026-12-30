@@ -2215,6 +2215,7 @@ static LRESULT handle_internal_message( HWND hwnd, UINT msg, WPARAM wparam, LPAR
     case WM_WINE_SETACTIVEWINDOW:
     {
         HWND prev;
+        BOOL active;
 
         if (!wparam && get_window_thread( NtUserGetForegroundWindow(), NULL ) == GetCurrentThreadId()) return 0;
         /* win4wine: another thread made the window the foreground window (at the time in
@@ -2227,7 +2228,11 @@ static LRESULT handle_internal_message( HWND hwnd, UINT msg, WPARAM wparam, LPAR
             TRACE( "%p: the thread made another window the foreground window since\n", (HWND)wparam );
             return 0;
         }
+        active = wparam && get_active_window() == (HWND)wparam;
         if (!set_active_window( (HWND)wparam, &prev, FALSE, TRUE, wparam ? 0 : lparam )) return 0;
+        /* win4wine: the thread's active window got the foreground: as in set_foreground_window */
+        if (active && win4wine_external_shell() && (HWND)wparam == NtUserGetForegroundWindow())
+            NtUserNotifyWinEvent( EVENT_SYSTEM_FOREGROUND, (HWND)wparam, 0, 0 );
         return (LRESULT)prev;
     }
     case WM_WINE_KEYBOARD_LL_HOOK:

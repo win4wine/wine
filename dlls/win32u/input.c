@@ -2566,8 +2566,14 @@ BOOL set_foreground_window( HWND hwnd, BOOL mouse, BOOL internal )
                                0, NtUserSendNotifyMessage, FALSE );
         else  /* new window belongs to us */
         {
+            BOOL active = get_active_window() == hwnd;
+
             ret = set_active_window( hwnd, NULL, mouse, TRUE, 0 );
             get_user_thread_info()->foreground_time = changed;
+            /* win4wine: it was the thread's active window already, but not the foreground
+             * window: set_active_window sent no event then */
+            if (ret && active && hwnd && win4wine_external_shell())
+                NtUserNotifyWinEvent( EVENT_SYSTEM_FOREGROUND, hwnd, 0, 0 );
         }
     }
     return ret;
