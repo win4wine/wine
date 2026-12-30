@@ -500,6 +500,8 @@ static INT get_notifycode(const TREEVIEW_INFO *infoPtr, INT code)
 	case TVN_BEGINLABELEDITW: return TVN_BEGINLABELEDITA;
 	case TVN_ENDLABELEDITW:	  return TVN_ENDLABELEDITA;
 	case TVN_GETINFOTIPW:	  return TVN_GETINFOTIPA;
+	case TVN_ITEMCHANGINGW:	  return TVN_ITEMCHANGINGA;
+	case TVN_ITEMCHANGEDW:	  return TVN_ITEMCHANGEDA;
 	}
     }
     return code;
@@ -2387,12 +2389,28 @@ TREEVIEW_GetCount(const TREEVIEW_INFO *infoPtr)
     return (LRESULT)infoPtr->uNumItems;
 }
 
+/* NM_TVSTATEIMAGECHANGING's data (Windows Vista and later) */
+typedef struct
+{
+    NMHDR hdr;
+    HTREEITEM hti;
+    int iOldStateImageIndex;
+    int iNewStateImageIndex;
+} NMTVSTATEIMAGECHANGING;
+
+/* A check box clicked or toggled with the space bar: as on Windows Vista and
+ * later, the parent is told that the state image changes
+ * (NM_TVSTATEIMAGECHANGING), before the item's state changes
+ * (TREEVIEW_ChangeItemState). Dialogs such as Windows 7's Add Input Language
+ * enable their buttons on these. */
 static VOID
 TREEVIEW_ToggleItemState(TREEVIEW_INFO *infoPtr, TREEVIEW_ITEM *item)
 {
     if (infoPtr->dwStyle & TVS_CHECKBOXES)
     {
         unsigned int state, stateImage, numStates;
+        NMTVSTATEIMAGECHANGING changing;
+        HWND hwnd = infoPtr->hwnd;
 
         /* Toggle item state cycles through images other than zero, if image list with more state images is set */
         numStates = 0;
@@ -2404,6 +2422,10 @@ TREEVIEW_ToggleItemState(TREEVIEW_INFO *infoPtr, TREEVIEW_ITEM *item)
         TRACE("stateImage: 0x%x\n", stateImage);
         state &= ~TVIS_STATEIMAGEMASK;
 
+        memset(&changing, 0, sizeof(changing));
+        changing.hti = item;
+        changing.iOldStateImageIndex = stateImage;
+
         if ( stateImage > 0 )
         {
             ++ stateImage;
@@ -2413,6 +2435,10 @@ TREEVIEW_ToggleItemState(TREEVIEW_INFO *infoPtr, TREEVIEW_ITEM *item)
         state |= INDEXTOSTATEIMAGEMASK(stateImage);
 
         TRACE("stateImage: 0x%x\n", stateImage);
+
+        changing.iNewStateImageIndex = stateImage;
+        TREEVIEW_SendRealNotify(infoPtr, NM_TVSTATEIMAGECHANGING, &changing.hdr);
+        if (!IsWindow(hwnd)) return;
 
         if (state != item->state && TREEVIEW_ChangeItemState(infoPtr, item, state))
         {
