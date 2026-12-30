@@ -3291,7 +3291,38 @@ static BOOL native_pe_file( const WCHAR *path )
     return native;
 }
 
-/* whether the active activation context is that of a native (Windows) DLL's own manifest */
+/* win4wine: whether PATH (LEN characters) is where Windows 7 keeps its own
+ * files: the Windows directory, C:\w7, its Accessories, games and data access
+ * components. Installers unpack their own programs in the Windows directory's
+ * Temp (when they run elevated) and Installer. */
+static BOOL windows_place( const WCHAR *path, size_t len )
+{
+    static const WCHAR *const places[] =
+    {
+        L"C:\\windows\\", L"C:\\w7\\", L"C:\\Program Files\\Windows NT\\",
+        L"C:\\Program Files (x86)\\Windows NT\\", L"C:\\Program Files\\Microsoft Games\\",
+        L"C:\\Program Files (x86)\\Microsoft Games\\", L"C:\\Program Files\\Common Files\\System\\",
+        L"C:\\Program Files (x86)\\Common Files\\System\\",
+    };
+    static const WCHAR *const others[] = { L"C:\\windows\\Temp\\", L"C:\\windows\\Installer\\" };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(others); i++)
+    {
+        size_t n = wcslen( others[i] );
+        if (len > n && !wcsnicmp( path, others[i], n )) return FALSE;
+    }
+    for (i = 0; i < ARRAY_SIZE(places); i++)
+    {
+        size_t n = wcslen( places[i] );
+        if (len > n && !wcsnicmp( path, places[i], n )) return TRUE;
+    }
+    return FALSE;
+}
+
+/* whether the active activation context is that of a native Windows DLL's own
+ * manifest. A program's own DLL is not one: .NET's System.Windows.Forms.dll has
+ * a manifest for the whole program, whose controls are Wine's. */
 static BOOL native_module_context(void)
 {
     ACTIVATION_CONTEXT_DETAILED_INFORMATION *info;
@@ -3308,7 +3339,7 @@ static BOOL native_module_context(void)
         {
             size_t len = wcslen( info->lpRootManifestPath );
             ret = len > 4 && !wcsicmp( info->lpRootManifestPath + len - 4, L".dll" ) &&
-                  native_pe_file( info->lpRootManifestPath );
+                  windows_place( info->lpRootManifestPath, len ) && native_pe_file( info->lpRootManifestPath );
         }
         RtlFreeHeap( GetProcessHeap(), 0, info );
     }
@@ -3327,6 +3358,20 @@ static BOOL native_module_context(void)
  * manifest's context; the programs themselves keep Wine's assembly. A copy
  * there that is a Wine builtin is not used.
  */
+/* win4wine: whether the process is one of Windows 7's own programs: an .exe
+ * that is not a Wine builtin, where Windows 7 keeps its programs
+ * (windows_place). Their manifests ask for Common Controls 6, and they are made for Windows 7's (System Properties' pages come
+ * from DLLs with manifests of their own, such as netid.dll's Computer Name,
+ * and a property sheet of Wine's cannot show pages of Windows 7's;
+ * Calculator calls functions that only Windows 7's has). */
+static BOOL windows_program( const UNICODE_STRING *image )
+{
+    unsigned int len = image->Length / sizeof(WCHAR);
+
+    return len >= 5 && !wcsicmp( image->Buffer + len - 4, L".exe" ) &&
+           windows_place( image->Buffer, len ) && native_pe_file( image->Buffer );
+}
+
 static WCHAR *shell_comctl32(void)
 {
     const UNICODE_STRING *image = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
@@ -3350,10 +3395,11 @@ static WCHAR *shell_comctl32(void)
         memcpy( path, image->Buffer, dir * sizeof(WCHAR) );
         wcscpy( path + dir, L"comctl32.dll" );
     }
-    else if (kind == WIN4WINE_SHELL_WIN7 && native_module_context())
+    else if (kind == WIN4WINE_SHELL_WIN7 && (native_module_context() || windows_program( image )))
     {
         /* A Windows 7 DLL that another program loaded (the shell's DLLs in its file
-         * dialogs) binds to Windows 7's Common Controls 6, the program to Wine's. */
+         * dialogs) binds to Windows 7's Common Controls 6, the program to Wine's;
+         * Windows 7's own programs too (windows_program). */
         static const WCHAR native64[] = L"C:\\w7\\comctl32.dll", native32[] = L"C:\\w7\\wow64\\comctl32.dll";
         const WCHAR *native = sizeof(void *) == 8 ? native64 : native32;
         if (!(path = RtlAllocateHeap( GetProcessHeap(), 0, (wcslen( native ) + 1) * sizeof(WCHAR) ))) return NULL;
