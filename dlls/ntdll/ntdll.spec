@@ -1049,6 +1049,8 @@
 @ stdcall RtlSetThreadErrorMode(long ptr)
 # @ stub RtlSetThreadIsCritical
 @ stdcall RtlSetThreadPreferredUILanguages(long ptr ptr)
+@ stdcall RtlGetUILanguageInfo(long ptr ptr ptr ptr)
+@ stdcall RtlpSetPreferredUILanguages(ptr ptr ptr ptr)
 # @ stub RtlSetThreadPoolStartFunc
 @ stdcall RtlSetTimeZoneInformation(ptr)
 # @ stub RtlSetTimer

@@ -9636,3 +9636,93 @@ int WINAPI GetTimeFormatEx( const WCHAR *name, DWORD flags, const SYSTEMTIME *sy
     TRACE( "(%s,%lx,%p,%s,%p,%d)\n", debugstr_w(name), flags, systime, debugstr_w(format), buffer, len );
     return get_time_format( locale, flags, systime, format, buffer, len );
 }
+
+/***********************************************************************
+ *	NlsCheckPolicy   (kernelbase.@)
+ *
+ * Whether a Regional and Language Options policy restricts the user: the
+ * first argument names the policy value (HideAdminOptions,
+ * HideLocaleSelectAndCustomize, RestrictUserLocales, ...) under
+ * Software\Policies\Microsoft\Control Panel\International, in HKCU or HKLM.
+ * Windows 7's intl.cpl leaves out a tab or a group for each that is set.
+ */
+BOOL WINAPI NlsCheckPolicy( const WCHAR *name, ULONG_PTR unk1, ULONG_PTR unk2, ULONG_PTR unk3,
+                            ULONG_PTR unk4, ULONG_PTR unk5 )
+{
+    static const HKEY roots[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+    BOOL ret = FALSE;
+    unsigned int i;
+
+    TRACE( "%s\n", debugstr_w(name) );
+    if (!name) return FALSE;
+    for (i = 0; i < ARRAY_SIZE(roots) && !ret; i++)
+    {
+        BYTE data[512];
+        DWORD type, size = sizeof(data);
+        HKEY key;
+
+        if (RegOpenKeyExW( roots[i], L"Software\\Policies\\Microsoft\\Control Panel\\International",
+                           0, KEY_READ, &key )) continue;
+        if (!RegQueryValueExW( key, name, NULL, &type, data, &size ))
+        {
+            if (type == REG_DWORD && size == sizeof(DWORD)) ret = *(DWORD *)data != 0;
+            else if (type == REG_SZ || type == REG_MULTI_SZ) ret = size > sizeof(WCHAR) && *(WCHAR *)data;
+        }
+        RegCloseKey( key );
+    }
+    return ret;
+}
+
+/* Windows 7's intl.cpl reports its changes to Windows' event tracing and to
+ * the client-server runtime, which refreshes its locale cache; Wine reads the
+ * user's settings from the registry on each call, so there is nothing to do. */
+
+ULONG_PTR WINAPI NlsEventDataDescCreate( ULONG_PTR a1, ULONG_PTR a2, ULONG_PTR a3, ULONG_PTR a4,
+                                         ULONG_PTR a5, ULONG_PTR a6 )
+{
+    TRACE( "\n" );
+    return TRUE;
+}
+
+ULONG_PTR WINAPI NlsWriteEtwEvent( ULONG_PTR a1, ULONG_PTR a2, ULONG_PTR a3, ULONG_PTR a4,
+                                   ULONG_PTR a5, ULONG_PTR a6 )
+{
+    TRACE( "\n" );
+    return TRUE;
+}
+
+ULONG_PTR WINAPI NlsUpdateLocale( ULONG_PTR a1, ULONG_PTR a2, ULONG_PTR a3, ULONG_PTR a4,
+                                  ULONG_PTR a5, ULONG_PTR a6 )
+{
+    FIXME( "%Ix %Ix: stub\n", a1, a2 );
+    return TRUE;
+}
+
+ULONG_PTR WINAPI NlsUpdateSystemLocale( ULONG_PTR a1, ULONG_PTR a2, ULONG_PTR a3, ULONG_PTR a4,
+                                        ULONG_PTR a5, ULONG_PTR a6 )
+{
+    FIXME( "%Ix %Ix: stub\n", a1, a2 );
+    return TRUE;
+}
+
+ULONG_PTR WINAPI NotifyUILanguageChange( ULONG_PTR a1, ULONG_PTR a2, ULONG_PTR a3, ULONG_PTR a4,
+                                         ULONG_PTR a5, ULONG_PTR a6 )
+{
+    FIXME( "%Ix %Ix: stub\n", a1, a2 );
+    return TRUE;
+}
+
+/***********************************************************************
+ *	GetUILanguageInfo   (kernelbase.@)
+ */
+BOOL WINAPI GetUILanguageInfo( DWORD flags, const WCHAR *languages, WCHAR *fallback, DWORD *count, DWORD *attrs )
+{
+    FIXME( "%#lx %s %p %p %p: semi-stub\n", flags, debugstr_w(languages), fallback, count, attrs );
+    if (count)
+    {
+        if (fallback && *count) *fallback = 0;
+        *count = 1;
+    }
+    if (attrs) *attrs = MUI_FULL_LANGUAGE | MUI_LANGUAGE_INSTALLED | MUI_LANGUAGE_LICENSED;
+    return TRUE;
+}

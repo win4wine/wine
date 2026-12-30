@@ -787,7 +787,7 @@
 @ stdcall GetTraceEnableFlags(int64) ntdll.EtwGetTraceEnableFlags
 @ stdcall GetTraceEnableLevel(int64) ntdll.EtwGetTraceEnableLevel
 @ stdcall -ret64 GetTraceLoggerHandle(ptr) ntdll.EtwGetTraceLoggerHandle
-@ stub GetUILanguageInfo
+@ stdcall GetUILanguageInfo(long ptr ptr ptr ptr)
 # @ stub GetUnicodeStringToEightBitSizeRoutine
 # @ stub GetUnicodeStringToEightBitStringRoutine
 @ stdcall GetUserDefaultGeoName(ptr long)
@@ -1019,16 +1019,17 @@
 # @ stub NamedPipeEventSelect
 @ stdcall NeedCurrentDirectoryForExePathA(str)
 @ stdcall NeedCurrentDirectoryForExePathW(wstr)
-@ stub NlsCheckPolicy
+@ stdcall NlsCheckPolicy(wstr ptr ptr ptr ptr ptr)
 @ stub NlsDispatchAnsiEnumProc
-@ stub NlsEventDataDescCreate
+@ stdcall NlsEventDataDescCreate(ptr ptr ptr ptr ptr ptr)
 @ stub NlsGetACPFromLocale
 @ stub NlsGetCacheUpdateCount
 @ stub NlsIsUserDefaultLocale
-@ stub NlsUpdateLocale
-@ stub NlsUpdateSystemLocale
+@ stdcall NlsUpdateLocale(ptr ptr ptr ptr ptr ptr)
+@ stdcall NlsUpdateSystemLocale(ptr ptr ptr ptr ptr ptr)
 @ stdcall NlsValidateLocale(ptr long)
-@ stub NlsWriteEtwEvent
+@ stdcall NlsWriteEtwEvent(ptr ptr ptr ptr ptr ptr)
+@ stdcall NotifyUILanguageChange(ptr ptr ptr ptr ptr ptr)
 @ stdcall NormalizeString(long wstr long ptr long)
 @ stub NotifyMountMgr
 @ stub NotifyRedirectedStringChange

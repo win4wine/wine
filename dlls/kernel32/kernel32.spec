@@ -894,7 +894,7 @@
 @ stdcall -import GetTimeFormatW(long long ptr wstr ptr long)
 @ stdcall -import GetTimeZoneInformation(ptr)
 @ stdcall -import GetTimeZoneInformationForYear(long ptr ptr)
-# @ stub GetUILanguageInfo
+@ stdcall -import GetUILanguageInfo(long ptr ptr ptr ptr)
 @ stdcall -arch=win64 GetUmsCompletionListEvent(ptr ptr)
 # @ stub -arch=win64 GetUmsSystemThreadInformation
 @ stdcall -import GetUserDefaultLCID()
@@ -1133,18 +1133,18 @@
 @ stdcall -import MultiByteToWideChar(long long str long ptr long)
 @ stdcall -import NeedCurrentDirectoryForExePathA(str)
 @ stdcall -import NeedCurrentDirectoryForExePathW(wstr)
-# @ stub NlsCheckPolicy
+@ stdcall -import NlsCheckPolicy(wstr ptr ptr ptr ptr ptr)
 # @ stub NlsConvertIntegerToString
-# @ stub NlsEventDataDescCreate
+@ stdcall -import NlsEventDataDescCreate(ptr ptr ptr ptr ptr ptr)
 # @ stub NlsGetCacheUpdateCount
 # @ stub NlsResetProcessLocale
-# @ stub NlsUpdateLocale
-# @ stub NlsUpdateSystemLocale
-# @ stub NlsWriteEtwEvent
+@ stdcall -import NlsUpdateLocale(ptr ptr ptr ptr ptr ptr)
+@ stdcall -import NlsUpdateSystemLocale(ptr ptr ptr ptr ptr ptr)
+@ stdcall -import NlsWriteEtwEvent(ptr ptr ptr ptr ptr ptr)
 @ stdcall -import NormalizeString(long wstr long ptr long)
 # @ stub NotifyMountMgr
 @ stub NotifyNLSUserCache
-# @ stub NotifyUILanguageChange
+@ stdcall NotifyUILanguageChange(ptr ptr ptr ptr ptr ptr) kernelbase.NotifyUILanguageChange
 # @ stub NumaVirtualQueryNode
 @ stdcall OpenConsoleW(wstr long long long)
 @ stub OpenDataFile

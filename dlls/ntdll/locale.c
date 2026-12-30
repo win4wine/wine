@@ -1717,3 +1717,27 @@ NTSTATUS WINAPI RtlIdnToUnicode( DWORD flags, const WCHAR *src, INT srclen, WCHA
     *dstlen = out;
     return STATUS_SUCCESS;
 }
+
+/******************************************************************
+ *      RtlGetUILanguageInfo   (NTDLL.@)
+ */
+NTSTATUS WINAPI RtlGetUILanguageInfo( DWORD flags, const WCHAR *languages, WCHAR *fallback, DWORD *count, DWORD *attrs )
+{
+    FIXME( "%#lx %s %p %p %p: semi-stub\n", flags, debugstr_w(languages), fallback, count, attrs );
+    if (count)
+    {
+        if (fallback && *count) *fallback = 0;
+        *count = 1;
+    }
+    if (attrs) *attrs = MUI_FULL_LANGUAGE | MUI_LANGUAGE_INSTALLED | MUI_LANGUAGE_LICENSED;
+    return STATUS_SUCCESS;
+}
+
+/******************************************************************
+ *      RtlpSetPreferredUILanguages   (NTDLL.@)
+ */
+NTSTATUS WINAPI RtlpSetPreferredUILanguages( ULONG_PTR a1, ULONG_PTR a2, ULONG_PTR a3, ULONG_PTR a4 )
+{
+    FIXME( "%Ix %Ix %Ix %Ix: stub\n", a1, a2, a3, a4 );
+    return STATUS_SUCCESS;
+}
