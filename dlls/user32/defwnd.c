@@ -135,23 +135,33 @@ static void external_shell_paint_nonclient( HWND hwnd, HRGN update )
     NtUserReleaseDC( hwnd, dc );
 }
 
+/* The band that the Luna caption covers, in screen coordinates */
+static BOOL external_shell_caption_band( HWND hwnd, RECT *band )
+{
+    BOOL (WINAPI *caption_band)(HWND, RECT *);
+    HMODULE theme;
+    RECT window;
+
+    if (!win4wine_external_shell() || !(theme = GetModuleHandleW( L"uxtheme.dll" )) ||
+        !(caption_band = (void *)GetProcAddress( theme, "Win4WineCaptionBand" )) ||
+        !caption_band( hwnd, band ))
+        return FALSE;
+    GetWindowRect( hwnd, &window );
+    OffsetRect( band, window.left, window.top );
+    return TRUE;
+}
+
 /* The default WM_NCPAINT's update region without the band that the Luna
  * caption covers right after (uxtheme's Win4WineCaptionBand): the classic
  * caption and its buttons were drawn there only to be painted over, at each
  * step of a resize. The menu bar and the borders below stay. */
 static HRGN external_shell_classic_update( HWND hwnd, HRGN update )
 {
-    BOOL (WINAPI *caption_band)(HWND, RECT *);
-    HMODULE theme;
     RECT band, window;
     HRGN rest, caption;
 
-    if (!win4wine_external_shell() || !(theme = GetModuleHandleW( L"uxtheme.dll" )) ||
-        !(caption_band = (void *)GetProcAddress( theme, "Win4WineCaptionBand" )) ||
-        !caption_band( hwnd, &band ))
-        return update;
+    if (!external_shell_caption_band( hwnd, &band )) return update;
     GetWindowRect( hwnd, &window );
-    OffsetRect( &band, window.left, window.top );
     if (!(rest = CreateRectRgnIndirect( &window ))) return update;
     if ((UINT_PTR)update > 1) CombineRgn( rest, update, NULL, RGN_COPY );
     if (!(caption = CreateRectRgnIndirect( &band )))
@@ -169,6 +179,42 @@ static LRESULT external_shell_classic_nc_paint( HWND hwnd, HRGN update, BOOL ans
     HRGN classic = external_shell_classic_update( hwnd, update );
     LRESULT result = NtUserMessageCall( hwnd, WM_NCPAINT, (WPARAM)classic, 0, 0, NtUserDefWindowProc, ansi );
     if (classic != update) DeleteObject( classic );
+    return result;
+}
+
+/* A new title or icon changes nothing outside the caption. The whole classic
+ * frame was drawn for it, and then the whole Luna frame over it. */
+static BOOL external_shell_set_caption( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL ansi, LRESULT *result )
+{
+    RECT band;
+    HRGN update;
+
+    if (!external_shell_caption_band( hwnd, &band )) return FALSE;
+    *result = NtUserMessageCall( hwnd, msg, wparam, lparam, (void *)1, NtUserDefWindowProc, ansi );
+    if (msg == WM_SETTEXT && !*result) return TRUE;
+    if ((update = CreateRectRgnIndirect( &band )))
+    {
+        HDC dc = NtUserGetDCEx( hwnd, update, DCX_USESTYLE | DCX_WINDOW | DCX_INTERSECTRGN );
+        if (dc)
+        {
+            external_shell_draw_nonclient( hwnd, dc );
+            NtUserReleaseDC( hwnd, dc );
+        }
+        else DeleteObject( update );
+    }
+    return TRUE;
+}
+
+/* An activation changes the whole frame, but the classic caption is covered here too. */
+static LRESULT external_shell_nc_activate( HWND hwnd, WPARAM wparam, LPARAM lparam, BOOL ansi )
+{
+    RECT band;
+    LRESULT result;
+
+    if (lparam == -1 || !external_shell_caption_band( hwnd, &band ))
+        return NtUserMessageCall( hwnd, WM_NCACTIVATE, wparam, lparam, 0, NtUserDefWindowProc, ansi );
+    result = NtUserMessageCall( hwnd, WM_NCACTIVATE, wparam, -1, 0, NtUserDefWindowProc, ansi );
+    external_shell_classic_nc_paint( hwnd, (HRGN)1, ansi );
     return result;
 }
 
@@ -366,6 +412,18 @@ static LRESULT external_shell_print( HWND hwnd, HDC dc, LPARAM flags )
     return 0;
 }
 
+/* Whether DefWindowProc paints a frame for MSG, the classic one and then the
+ * themed one over it: the window's surface is held back from the screen in
+ * between, as other threads flush it whenever they wait. */
+static BOOL external_shell_hold_frame( HWND hwnd, UINT msg )
+{
+    if (!win4wine_external_shell()) return FALSE;
+    if (msg != WM_NCPAINT && msg != WM_NCACTIVATE && msg != WM_SETTEXT && msg != WM_SETICON) return FALSE;
+    if ((GetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION) != WS_CAPTION) return FALSE;
+    NtUserCallHwndParam( hwnd, TRUE, NtUserCallHwndParam_HoldFrame );
+    return TRUE;
+}
+
 /* The external shell's frames after DefWindowProc's own handling of MSG. */
 static LRESULT external_shell_defwnd( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, LRESULT result )
 {
@@ -416,6 +474,7 @@ LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 {
     LRESULT result = 0;
     HWND full_handle;
+    BOOL held, painted = FALSE;
 
     if (!(full_handle = WIN_IsCurrentProcess( hwnd )))
     {
@@ -426,6 +485,7 @@ LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
     hwnd = full_handle;
 
     SPY_EnterMessage( SPY_DEFWNDPROC, hwnd, msg, wParam, lParam );
+    held = external_shell_hold_frame( hwnd, msg );
 
     switch(msg)
     {
@@ -438,6 +498,16 @@ LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 
     case WM_NCPAINT:
         result = external_shell_classic_nc_paint( hwnd, (HRGN)wParam, TRUE );
+        break;
+
+    case WM_NCACTIVATE:
+        result = external_shell_nc_activate( hwnd, wParam, lParam, TRUE );
+        break;
+
+    case WM_SETTEXT:
+    case WM_SETICON:
+        if (!(painted = external_shell_set_caption( hwnd, msg, wParam, lParam, TRUE, &result )))
+            result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, TRUE );
         break;
 
     case WM_SYSCOMMAND:
@@ -471,7 +541,8 @@ LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
         break;
     }
 
-    result = external_shell_defwnd( hwnd, msg, wParam, lParam, result );
+    if (!painted) result = external_shell_defwnd( hwnd, msg, wParam, lParam, result );
+    if (held) NtUserCallHwndParam( hwnd, FALSE, NtUserCallHwndParam_HoldFrame );
 
     SPY_ExitMessage( SPY_RESULT_DEFWND, hwnd, msg, result, wParam, lParam );
     return result;
@@ -495,6 +566,7 @@ LRESULT WINAPI DefWindowProcW(
 {
     LRESULT result = 0;
     HWND full_handle;
+    BOOL held, painted = FALSE;
 
     if (!(full_handle = WIN_IsCurrentProcess( hwnd )))
     {
@@ -504,6 +576,7 @@ LRESULT WINAPI DefWindowProcW(
     }
     hwnd = full_handle;
     SPY_EnterMessage( SPY_DEFWNDPROC, hwnd, msg, wParam, lParam );
+    held = external_shell_hold_frame( hwnd, msg );
 
     switch(msg)
     {
@@ -516,6 +589,16 @@ LRESULT WINAPI DefWindowProcW(
 
     case WM_NCPAINT:
         result = external_shell_classic_nc_paint( hwnd, (HRGN)wParam, FALSE );
+        break;
+
+    case WM_NCACTIVATE:
+        result = external_shell_nc_activate( hwnd, wParam, lParam, FALSE );
+        break;
+
+    case WM_SETTEXT:
+    case WM_SETICON:
+        if (!(painted = external_shell_set_caption( hwnd, msg, wParam, lParam, FALSE, &result )))
+            result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, FALSE );
         break;
 
     case WM_SYSCOMMAND:
@@ -547,7 +630,8 @@ LRESULT WINAPI DefWindowProcW(
         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, FALSE );
         break;
     }
-    result = external_shell_defwnd( hwnd, msg, wParam, lParam, result );
+    if (!painted) result = external_shell_defwnd( hwnd, msg, wParam, lParam, result );
+    if (held) NtUserCallHwndParam( hwnd, FALSE, NtUserCallHwndParam_HoldFrame );
 
     SPY_ExitMessage( SPY_RESULT_DEFWND, hwnd, msg, result, wParam, lParam );
     return result;

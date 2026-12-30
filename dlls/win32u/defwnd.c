@@ -2712,6 +2712,23 @@ static void change_ui_state( HWND hwnd, WPARAM wparam, LPARAM lparam )
         send_message( hwnd, WM_UPDATEUISTATE, wparam, 0 );
 }
 
+/* win4wine: WM_SETTEXT and WM_SETICON as in default_window_proc, without painting */
+LRESULT set_caption_data( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL ansi )
+{
+    LRESULT result;
+
+    if (msg == WM_SETICON) result = (LRESULT)set_window_icon( hwnd, wparam, (HICON)lparam );
+    else
+    {
+        if (!(result = set_window_text( hwnd, (void *)lparam, ansi ))) return result;
+        NtUserNotifyWinEvent( EVENT_OBJECT_NAMECHANGE, hwnd, OBJID_WINDOW, CHILDID_SELF );
+    }
+    if ((get_window_long( hwnd, GWL_STYLE ) & WS_VISIBLE) &&
+        NtUserGetAncestor( hwnd, GA_PARENT ) == get_desktop_window())
+        NtUserPostMessage( get_desktop_window(), WM_PARENTNOTIFY, WM_NCPAINT, (LPARAM)hwnd );
+    return result;
+}
+
 LRESULT default_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL ansi )
 {
     LRESULT result = 0;

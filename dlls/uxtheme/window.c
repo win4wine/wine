@@ -594,13 +594,17 @@ static BOOL draw_non_client(HWND hwnd, HDC target, BOOL paint)
         DrawThemeBackground(theme, dc, tool ? (maximized ? WP_SMALLMAXCAPTION : WP_SMALLCAPTION)
                             : maximized ? WP_MAXCAPTION : WP_CAPTION, state, &background, NULL);
     part = window; part.top = caption.bottom; part.right = border_x;
-    DrawThemeBackground(theme, dc, tool ? WP_SMALLFRAMELEFT : WP_FRAMELEFT, active ? FS_ACTIVE : FS_INACTIVE, &part, NULL);
+    if (RectVisible(dc, &part))
+        DrawThemeBackground(theme, dc, tool ? WP_SMALLFRAMELEFT : WP_FRAMELEFT, active ? FS_ACTIVE : FS_INACTIVE, &part,
+                            NULL);
     part = window; part.top = caption.bottom; part.left = window.right - border_x;
-    DrawThemeBackground(theme, dc, tool ? WP_SMALLFRAMERIGHT : WP_FRAMERIGHT, active ? FS_ACTIVE : FS_INACTIVE, &part,
-                        NULL);
+    if (RectVisible(dc, &part))
+        DrawThemeBackground(theme, dc, tool ? WP_SMALLFRAMERIGHT : WP_FRAMERIGHT, active ? FS_ACTIVE : FS_INACTIVE, &part,
+                            NULL);
     part = window; part.top = window.bottom - border_y;
-    DrawThemeBackground(theme, dc, tool ? WP_SMALLFRAMEBOTTOM : WP_FRAMEBOTTOM, active ? FS_ACTIVE : FS_INACTIVE, &part,
-                        NULL);
+    if (RectVisible(dc, &part))
+        DrawThemeBackground(theme, dc, tool ? WP_SMALLFRAMEBOTTOM : WP_FRAMEBOTTOM, active ? FS_ACTIVE : FS_INACTIVE, &part,
+                            NULL);
     if (!caption_visible) goto done;
 
     text = caption;

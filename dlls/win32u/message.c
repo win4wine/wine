@@ -5000,6 +5000,9 @@ LRESULT WINAPI NtUserMessageCall( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
         return desktop_window_proc( hwnd, msg, wparam, lparam, ansi );
 
     case NtUserDefWindowProc:
+        /* win4wine: user32 draws the theme's caption itself */
+        if (result_info && (msg == WM_SETTEXT || msg == WM_SETICON))
+            return set_caption_data( hwnd, msg, wparam, lparam, ansi );
         return default_window_proc( hwnd, msg, wparam, lparam, ansi );
 
     case NtUserCallWindowProc:
