@@ -227,12 +227,14 @@ static BOOL shell_comctl32_beside_exe(void)
             DWORD read;
             HANDLE file;
             *slash = 0;
-            if ((GetSystemDirectoryW( system, ARRAY_SIZE(system) ) && !wcsicmp( path, system )) ||
-                (GetSystemWow64DirectoryW( system, ARRAY_SIZE(system) ) && !wcsicmp( path, system )))
-                return FALSE;
-            if (GetWindowsDirectoryW( system, ARRAY_SIZE(system) ) && !wcsicmp( path, system ) &&
-                wcsicmp( slash + 1, L"rundll32.exe" ))
-                return FALSE;
+            if (GetSystemDirectoryW( system, ARRAY_SIZE(system) ) && !wcsicmp( path, system )) return FALSE;
+            if ((length = GetWindowsDirectoryW( system, ARRAY_SIZE(system) - 10 )) && length < ARRAY_SIZE(system) - 10)
+            {
+                if (!wcsicmp( path, system ) && wcsicmp( slash + 1, L"rundll32.exe" )) return FALSE;
+                /* not GetSystemWow64Directory: it fails where WOW64 is hidden (wow64-external-xp-shell-native, wow64-external-security-center) */
+                lstrcatW( system, L"\\syswow64" );
+                if (!wcsicmp( path, system )) return FALSE;
+            }
             lstrcpyW( slash, L"\\comctl32.dll" );
             file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, 0 );
             if (file != INVALID_HANDLE_VALUE)
