@@ -32,6 +32,7 @@
 #include "lmcons.h"
 
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL( userenv );
 
@@ -730,10 +731,19 @@ HRESULT WINAPI CreateAppContainerProfile(PCWSTR container_name, PCWSTR display_n
  *              DeleteProfileW   [USERENV.@]
  *
  * win4wine: a profile is a Linux account's home, which is not deleted from
- * here (Windows XP's User Profiles offers it): refused.
+ * here (Windows XP's User Profiles offers it): refused. Windows 7's User
+ * Accounts deletes an account's profile before the account, and goes no
+ * further when it cannot: in its shell the home is left as it is, as the
+ * account's deletion leaves it (session/account-root.c), and that is no
+ * failure.
  */
 BOOL WINAPI DeleteProfileW( LPCWSTR sid, LPCWSTR path, LPCWSTR computer )
 {
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7)
+    {
+        FIXME( "(%s, %s, %s): the home stays\n", debugstr_w(sid), debugstr_w(path), debugstr_w(computer) );
+        return TRUE;
+    }
     FIXME( "(%s, %s, %s): not deleting\n", debugstr_w(sid), debugstr_w(path), debugstr_w(computer) );
     SetLastError( ERROR_ACCESS_DENIED );
     return FALSE;
