@@ -27,6 +27,9 @@
 #include <pthread.h>
 #include <math.h>
 #include <poll.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
 
 #include <pulse/pulseaudio.h>
 
@@ -2709,6 +2712,166 @@ static NTSTATUS pulse_wait_endpoint_change(void *args)
     return STATUS_SUCCESS;
 }
 
+/* win4wine: the device's peak levels (IAudioMeterInformation) in the session
+ * (WIN4WINE_SETTINGS): a peak-detecting record stream on the sink's monitor
+ * (render) or the source (capture) gives about 30 peaks a second. A meter
+ * nobody has asked for in 3 seconds ends. */
+struct endpoint_meter
+{
+    struct list entry;
+    char *device;        /* as asked: "" for the default */
+    EDataFlow flow;
+    pa_stream *stream;
+    UINT channels;
+    float peaks[ENDPOINT_PEAK_CHANNELS];
+    ULONGLONG asked;     /* ms */
+};
+
+static struct list endpoint_meters = LIST_INIT(endpoint_meters);
+
+static ULONGLONG endpoint_now(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (ULONGLONG)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static void endpoint_meter_read_cb(pa_stream *stream, size_t bytes, void *user)
+{
+    struct endpoint_meter *meter = user;
+    const void *data;
+    size_t size;
+
+    while (pa_stream_readable_size(stream) > 0 && !pa_stream_peek(stream, &data, &size) && size)
+    {
+        if (data)
+        {
+            const float *frames = data;
+            size_t count = size / sizeof(float), i;
+
+            /* the newest fragment's peaks */
+            for (i = 0; i < meter->channels; i++) meter->peaks[i] = 0.0f;
+            for (i = 0; i < count; i++)
+            {
+                float value = fabsf(frames[i]);
+                UINT channel = i % meter->channels;
+                if (value > 1.0f) value = 1.0f;
+                if (value > meter->peaks[channel]) meter->peaks[channel] = value;
+            }
+        }
+        pa_stream_drop(stream);
+    }
+}
+
+static void endpoint_meter_end(struct endpoint_meter *meter)
+{
+    list_remove(&meter->entry);
+    if (meter->stream)
+    {
+        pa_stream_set_read_callback(meter->stream, NULL, NULL);
+        pa_stream_disconnect(meter->stream);
+        pa_stream_unref(meter->stream);
+    }
+    free(meter->device);
+    free(meter);
+}
+
+static void endpoint_monitor_cb(pa_context *c, const pa_sink_info *info, int eol, void *user)
+{
+    char **name = user;
+
+    if (!eol && info && info->monitor_source_name && !*name) *name = strdup(info->monitor_source_name);
+    pulse_broadcast();
+}
+
+static struct endpoint_meter *endpoint_meter_start(const char *device, EDataFlow flow)
+{
+    struct endpoint_meter *meter;
+    pa_sample_spec spec = { PA_SAMPLE_FLOAT32NE, 30, 2 };
+    pa_buffer_attr attr = { (uint32_t)-1, (uint32_t)-1, (uint32_t)-1, (uint32_t)-1, 0 };
+    char *source = NULL;
+
+    if (flow == eRender)
+    {
+        /* the sink's monitor source */
+        wait_pa_operation_complete(pa_context_get_sink_info_by_name(pulse_ctx, *device ? device : "@DEFAULT_SINK@",
+                                                                    endpoint_monitor_cb, &source));
+        if (!source) return NULL;
+    }
+    else source = strdup(*device ? device : "@DEFAULT_SOURCE@");
+    if (!(meter = calloc(1, sizeof(*meter))))
+    {
+        free(source);
+        return NULL;
+    }
+    meter->device = strdup(device);
+    meter->flow = flow;
+    meter->channels = spec.channels;
+    attr.fragsize = sizeof(float) * spec.channels;
+    if (!(meter->stream = pa_stream_new(pulse_ctx, "Peak meter", &spec, NULL)))
+    {
+        free(source);
+        free(meter->device);
+        free(meter);
+        return NULL;
+    }
+    pa_stream_set_read_callback(meter->stream, endpoint_meter_read_cb, meter);
+    list_add_tail(&endpoint_meters, &meter->entry);
+    if (pa_stream_connect_record(meter->stream, source, &attr, PA_STREAM_PEAK_DETECT | PA_STREAM_ADJUST_LATENCY |
+                                 PA_STREAM_DONT_MOVE | PA_STREAM_DONT_INHIBIT_AUTO_SUSPEND) < 0)
+    {
+        free(source);
+        endpoint_meter_end(meter);
+        return NULL;
+    }
+    free(source);
+    return meter;
+}
+
+static NTSTATUS pulse_endpoint_peak(void *args)
+{
+    static const WCHAR wine[] = {'W','i','n','e',0};
+    struct endpoint_peak_params *params = args;
+    struct endpoint_meter *meter, *next, *found = NULL;
+    ULONGLONG now = endpoint_now();
+
+    if (!endpoint_volume_wanted())
+    {
+        params->result = E_NOTIMPL;
+        return STATUS_SUCCESS;
+    }
+    params->device[sizeof(params->device) - 1] = 0;
+    pulse_lock();
+    if (!endpoint_connect(wine))
+    {
+        pulse_unlock();
+        params->result = E_FAIL;
+        return STATUS_SUCCESS;
+    }
+    LIST_FOR_EACH_ENTRY_SAFE(meter, next, &endpoint_meters, struct endpoint_meter, entry)
+    {
+        pa_stream_state_t state = pa_stream_get_state(meter->stream);
+
+        if (!PA_STREAM_IS_GOOD(state) || pa_stream_get_context(meter->stream) != pulse_ctx)
+            endpoint_meter_end(meter);
+        else if (meter->flow == params->flow && !strcmp(meter->device, params->device))
+            found = meter;
+        else if (now - meter->asked > 3000)
+            endpoint_meter_end(meter);
+    }
+    if (!found) found = endpoint_meter_start(params->device, params->flow);
+    if (found)
+    {
+        found->asked = now;
+        params->channels = found->channels;
+        memcpy(params->peaks, found->peaks, sizeof(found->peaks));
+        params->result = S_OK;
+    }
+    else params->result = E_FAIL;
+    pulse_unlock();
+    return STATUS_SUCCESS;
+}
+
 const unixlib_entry_t __wine_unix_call_funcs[] =
 {
     pulse_process_attach,
@@ -2750,6 +2913,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
     pulse_not_implemented,
     pulse_endpoint_volume,
     pulse_wait_endpoint_change,
+    pulse_endpoint_peak,
 };
 
 C_ASSERT(ARRAYSIZE(__wine_unix_call_funcs) == funcs_count);
@@ -3244,6 +3408,7 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
     pulse_not_implemented,
     pulse_endpoint_volume,
     pulse_wait_endpoint_change,
+    pulse_endpoint_peak,
 };
 
 C_ASSERT(ARRAYSIZE(__wine_unix_call_wow64_funcs) == funcs_count);

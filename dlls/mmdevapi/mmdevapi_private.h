@@ -120,6 +120,7 @@ static inline void wine_unix_call(const unsigned int code, void *args)
 
 extern HRESULT AudioClient_Create(GUID *guid, IMMDevice *device, IAudioClient **out);
 extern HRESULT AudioEndpointVolume_Create(MMDevice *parent, IAudioEndpointVolumeEx **ppv);
+extern HRESULT AudioMeterInformation_Create(MMDevice *parent, IAudioMeterInformation **ppv);
 extern HRESULT AudioSessionManager_Create(IMMDevice *device, IAudioSessionManager2 **ppv);
 extern HRESULT SpatialAudioClient_Create(IMMDevice *device, ISpatialAudioClient **out);
 

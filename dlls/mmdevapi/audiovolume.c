@@ -583,3 +583,149 @@ HRESULT AudioEndpointVolume_Create(MMDevice *parent, IAudioEndpointVolumeEx **pp
     *ppv = &This->IAudioEndpointVolumeEx_iface;
     return S_OK;
 }
+
+/* win4wine: IAudioMeterInformation of a device: the peaks of what it plays or
+ * records, as the driver reads them from the system's mixer (in the session);
+ * silence where it cannot. Windows 7's Volume Mixer (SndVol.exe) needs it. */
+typedef struct
+{
+    IAudioMeterInformation IAudioMeterInformation_iface;
+    LONG ref;
+    char *device;
+    EDataFlow flow;
+} MeterImpl;
+
+static inline MeterImpl *impl_from_IAudioMeterInformation(IAudioMeterInformation *iface)
+{
+    return CONTAINING_RECORD(iface, MeterImpl, IAudioMeterInformation_iface);
+}
+
+/* The channels and their peaks now: 2 silent channels without a meter. */
+static UINT meter_peaks(MeterImpl *This, float *peaks)
+{
+    struct endpoint_peak_params params;
+    UINT i;
+
+    memset(&params, 0, sizeof(params));
+    params.result = E_NOTIMPL;
+    if (This->device)
+    {
+        start_main_loop();
+        lstrcpynA(params.device, This->device, sizeof(params.device));
+        params.flow = This->flow;
+        if (__wine_unix_call(drvs.module_unixlib, endpoint_peak, &params)) params.result = E_NOTIMPL;
+    }
+    if (FAILED(params.result) || !params.channels || params.channels > ENDPOINT_PEAK_CHANNELS)
+    {
+        params.channels = 2;
+        memset(params.peaks, 0, sizeof(params.peaks));
+    }
+    for (i = 0; peaks && i < params.channels; i++) peaks[i] = params.peaks[i];
+    return params.channels;
+}
+
+static HRESULT WINAPI meter_QueryInterface(IAudioMeterInformation *iface, REFIID riid, void **ppv)
+{
+    MeterImpl *This = impl_from_IAudioMeterInformation(iface);
+
+    TRACE("(%p)->(%s, %p)\n", This, debugstr_guid(riid), ppv);
+    if (!ppv) return E_POINTER;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IAudioMeterInformation))
+    {
+        *ppv = iface;
+        IAudioMeterInformation_AddRef(iface);
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI meter_AddRef(IAudioMeterInformation *iface)
+{
+    MeterImpl *This = impl_from_IAudioMeterInformation(iface);
+    return InterlockedIncrement(&This->ref);
+}
+
+static ULONG WINAPI meter_Release(IAudioMeterInformation *iface)
+{
+    MeterImpl *This = impl_from_IAudioMeterInformation(iface);
+    ULONG ref = InterlockedDecrement(&This->ref);
+
+    if (!ref)
+    {
+        free(This->device);
+        free(This);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI meter_GetPeakValue(IAudioMeterInformation *iface, float *peak)
+{
+    MeterImpl *This = impl_from_IAudioMeterInformation(iface);
+    float peaks[ENDPOINT_PEAK_CHANNELS];
+    UINT count, i;
+
+    TRACE("(%p)->(%p)\n", This, peak);
+    if (!peak) return E_POINTER;
+    count = meter_peaks(This, peaks);
+    *peak = 0.0f;
+    for (i = 0; i < count; i++) if (peaks[i] > *peak) *peak = peaks[i];
+    return S_OK;
+}
+
+static HRESULT WINAPI meter_GetMeteringChannelCount(IAudioMeterInformation *iface, UINT *count)
+{
+    MeterImpl *This = impl_from_IAudioMeterInformation(iface);
+
+    TRACE("(%p)->(%p)\n", This, count);
+    if (!count) return E_POINTER;
+    *count = meter_peaks(This, NULL);
+    return S_OK;
+}
+
+static HRESULT WINAPI meter_GetChannelsPeakValues(IAudioMeterInformation *iface, UINT32 count, float *peaks)
+{
+    MeterImpl *This = impl_from_IAudioMeterInformation(iface);
+    float values[ENDPOINT_PEAK_CHANNELS];
+    UINT have;
+
+    TRACE("(%p)->(%u, %p)\n", This, count, peaks);
+    if (!peaks) return E_POINTER;
+    have = meter_peaks(This, values);
+    if (count != have) return E_INVALIDARG;
+    memcpy(peaks, values, count * sizeof(float));
+    return S_OK;
+}
+
+static HRESULT WINAPI meter_QueryHardwareSupport(IAudioMeterInformation *iface, DWORD *mask)
+{
+    TRACE("(%p)->(%p)\n", iface, mask);
+    if (!mask) return E_POINTER;
+    *mask = 0; /* metered in software */
+    return S_OK;
+}
+
+static const IAudioMeterInformationVtbl MeterImpl_Vtbl =
+{
+    meter_QueryInterface,
+    meter_AddRef,
+    meter_Release,
+    meter_GetPeakValue,
+    meter_GetMeteringChannelCount,
+    meter_GetChannelsPeakValues,
+    meter_QueryHardwareSupport,
+};
+
+HRESULT AudioMeterInformation_Create(MMDevice *parent, IAudioMeterInformation **ppv)
+{
+    MeterImpl *This;
+
+    *ppv = NULL;
+    if (!(This = calloc(1, sizeof(*This)))) return E_OUTOFMEMORY;
+    This->IAudioMeterInformation_iface.lpVtbl = &MeterImpl_Vtbl;
+    This->ref = 1;
+    if (!get_device_name_from_guid(&parent->devguid, &This->device, &This->flow))
+        This->device = NULL;
+    *ppv = &This->IAudioMeterInformation_iface;
+    return S_OK;
+}

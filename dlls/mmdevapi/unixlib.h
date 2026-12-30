@@ -336,6 +336,19 @@ struct endpoint_volume_params
     HRESULT result;      /* E_NOTIMPL: the driver has no system volume */
 };
 
+/* win4wine: the device's peak levels now (IAudioMeterInformation), from the
+ * system's mixer where the driver can read them. */
+#define ENDPOINT_PEAK_CHANNELS 8
+
+struct endpoint_peak_params
+{
+    char device[512];    /* the driver's device name; "" for the default */
+    EDataFlow flow;
+    UINT channels;       /* out: the channels metered */
+    float peaks[ENDPOINT_PEAK_CHANNELS]; /* out: 0 to 1 */
+    HRESULT result;      /* E_NOTIMPL: the driver has no meter */
+};
+
 struct wait_endpoint_change_params
 {
     UINT64 serial;       /* in: the change the caller has seen; out: the newer one */
@@ -383,5 +396,6 @@ enum unix_funcs
     aux_message,
     endpoint_volume,
     wait_endpoint_change,
+    endpoint_peak,
     funcs_count
 };
