@@ -37,6 +37,7 @@ static SIZE bitmapSize;
 static BOOL fTileWallPaper;
 static int scaled_wallpaper;
 static WCHAR loaded_wallpaper[MAX_PATH];
+static LONG loaded_wallpaper_serial;
 
 
 /***********************************************************************
@@ -207,9 +208,15 @@ BOOL paint_desktop_area( HDC hdc, const RECT *area )
         if (win4wine_external_shell())
         {
             WCHAR wallpaper[MAX_PATH];
+            /* A new WallpaperStyle comes with the same picture: win32u's serial
+             * says that the wallpaper was set again. */
+            LONG serial = NtUserCallNoParam( NtUserCallNoParam_GetDeskWallpaperSerial );
             if (SystemParametersInfoW( SPI_GETDESKWALLPAPER, MAX_PATH, wallpaper, 0 ) &&
-                wcscmp( wallpaper, loaded_wallpaper ))
+                (wcscmp( wallpaper, loaded_wallpaper ) || serial != loaded_wallpaper_serial))
+            {
                 init_wallpaper( wallpaper );
+                loaded_wallpaper_serial = serial;
+            }
         }
 
         /* Paint desktop pattern (only if wall paper does not cover everything) */
