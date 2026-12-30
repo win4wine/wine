@@ -90,6 +90,14 @@ struct emulated_fullscreen_state
     OAHWND drain;
 };
 
+/* A filter that intelligent connection created but could not use so far */
+struct spare_filter
+{
+    struct list entry;
+    IMoniker *moniker;
+    IBaseFilter *filter;
+};
+
 struct filter_graph
 {
     IUnknown IUnknown_inner;
@@ -121,6 +129,7 @@ struct filter_graph
     IUnknown *punkFilterMapper2;
 
     struct list filters;
+    struct list spare_filters;
     unsigned int name_index;
 
     FILTER_STATE state;
@@ -1296,6 +1305,52 @@ out:
     return hr;
 }
 
+static IBaseFilter *take_spare_filter(struct filter_graph *graph, IMoniker *moniker)
+{
+    struct spare_filter *spare;
+    IBaseFilter *filter;
+
+    LIST_FOR_EACH_ENTRY(spare, &graph->spare_filters, struct spare_filter, entry)
+    {
+        if (IMoniker_IsEqual(spare->moniker, moniker) != S_OK)
+            continue;
+        filter = spare->filter;
+        list_remove(&spare->entry);
+        IMoniker_Release(spare->moniker);
+        free(spare);
+        return filter;
+    }
+    return NULL;
+}
+
+/* Takes over the reference to the filter. */
+static void add_spare_filter(struct filter_graph *graph, IMoniker *moniker, IBaseFilter *filter)
+{
+    struct spare_filter *spare;
+
+    if (!(spare = malloc(sizeof(*spare))))
+    {
+        IBaseFilter_Release(filter);
+        return;
+    }
+    IMoniker_AddRef(spare->moniker = moniker);
+    spare->filter = filter;
+    list_add_tail(&graph->spare_filters, &spare->entry);
+}
+
+static void release_spare_filters(struct filter_graph *graph)
+{
+    struct spare_filter *spare, *next;
+
+    LIST_FOR_EACH_ENTRY_SAFE(spare, next, &graph->spare_filters, struct spare_filter, entry)
+    {
+        list_remove(&spare->entry);
+        IMoniker_Release(spare->moniker);
+        IBaseFilter_Release(spare->filter);
+        free(spare);
+    }
+}
+
 /* Common helper for IGraphBuilder::Connect() and IGraphBuilder::Render(), which
  * share most of the same code. Render() calls this with a NULL sink. */
 static HRESULT autoplug(struct filter_graph *graph, IPin *source, IPin *sink,
@@ -1370,27 +1425,36 @@ static HRESULT autoplug(struct filter_graph *graph, IPin *source, IPin *sink,
             continue;
         }
 
-        if (callback && FAILED(hr = IAMGraphBuilderCallback_SelectedFilter(callback, moniker)))
+        /* A filter that did not fit another pin is tried again for this one,
+         * without telling the application anew: Windows Media Player keeps the
+         * first video renderer that it is told about. */
+        if (!(filter = take_spare_filter(graph, moniker)))
         {
-            TRACE("Filter rejected by IAMGraphBuilderCallback::SelectedFilter(), hr %#lx.\n", hr);
-            IMoniker_Release(moniker);
-            continue;
-        }
+            if (callback && FAILED(hr = IAMGraphBuilderCallback_SelectedFilter(callback, moniker)))
+            {
+                TRACE("Filter rejected by IAMGraphBuilderCallback::SelectedFilter(), hr %#lx.\n", hr);
+                VariantClear(&var);
+                IMoniker_Release(moniker);
+                continue;
+            }
 
-        hr = create_filter(graph, moniker, &filter);
-        IMoniker_Release(moniker);
-        if (FAILED(hr))
-        {
-            ERR("Failed to create filter for %s, hr %#lx.\n", debugstr_w(V_BSTR(&var)), hr);
-            VariantClear(&var);
-            continue;
-        }
+            hr = create_filter(graph, moniker, &filter);
+            if (FAILED(hr))
+            {
+                ERR("Failed to create filter for %s, hr %#lx.\n", debugstr_w(V_BSTR(&var)), hr);
+                VariantClear(&var);
+                IMoniker_Release(moniker);
+                continue;
+            }
 
-        if (callback && FAILED(hr = IAMGraphBuilderCallback_CreatedFilter(callback, filter)))
-        {
-            TRACE("Filter rejected by IAMGraphBuilderCallback::CreatedFilter(), hr %#lx.\n", hr);
-            IBaseFilter_Release(filter);
-            continue;
+            if (callback && FAILED(hr = IAMGraphBuilderCallback_CreatedFilter(callback, filter)))
+            {
+                TRACE("Filter rejected by IAMGraphBuilderCallback::CreatedFilter(), hr %#lx.\n", hr);
+                VariantClear(&var);
+                IMoniker_Release(moniker);
+                IBaseFilter_Release(filter);
+                continue;
+            }
         }
 
         hr = IFilterGraph2_AddFilter(&graph->IFilterGraph2_iface, filter, V_BSTR(&var));
@@ -1398,6 +1462,7 @@ static HRESULT autoplug(struct filter_graph *graph, IPin *source, IPin *sink,
         if (FAILED(hr))
         {
             ERR("Failed to add filter, hr %#lx.\n", hr);
+            IMoniker_Release(moniker);
             IBaseFilter_Release(filter);
             continue;
         }
@@ -1405,12 +1470,14 @@ static HRESULT autoplug(struct filter_graph *graph, IPin *source, IPin *sink,
         hr = autoplug_through_filter(graph, source, filter, sink, render_to_existing, recursion_depth);
         if (SUCCEEDED(hr))
         {
+            IMoniker_Release(moniker);
             IBaseFilter_Release(filter);
             goto out;
         }
 
         IFilterGraph2_RemoveFilter(&graph->IFilterGraph2_iface, filter);
-        IBaseFilter_Release(filter);
+        add_spare_filter(graph, moniker, filter);
+        IMoniker_Release(moniker);
     }
     IEnumMoniker_Release(enummoniker);
 
@@ -1418,6 +1485,7 @@ static HRESULT autoplug(struct filter_graph *graph, IPin *source, IPin *sink,
 
 out:
     free(types);
+    if (!recursion_depth) release_spare_filters(graph);
     if (callback) IAMGraphBuilderCallback_Release(callback);
     IFilterMapper2_Release(mapper);
     return hr;
@@ -6066,6 +6134,7 @@ static HRESULT filter_graph_common_create(IUnknown *outer, IUnknown **out, BOOL 
     object->media_event_handle = CreateEventW(NULL, TRUE, FALSE, NULL);
     list_init(&object->media_events);
     list_init(&object->filters);
+    list_init(&object->spare_filters);
     object->HandleEcClockChanged = TRUE;
     object->HandleEcComplete = TRUE;
     object->HandleEcRepaint = TRUE;
