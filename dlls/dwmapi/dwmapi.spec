@@ -4,7 +4,7 @@
 103 stub -noname DwmpRestartComposition
 104 stub -noname DwmpSetColorizationColor
 105 stub -noname DwmpStartOrStopFlip3D
-106 stub -noname DwmpIsCompositionCapable
+106 stdcall -noname DwmpIsCompositionCapable(ptr ptr)
 107 stub -noname DwmpGetGlobalState
 108 stub -noname DwmpEnableRedirection
 109 stub -noname DwmpOpenGraphicsStream

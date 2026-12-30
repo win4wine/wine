@@ -390,6 +390,23 @@ HRESULT WINAPI DwmSetIconicThumbnail(HWND hwnd, HBITMAP hbmp, DWORD flags)
 };
 
 /**********************************************************************
+ *           DwmpIsCompositionCapable         (DWMAPI.106)
+ *
+ * Windows 7's Personalization asks it. Measured on Windows 7 without
+ * composition: S_OK and FALSE in the second argument (the first is left
+ * alone), E_INVALIDARG for NULL. Wine has no composition.
+ */
+HRESULT WINAPI DwmpIsCompositionCapable(void *reserved, BOOL *capable)
+{
+    TRACE("(%p %p)\n", reserved, capable);
+
+    if (!capable)
+        return E_INVALIDARG;
+    *capable = FALSE;
+    return S_OK;
+}
+
+/**********************************************************************
  *           DwmpGetColorizationParameters         (DWMAPI.@)
  */
 HRESULT WINAPI DwmpGetColorizationParameters(void *params)
