@@ -886,6 +886,16 @@ BOOL WINAPI GetProcessDEPPolicy(HANDLE process, LPDWORD flags, PBOOL permanent)
 }
 
 /***********************************************************************
+ *           UnregisterApplicationRecoveryCallback       (KERNEL32.@)
+ */
+HRESULT WINAPI UnregisterApplicationRecoveryCallback(void)
+{
+    /* RegisterApplicationRecoveryCallback keeps nothing. */
+    TRACE("\n");
+    return S_OK;
+}
+
+/***********************************************************************
  *           UnregisterApplicationRestart       (KERNEL32.@)
  */
 HRESULT WINAPI UnregisterApplicationRestart(void)
