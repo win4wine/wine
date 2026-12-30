@@ -7063,12 +7063,18 @@ BOOL WINAPI NtGdiGetFontFileInfo( DWORD instance_id, DWORD file_index, struct fo
 
     if ((font = get_font_from_handle( instance_id )))
     {
-        required_size = sizeof(*info) + lstrlenW( font->file ) * sizeof(WCHAR);
+        /* As on Windows, a file on a drive comes as a DOS path (C:\WINDOWS\FONTS\...)
+         * while the size needed is that of its NT path with the terminating null:
+         * Windows 7's Fonts folder takes the length of the path from it. */
+        const WCHAR *path = font->file;
+        if (path[0] == '\\' && path[1] == '?' && path[2] == '?' && path[3] == '\\' && path[4] && path[5] == ':')
+            path += 4;
+        required_size = offsetof( struct font_fileinfo, path[lstrlenW( font->file ) + 1] );
         if (required_size <= size)
         {
             info->writetime = font->writetime;
             info->size.QuadPart = font->data_size;
-            lstrcpyW( info->path, font->file );
+            lstrcpyW( info->path, path );
             ret = TRUE;
         }
         else RtlSetLastWin32Error( ERROR_INSUFFICIENT_BUFFER );
