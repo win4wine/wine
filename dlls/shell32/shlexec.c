@@ -846,6 +846,36 @@ static HDDEDATA CALLBACK dde_cb(UINT uType, UINT uFmt, HCONV hConv,
     return NULL;
 }
 
+/* win4wine: the item list (%I) and the way to show (%S) in a DDE command for the
+ * shell's explorer: "[ViewFolder("C:\dir", :0, 1)]". Windows' shell gives the
+ * list's shared memory (":464:436", its handle and process), whose layout is the
+ * shell's own (XP's explorer crashed with Wine's); with ":0" explorer takes the
+ * path. SHELL_ArgifyW expands the rest. */
+static void expand_shell_dde(const WCHAR *exec, int show, WCHAR *out, int len)
+{
+    WCHAR *end = out + len - 40;
+
+    while (*exec && out < end)
+    {
+        if (exec[0] == '%' && (exec[1] == 'I' || exec[1] == 'i'))
+        {
+            out += swprintf(out, 40, L":0");
+            exec += 2;
+        }
+        else if (exec[0] == '%' && (exec[1] == 'S' || exec[1] == 's'))
+        {
+            out += swprintf(out, 40, L"%d", show);
+            exec += 2;
+        }
+        else
+        {
+            if (exec[0] == '%' && exec[1]) *out++ = *exec++;
+            *out++ = *exec++;
+        }
+    }
+    *out = 0;
+}
+
 /******************************************************************
  *		dde_connect
  *
@@ -862,7 +892,7 @@ static unsigned dde_connect(const WCHAR* key, const WCHAR* start, WCHAR* ddeexec
 {
     WCHAR       regkey[256];
     WCHAR *     endkey = regkey + lstrlenW(key);
-    WCHAR       app[256], topic[256], ifexec[256], static_res[256];
+    WCHAR       app[256], topic[256], ifexec[256], static_res[256], shell_exec[400];
     WCHAR *     dynamic_res=NULL;
     WCHAR *     res;
     LONG        applen, topiclen, ifexeclen;
@@ -1002,6 +1032,12 @@ static unsigned dde_connect(const WCHAR* key, const WCHAR* start, WCHAR* ddeexec
         {
             exec = ifexec;
         }
+    }
+
+    if (win4wine_external_shell() && !wcsicmp(app, L"Folders"))
+    {
+        expand_shell_dde(exec, psei->nShow, shell_exec, ARRAY_SIZE(shell_exec));
+        exec = shell_exec;
     }
 
     SHELL_ArgifyW(static_res, ARRAY_SIZE(static_res), exec, lpFile, pidl, szCommandline, &resultLen);
@@ -1530,7 +1566,12 @@ static void SHELL_translate_idlist( LPSHELLEXECUTEINFOW sei, LPWSTR wszParameter
                handler for the Folder class */
             lstrcpyW(target, buffer);
             attribs = GetFileAttributesW(buffer);
-            if (attribs != INVALID_FILE_ATTRIBUTES &&
+            /* win4wine: opened as its path is; the shell's command with its
+             * arguments is no file that could be run */
+            if (win4wine_external_shell() && attribs != INVALID_FILE_ATTRIBUTES &&
+                (attribs & FILE_ATTRIBUTE_DIRECTORY))
+                lstrcpynW(wszApplicationName, target, dwApplicationNameLen);
+            else if (attribs != INVALID_FILE_ATTRIBUTES &&
                 (attribs & FILE_ATTRIBUTE_DIRECTORY) &&
                 HCR_GetExecuteCommandW(0, L"Folder",
                                        sei->lpVerb,
@@ -1887,13 +1928,13 @@ static BOOL SHELL_execute( LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc )
 
     /* win4wine: the parsing name of a shell folder, which Windows 7's ncpa.cpl
      * opens Network Connections with: the shell's explorer opens it */
-    if (win4wine_shell() == WIN4WINE_SHELL_WIN7 && !wcsncmp(sei_tmp.lpFile, L"::{", 3) && !*sei_tmp.lpParameters)
+    if (win4wine_external_shell() && !wcsncmp(sei_tmp.lpFile, L"::{", 3) && !*sei_tmp.lpParameters)
     {
         WCHAR *folder = malloc((lstrlenW(sei_tmp.lpFile) + 7) * sizeof(WCHAR));
 
         retval = SE_ERR_OOM;
         if (!folder) goto end;
-        lstrcpyW(folder, L"shell:");
+        lstrcpyW(folder, win4wine_shell() == WIN4WINE_SHELL_WIN7 ? L"shell:" : L"");
         lstrcatW(folder, sei_tmp.lpFile);
         retval = (UINT_PTR)ShellExecuteW(sei_tmp.hwnd, NULL, L"explorer.exe", folder, NULL, sei_tmp.nShow);
         free(folder);
