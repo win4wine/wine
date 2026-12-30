@@ -286,7 +286,7 @@
 @ stub NetpTStrArrayEntryCount
 @ stub NetpwNameCanonicalize
 @ stub NetpwNameCompare
-@ stub NetpwNameValidate
+@ stdcall NetpwNameValidate(wstr long long)
 @ stub NetpwPathCanonicalize
 @ stub NetpwPathCompare
 @ stub NetpwPathType

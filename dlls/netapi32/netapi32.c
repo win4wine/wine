@@ -1315,6 +1315,39 @@ static BOOL numeric_name( const WCHAR *name )
 }
 
 /************************************************************
+ *                NetpwNameValidate (NETAPI32.@)
+ *
+ * win4wine: as Windows 7 answers (measured for every name type with every
+ * ASCII character, lengths, empty names and flags). Windows 7's netid.dll
+ * (the Computer Name tab) checks a new computer name with it.
+ */
+NET_API_STATUS WINAPI NetpwNameValidate(LPCWSTR name, DWORD type, DWORD flags)
+{
+    /* the longest name of each type, NAMETYPE_USER (1) to NAMETYPE_WORKGROUP (13) */
+    static const unsigned int longest[] = { 256, 256, 256, 260, 16, 15, 80, 260, 80, 15, 259, 8, 15 };
+    static const WCHAR invalid[] = L"\"*+,/:;<=>?[\\]|";
+    unsigned int len, i;
+
+    TRACE("%s %lu %#lx\n", debugstr_w(name), type, flags);
+
+    if (type < 1 || type > 13 || (flags & ~0x80000000)) return ERROR_INVALID_PARAMETER;
+    if (!name) return ERROR_INVALID_NAME;
+    len = wcslen(name);
+    if (len > longest[type - 1]) return ERROR_INVALID_NAME;
+    if (type == 2 || type == 12) return NERR_Success;  /* passwords */
+    if (!len || wcsspn(name, L". ") == len) return ERROR_INVALID_NAME;
+    if (type == 8) return NERR_Success;  /* NAMETYPE_NET */
+    for (i = 0; i < len; i++)
+    {
+        if (name[i] < 0x20) return ERROR_INVALID_NAME;
+        if (name[i] == '*' && type == 11 && i == len - 1) continue;  /* NAMETYPE_MESSAGEDEST */
+        if (wcschr(invalid, name[i])) return ERROR_INVALID_NAME;
+        if (name[i] == ' ' && (type == 6 || (type == 4 && (!i || i == len - 1)))) return ERROR_INVALID_NAME;
+    }
+    return NERR_Success;
+}
+
+/************************************************************
  *                NetValidateName (NETAPI32.@)
  *
  * win4wine: as Windows XP answers for a computer that is in no domain and
