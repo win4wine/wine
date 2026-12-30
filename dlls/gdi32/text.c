@@ -953,10 +953,32 @@ HFONT WINAPI CreateFontW( INT height, INT width, INT esc, INT orient, INT weight
 /***********************************************************************
  *           ExtTextOutW    (GDI32.@)
  */
+/* win4wine: the bidi format controls (LRM, RLM, embeddings, isolates), which
+ * Windows' language processing (LPK) does not draw. Windows 7's comctl32 puts
+ * an LRM before each number of its month calendar, and fonts such as Meiryo
+ * and Segoe UI give it a visible outline of zero advance. */
+static BOOL is_bidi_format_control( WCHAR ch )
+{
+    return ch == 0x200e || ch == 0x200f || (ch >= 0x202a && ch <= 0x202e) || (ch >= 0x2066 && ch <= 0x2069);
+}
+
+static WCHAR *strip_bidi_format_controls( const WCHAR *str, UINT *count )
+{
+    WCHAR *ret;
+    UINT i, j;
+
+    for (i = 0; i < *count; i++) if (is_bidi_format_control( str[i] )) break;
+    if (i == *count || !(ret = HeapAlloc( GetProcessHeap(), 0, *count * sizeof(WCHAR) ))) return NULL;
+    for (i = j = 0; i < *count; i++) if (!is_bidi_format_control( str[i] )) ret[j++] = str[i];
+    *count = j;
+    return ret;
+}
+
 BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
                          const WCHAR *str, UINT count, const INT *dx )
 {
     WORD *glyphs = NULL;
+    WCHAR *stripped = NULL;
     DC_ATTR *dc_attr;
     BOOL ret;
 
@@ -988,11 +1010,14 @@ BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
             count = glyphs_count;
             str = glyphs;
         }
+        else if (!dx && (stripped = strip_bidi_format_controls( str, &count )))
+            str = stripped;
     }
 
     ret = NtGdiExtTextOutW( hdc, x, y, flags, rect, str, count, dx, 0 );
 
     HeapFree( GetProcessHeap(), 0, glyphs );
+    HeapFree( GetProcessHeap(), 0, stripped );
     return ret;
 }
 
