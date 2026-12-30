@@ -1054,8 +1054,10 @@ TRACKBAR_Refresh (TRACKBAR_INFO *infoPtr, HDC hdcDst)
 	}
     }
 
-    /* draw focus rectangle */
-    if (infoPtr->flags & TB_IS_FOCUSED) {
+    /* draw focus rectangle (Windows 7 hides it while the keyboard cues are
+     * hidden, as in a dialog opened with the mouse) */
+    if ((infoPtr->flags & TB_IS_FOCUSED) &&
+        !(COMCTL32_IsWin7Shell() && (SendMessageW(infoPtr->hwndSelf, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))) {
 	DrawFocusRect(hdc, &rcClient);
     }
 
@@ -2129,6 +2131,10 @@ TRACKBAR_WindowProc (HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
     case WM_SIZE:
         return TRACKBAR_Size (infoPtr);
+
+    case WM_UPDATEUISTATE:
+        if (COMCTL32_IsWin7Shell()) InvalidateRect (hwnd, NULL, FALSE);
+        return DefWindowProcW (hwnd, uMsg, wParam, lParam);
 
     case WM_STYLECHANGED:
         return TRACKBAR_StyleChanged (infoPtr, wParam, (LPSTYLESTRUCT)lParam);
