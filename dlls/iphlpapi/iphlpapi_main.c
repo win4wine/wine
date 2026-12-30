@@ -4447,6 +4447,42 @@ DWORD WINAPI ConvertInterfaceLuidToAlias( const NET_LUID *luid, WCHAR *alias, SI
 }
 
 /******************************************************************
+ *    NhGetInterfaceNameFromDeviceGuid (IPHLPAPI.@)
+ *
+ * The connection's name in the Network Connections folder; XP's Task Manager
+ * names its graphs by it. SIZE is in bytes.
+ */
+DWORD WINAPI NhGetInterfaceNameFromDeviceGuid( const GUID *guid, WCHAR *name, ULONG *size, BOOL cache, BOOL refresh )
+{
+    static const WCHAR formatW[] = L"System\\CurrentControlSet\\Control\\Network\\"
+                                   L"{4D36E972-E325-11CE-BFC1-08002BE10318}\\%s\\Connection";
+    WCHAR guid_str[CHARS_IN_GUID], key[256], buffer[IF_MAX_STRING_SIZE + 1];
+    DWORD err, len = sizeof(buffer);
+    NET_LUID luid;
+
+    TRACE( "(%s %p %p %d %d)\n", debugstr_guid(guid), name, size, cache, refresh );
+
+    if (!guid || !size) return ERROR_INVALID_PARAMETER;
+
+    ConvertGuidToStringW( guid, guid_str, ARRAY_SIZE(guid_str) );
+    swprintf( key, ARRAY_SIZE(key), formatW, guid_str );
+    if (RegGetValueW( HKEY_LOCAL_MACHINE, key, L"Name", RRF_RT_REG_SZ, NULL, buffer, &len ))
+    {
+        if ((err = ConvertInterfaceGuidToLuid( guid, &luid ))) return err;
+        if ((err = ConvertInterfaceLuidToAlias( &luid, buffer, ARRAY_SIZE(buffer) ))) return err;
+    }
+    len = (wcslen( buffer ) + 1) * sizeof(WCHAR);
+    if (!name || *size < len)
+    {
+        *size = len;
+        return ERROR_INSUFFICIENT_BUFFER;
+    }
+    memcpy( name, buffer, len );
+    *size = len;
+    return ERROR_SUCCESS;
+}
+
+/******************************************************************
  *    ConvertInterfaceLuidToGuid (IPHLPAPI.@)
  */
 DWORD WINAPI ConvertInterfaceLuidToGuid(const NET_LUID *luid, GUID *guid)

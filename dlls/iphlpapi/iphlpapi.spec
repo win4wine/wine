@@ -230,7 +230,7 @@
 #@ stub LookupPersistentUdpPortReservation
 @ stub NhGetGuidFromInterfaceName
 #@ stub NhGetInterfaceDescriptionFromGuid
-#@ stub NhGetInterfaceNameFromDeviceGuid
+@ stdcall NhGetInterfaceNameFromDeviceGuid(ptr ptr ptr long long)
 @ stub NhGetInterfaceNameFromGuid
 @ stub NhpAllocateAndGetInterfaceInfoFromStack
 @ stub NhpGetInterfaceIndexFromStack

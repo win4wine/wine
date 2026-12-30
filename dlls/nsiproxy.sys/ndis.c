@@ -431,6 +431,21 @@ static void ifinfo_fill_dynamic( struct if_entry *entry, struct nsi_ndis_ifinfo_
                     data->rcv_speed = data->xmit_speed = mbps * 1000000;
                 fclose( fp );
             }
+#ifdef SIOCGIWRATE
+            /* a wireless one tells its rate in another way */
+            if (data->xmit_speed == 1000000)
+            {
+                struct iwreq iwr;
+                int fd = socket( PF_INET, SOCK_DGRAM, 0 );
+
+                memset( &iwr, 0, sizeof(iwr) );
+                memcpy( iwr.ifr_name, entry->if_unix_name,
+                        min( strlen( entry->if_unix_name ), sizeof(iwr.ifr_name) - 1 ));
+                if (fd != -1 && !ioctl( fd, SIOCGIWRATE, &iwr ) && iwr.u.bitrate.value > 0)
+                    data->rcv_speed = data->xmit_speed = iwr.u.bitrate.value;
+                if (fd != -1) close( fd );
+            }
+#endif
         }
     }
 #elif defined(HAVE_SYS_SYSCTL_H) && defined(NET_RT_IFLIST)
