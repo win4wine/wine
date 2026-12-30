@@ -551,7 +551,7 @@ static HRESULT create_server(REFCLSID rclsid, HANDLE *process)
     return S_OK;
 }
 
-static HRESULT create_surrogate_server(REFCLSID rclsid, HANDLE *process)
+static HRESULT create_surrogate_server(REFCLSID rclsid, DWORD clscontext, HANDLE *process)
 {
     static const WCHAR processidW[] = L" /PROCESSID:";
     HKEY key;
@@ -567,19 +567,34 @@ static HRESULT create_surrogate_server(REFCLSID rclsid, HANDLE *process)
 
     TRACE("Attempting to start surrogate server for %s\n", debugstr_guid(rclsid));
 
-    hr = open_key_for_clsid(rclsid, NULL, KEY_READ, &key);
-    if (FAILED(hr) && (arch == 64 || (IsWow64Process(GetCurrentProcess(), &is_wow64) && is_wow64)))
-        hr = open_key_for_clsid(rclsid, NULL, opposite | KEY_READ, &key);
-    if (FAILED(hr)) return hr;
-    RegCloseKey(key);
-
-    hr = open_appidkey_from_clsid(rclsid, KEY_READ, &key);
-    if (FAILED(hr) && (arch == 64 || (IsWow64Process(GetCurrentProcess(), &is_wow64) && is_wow64)))
+    /* A 64-bit client asking for a 32-bit server gets the class of the 32-bit view
+     * in the 32-bit surrogate, as Windows 7's shell32 does to list 32-bit applets. */
+    if (arch == 64 && (clscontext & CLSCTX_ACTIVATE_32_BIT_SERVER) &&
+        !(clscontext & CLSCTX_ACTIVATE_64_BIT_SERVER))
     {
+        hr = open_key_for_clsid(rclsid, NULL, opposite | KEY_READ, &key);
+        if (FAILED(hr)) return hr;
+        RegCloseKey(key);
         hr = open_appidkey_from_clsid(rclsid, opposite | KEY_READ, &key);
+        if (FAILED(hr)) return hr;
         is_opposite = TRUE;
     }
-    if (FAILED(hr)) return hr;
+    else
+    {
+        hr = open_key_for_clsid(rclsid, NULL, KEY_READ, &key);
+        if (FAILED(hr) && (arch == 64 || (IsWow64Process(GetCurrentProcess(), &is_wow64) && is_wow64)))
+            hr = open_key_for_clsid(rclsid, NULL, opposite | KEY_READ, &key);
+        if (FAILED(hr)) return hr;
+        RegCloseKey(key);
+
+        hr = open_appidkey_from_clsid(rclsid, KEY_READ, &key);
+        if (FAILED(hr) && (arch == 64 || (IsWow64Process(GetCurrentProcess(), &is_wow64) && is_wow64)))
+        {
+            hr = open_appidkey_from_clsid(rclsid, opposite | KEY_READ, &key);
+            is_opposite = TRUE;
+        }
+        if (FAILED(hr)) return hr;
+    }
 
     size = (MAX_PATH + 1) * sizeof(WCHAR);
     ret = RegQueryValueExW(key, L"DllSurrogate", NULL, NULL, (LPBYTE)command, &size);
@@ -631,7 +646,7 @@ static HRESULT create_surrogate_server(REFCLSID rclsid, HANDLE *process)
     return S_OK;
 }
 
-HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
+HRESULT rpc_get_local_class_object(REFCLSID rclsid, DWORD clscontext, REFIID riid, void **obj)
 {
     PMInterfacePointer objref = NULL;
     IServiceProvider *local_server;
@@ -656,7 +671,7 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
         if (tries == 1)
         {
             if ((hr = create_local_service(rclsid)) && (hr = create_server(rclsid, &process)) &&
-                (hr = create_surrogate_server(rclsid, &process)) )
+                (hr = create_surrogate_server(rclsid, clscontext, &process)) )
                 return hr;
         }
 
