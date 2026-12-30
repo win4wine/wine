@@ -56,7 +56,10 @@ struct dce
     RECT        vis_win_rect;
     RECT        vis_top_rect;
     UINT        vis_change;    /* changed when the kept answer is dropped */
+    BOOL        direct;        /* no window surface: the driver draws directly to the window */
 };
+
+static LONG direct_drawing;  /* a DC without a surface was released since the last flush */
 
 /* changed when all kept visible regions are to be asked for again */
 static LONG vis_rgn_serial;
@@ -1650,6 +1653,14 @@ void register_window_surface( struct window_surface *old, struct window_surface 
     pthread_mutex_unlock( &surfaces_lock );
 }
 
+/* windows without a surface (OpenGL, Direct3D, embedded ones): their drawing
+ * may still wait in the driver, which has nothing else to send it */
+static void flush_direct_drawing(void)
+{
+    if (ReadNoFence( &direct_drawing ) && InterlockedExchange( &direct_drawing, FALSE ))
+        user_driver->pFlushDrawing();
+}
+
 /*******************************************************************
  *           flush_window_surfaces
  *
@@ -1660,6 +1671,7 @@ void flush_window_surfaces( BOOL idle )
     static DWORD last_idle;
     DWORD now;
     struct window_surface *surface;
+    BOOL flush = FALSE;
 
     pthread_mutex_lock( &surfaces_lock );
     now = NtGetTickCount();
@@ -1669,8 +1681,10 @@ void flush_window_surfaces( BOOL idle )
 
     LIST_FOR_EACH_ENTRY( surface, &window_surfaces, struct window_surface, entry )
         window_surface_flush( surface );
+    flush = TRUE;
 done:
     pthread_mutex_unlock( &surfaces_lock );
+    if (flush) flush_direct_drawing();
 }
 
 /*******************************************************************
@@ -1690,6 +1704,7 @@ void flush_painted_window_surfaces(void)
         if (!has_paint_pending( surface->hwnd )) window_surface_flush( surface );
     }
     pthread_mutex_unlock( &surfaces_lock );
+    flush_direct_drawing();
 }
 
 /***********************************************************************
@@ -1916,6 +1931,7 @@ static void update_visible_region( struct dce *dce )
         }
     }
 
+    dce->direct = !surface;
     if (surface)
     {
         user_driver->pGetDC( dce->hdc, dce->hwnd, top_win, &win_rect, &top_rect, flags );
@@ -2037,6 +2053,7 @@ static struct dce *alloc_dce(void)
     dce->count     = 1;
     dce->vis_rgn    = 0;
     dce->vis_change = 0;
+    dce->direct     = FALSE;
 
     set_dc_dce( dce->hdc, dce );
     return dce;
@@ -2305,6 +2322,7 @@ static INT release_dc( HWND hwnd, HDC hdc, BOOL end_paint )
     dce = get_dc_dce( hdc );
     if (dce && dce->count && dce->hwnd)
     {
+        if (dce->direct) InterlockedExchange( &direct_drawing, TRUE );
         if (!(dce->flags & DCX_NORESETATTRS)) set_dce_flags( dce->hdc, DCHF_RESETDC );
         if (end_paint || (dce->flags & DCX_CACHE)) delete_clip_rgn( dce );
         if (dce->flags & DCX_CACHE)
