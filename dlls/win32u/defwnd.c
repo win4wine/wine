@@ -1778,8 +1778,16 @@ BOOL WINAPI NtUserDrawCaptionTemp( HWND hwnd, HDC hdc, const RECT *rect, HFONT f
 
         if (flags & DC_ACTIVE)
         {
+            /* The pushed look is the face dithered with the highlight colour,
+             * whatever colours the DC has (Windows 2000's taskbar leaves its
+             * tab control's face and black text colours in it). */
             HBRUSH hbr = NtGdiSelectBrush( hdc, get_55aa_brush() );
+            DWORD text, bk;
+            NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, RGB( 0, 0, 0 ), &text );
+            NtGdiGetAndSetDCDword( hdc, NtGdiSetBkColor, get_sys_color( COLOR_3DHILIGHT ), &bk );
             NtGdiPatBlt( hdc, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, 0xfa0089 );
+            NtGdiGetAndSetDCDword( hdc, NtGdiSetBkColor, bk, NULL );
+            NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, text, NULL );
             NtGdiSelectBrush( hdc, hbr );
         }
     }
