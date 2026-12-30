@@ -2832,6 +2832,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH ReplaceFileW( const WCHAR *replaced, const WCHAR *
      * Now that the backup has been performed (if requested), copy the replacement
      * into place
      */
+    /* the file keeps the attributes that it had, not those of the replacement:
+     * programs save to a hidden temporary file and replace the file with it */
+    SetFileAttributesW( replacement, info.FileAttributes );
     if (!MoveFileExW( replacement, replaced, 0 ))
     {
         /* on failure we need to indicate whether a backup was made */
