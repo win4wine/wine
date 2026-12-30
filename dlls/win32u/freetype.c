@@ -36,6 +36,7 @@
 #include <sys/mman.h>
 #include <string.h>
 #include <dirent.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <assert.h>
 #include <unistd.h>
@@ -140,6 +141,7 @@ MAKE_FUNCPTR(FcPatternDestroy);
 MAKE_FUNCPTR(FcPatternGetBool);
 MAKE_FUNCPTR(FcPatternGetInteger);
 MAKE_FUNCPTR(FcPatternGetString);
+MAKE_FUNCPTR(FcConfigGetConfigFiles);
 MAKE_FUNCPTR(FcConfigGetFontDirs);
 MAKE_FUNCPTR(FcConfigGetCurrent);
 MAKE_FUNCPTR(FcCacheCopySet);
@@ -1099,6 +1101,7 @@ static INT freetype_add_font( const WCHAR *file, UINT flags )
     ntdll_get_unix_file_name( file, &unixname, FILE_OPEN_IF );
     if (unixname)
     {
+        font_list_depends_on( unixname );
         ret = AddFontToList( file, unixname, NULL, 0, flags );
         free( unixname );
     }
@@ -1162,6 +1165,9 @@ static BOOL fontconfig_enabled;
 static FcPattern *pattern_serif;
 static FcPattern *pattern_fixed;
 static FcPattern *pattern_sans;
+static pthread_once_t fontconfig_once = PTHREAD_ONCE_INIT;
+
+static void init_fontconfig(void);
 
 static UINT parse_aa_pattern( FcPattern *pattern )
 {
@@ -1245,6 +1251,7 @@ static void fontconfig_add_font( FcPattern *pattern, UINT flags )
     if (pFcPatternGetInteger( pattern, FC_INDEX, 0, &face_index ) != FcResultMatch)
         face_index = 0;
 
+    font_list_depends_on( unix_name );
     ntdll_get_dos_file_name( unix_name, &dos_name, FILE_OPEN );
     add_unix_face( unix_name, dos_name, NULL, 0, face_index, flags, NULL );
     free( dos_name );
@@ -1273,6 +1280,7 @@ static void init_fontconfig(void)
     LOAD_FUNCPTR(FcPatternGetBool);
     LOAD_FUNCPTR(FcPatternGetInteger);
     LOAD_FUNCPTR(FcPatternGetString);
+    LOAD_FUNCPTR(FcConfigGetConfigFiles);
     LOAD_FUNCPTR(FcConfigGetFontDirs);
     LOAD_FUNCPTR(FcConfigGetCurrent);
     LOAD_FUNCPTR(FcCacheCopySet);
@@ -1325,6 +1333,7 @@ static void fontconfig_add_fonts_from_dir_list( FcConfig *config, FcStrList *dir
         if (pFcStrSetMember( done_set, dir )) continue;
 
         TRACE( "adding fonts from %s\n", dir );
+        font_list_depends_on( (const char *)dir );
         if (!(cache = pFcDirCacheRead( dir, FcFalse, config ))) continue;
 
         if (!(font_set = pFcCacheCopySet( cache ))) goto done;
@@ -1354,14 +1363,53 @@ done:
     if (cache) pFcDirCacheUnload( cache );
 }
 
+/* the files whose change can change the result of fontconfig */
+static void add_fontconfig_dependencies( FcConfig *config )
+{
+    static const char * const user_files[] =
+        { "", "/fonts.conf", "/conf.d", "/.config/fontconfig", "/.config/fontconfig/fonts.conf",
+          "/.config/fontconfig/conf.d", "/.fonts.conf", "/.fonts.conf.d", "/.fonts" };
+    const char *home = getenv( "HOME" ), *config_home = getenv( "XDG_CONFIG_HOME" );
+    FcStrList *files;
+    const FcChar8 *file;
+    char *path, *p;
+    int i;
+
+    if ((files = pFcConfigGetConfigFiles( config )))
+    {
+        while ((file = pFcStrListNext( files )))
+        {
+            font_list_depends_on( (const char *)file );
+            if (!(path = strdup( (const char *)file ))) continue;
+            if ((p = strrchr( path, '/' )) && p > path)
+            {
+                *p = 0;
+                font_list_depends_on( path );
+            }
+            free( path );
+        }
+        pFcStrListDone( files );
+    }
+    for (i = 0; i < ARRAY_SIZE(user_files); i++)
+    {
+        const char *dir = i < 3 ? config_home : home;
+
+        if (!dir || asprintf( &path, "%s%s%s", dir, i < 3 ? "/fontconfig" : "", user_files[i] ) == -1) continue;
+        font_list_depends_on( path );
+        free( path );
+    }
+}
+
 static void load_fontconfig_fonts( void )
 {
     FcStrList *dir_list = NULL;
     FcStrSet *done_set = NULL;
     FcConfig *config;
 
+    pthread_once( &fontconfig_once, init_fontconfig );
     if (!fontconfig_enabled) return;
     if (!(config = pFcConfigGetCurrent())) goto done;
+    add_fontconfig_dependencies( config );
     if (!(done_set = pFcStrSetCreate())) goto done;
     if (!(dir_list = pFcConfigGetFontDirs( config ))) goto done;
 
@@ -1508,6 +1556,21 @@ sym_not_found:
     dlclose(ft_handle);
     ft_handle = NULL;
     return FALSE;
+}
+
+/* win4wine: fontconfig reads and parses all its files, so it is started by the first
+ * who needs it. A process that takes the list of fonts from the file does not. */
+static UINT freetype_get_default_aa_flags(void)
+{
+#ifdef SONAME_LIBFONTCONFIG
+    pthread_once( &fontconfig_once, init_fontconfig );
+#endif
+    return default_aa_flags;
+}
+
+static void freetype_set_default_aa_flags( UINT flags )
+{
+    default_aa_flags = flags;
 }
 
 /*************************************************************
@@ -1988,6 +2051,8 @@ static BOOL fontconfig_enum_family_fallbacks( UINT pitch_and_family, int index,
     char *str;
     DWORD len;
 
+    pthread_once( &fontconfig_once, init_fontconfig );
+    if (!fontconfig_enabled) return FALSE;
     if ((pitch_and_family & FIXED_PITCH) || (pitch_and_family & 0xf0) == FF_MODERN) pat = create_family_pattern( "monospace", &pattern_fixed );
     else if ((pitch_and_family & 0xf0) == FF_ROMAN) pat = create_family_pattern( "serif", &pattern_serif );
     else pat = create_family_pattern( "sans", &pattern_sans );
@@ -4037,6 +4102,8 @@ static UINT freetype_get_kerning_pairs( struct gdi_font *font, KERNINGPAIR **pai
 static const struct font_backend_funcs font_funcs =
 {
     freetype_load_fonts,
+    freetype_get_default_aa_flags,
+    freetype_set_default_aa_flags,
     fontconfig_enum_family_fallbacks,
     freetype_add_font,
     freetype_add_mem_font,
@@ -4057,9 +4124,6 @@ static const struct font_backend_funcs font_funcs =
 const struct font_backend_funcs *init_freetype_lib(void)
 {
     if (!init_freetype()) return NULL;
-#ifdef SONAME_LIBFONTCONFIG
-    init_fontconfig();
-#endif
     NtQueryDefaultLocale( FALSE, &system_lcid );
     return &font_funcs;
 }

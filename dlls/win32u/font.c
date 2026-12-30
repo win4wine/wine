@@ -24,12 +24,20 @@
 #pragma makedep unix
 #endif
 
+#include "config.h"
+
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
 #include <pthread.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "ntstatus.h"
 #include "winerror.h"
@@ -1224,6 +1232,141 @@ static struct gdi_font_face *create_face( struct gdi_font_family *family, const 
     return NULL;
 }
 
+/* win4wine: each program looked through all fonts of the system when it started:
+ * fontconfig's files, and the names in each font file. The first one that does
+ * writes down which faces it found, and which files and folders this depends on.
+ * The next ones take the list from there while none of these changed. */
+
+#define FONT_LIST_MAGIC   0x4c463457  /* "W4FL" */
+#define FONT_LIST_VERSION 1
+
+struct font_list_header
+{
+    UINT magic, version;
+    UINT total;         /* size of the file */
+    UINT checksum;      /* of all that follows the header */
+    UINT key_len;       /* what else the list depends on, padded to 8 bytes */
+    UINT files, faces;
+    UINT aa_flags;      /* fontconfig's default */
+};
+
+struct font_list_file   /* followed by the name, padded to 8 bytes */
+{
+    ULONGLONG size, ino, mtime, ctime;  /* all 0 when there is no such file */
+    UINT len, reserved;
+};
+
+struct font_list_face   /* followed by the strings, padded to 8 bytes */
+{
+    FONTSIGNATURE fs;
+    struct bitmap_font_size size;
+    UINT index, ntm_flags, weight, version, flags;
+    UINT scalable;
+    int  len[5];        /* family, second, style, full name, file; in characters with the 0, or 0 for NULL */
+    UINT total;
+};
+
+struct font_list_buffer
+{
+    char  *data;
+    size_t len, size;
+    UINT   count;
+};
+
+static BOOL recording;
+static struct font_list_buffer recorded_files, recorded_faces;
+
+static void *buffer_add( struct font_list_buffer *buffer, size_t len )
+{
+    void *ret;
+
+    len = (len + 7) & ~7;
+    if (buffer->len + len > buffer->size)
+    {
+        size_t size = max( buffer->size * 2, buffer->len + len + 65536 );
+        char *data = realloc( buffer->data, size );
+
+        if (!data)
+        {
+            recording = FALSE;
+            return NULL;
+        }
+        buffer->data = data;
+        buffer->size = size;
+    }
+    ret = buffer->data + buffer->len;
+    memset( ret, 0, len );
+    buffer->len += len;
+    return ret;
+}
+
+static void stamp_file( const char *name, struct font_list_file *file )
+{
+    struct stat st;
+
+    file->size = file->ino = file->mtime = file->ctime = 0;
+    if (stat( name, &st )) return;
+    file->size  = st.st_size;
+    file->ino   = st.st_ino;
+    file->mtime = st.st_mtim.tv_sec * (ULONGLONG)1000000000 + st.st_mtim.tv_nsec;
+    file->ctime = st.st_ctim.tv_sec * (ULONGLONG)1000000000 + st.st_ctim.tv_nsec;
+}
+
+/* to be called before the file or folder is read */
+void font_list_depends_on( const char *unix_name )
+{
+    static size_t last_pos;
+    struct font_list_file *file;
+    size_t pos = recorded_files.len, len = strlen( unix_name ) + 1;
+
+    if (!recording) return;
+    /* the faces of a collection come one after the other */
+    if (last_pos && last_pos < pos && !strcmp( recorded_files.data + last_pos, unix_name )) return;
+    if (!(file = buffer_add( &recorded_files, sizeof(*file) + len ))) return;
+    stamp_file( unix_name, file );
+    file->len = len;
+    memcpy( file + 1, unix_name, len );
+    last_pos = pos + sizeof(*file);
+    recorded_files.count++;
+}
+
+static void record_face( const WCHAR *family_name, const WCHAR *second_name, const WCHAR *style,
+                         const WCHAR *fullname, const WCHAR *name, UINT index, const FONTSIGNATURE *fs,
+                         DWORD ntm_flags, DWORD weight, DWORD version, DWORD flags,
+                         const struct bitmap_font_size *size )
+{
+    const WCHAR *str[5] = { family_name, second_name, style, fullname, name };
+    size_t total = sizeof(struct font_list_face);
+    struct font_list_face *face;
+    int i, len[5];
+    WCHAR *ptr;
+
+    for (i = 0; i < ARRAY_SIZE(str); i++)
+    {
+        len[i] = str[i] ? wcslen( str[i] ) + 1 : 0;
+        total += len[i] * sizeof(WCHAR);
+    }
+    total = (total + 7) & ~7;
+    if (!(face = buffer_add( &recorded_faces, total ))) return;
+    face->fs        = *fs;
+    face->index     = index;
+    face->ntm_flags = ntm_flags;
+    face->weight    = weight;
+    face->version   = version;
+    face->flags     = flags;
+    face->scalable  = !size;
+    face->total     = total;
+    if (size) face->size = *size;
+    memcpy( face->len, len, sizeof(len) );
+    ptr = (WCHAR *)(face + 1);
+    for (i = 0; i < ARRAY_SIZE(str); i++)
+    {
+        if (len[i]) memcpy( ptr, str[i], len[i] * sizeof(WCHAR) );
+        ptr += len[i];
+    }
+    recorded_faces.count++;
+}
+
 int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
                   const WCHAR *style, const WCHAR *fullname, const WCHAR *file,
                   void *data_ptr, SIZE_T data_size, UINT index, FONTSIGNATURE fs,
@@ -1233,6 +1376,9 @@ int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
     struct gdi_font_face *face;
     struct gdi_font_family *family;
     int ret = 0;
+
+    if (recording) record_face( family_name, second_name, style, fullname, file, index, &fs,
+                                ntmflags, weight, version, flags, size );
 
     if ((family = find_family_from_name( family_name ))) family->refcount++;
     else if (!(family = create_family( family_name, second_name ))) return ret;
@@ -6732,18 +6878,19 @@ static BOOL remove_font_resource( LPCWSTR file, DWORD flags )
     return ret;
 }
 
+static const char * const system_fonts[] = { "FONTS.FON", "OEMFONT.FON", "FIXEDFON.FON" };
+
 static void load_system_bitmap_fonts(void)
 {
-    static const char * const fonts[] = { "FONTS.FON", "OEMFONT.FON", "FIXEDFON.FON" };
     char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[MAX_PATH * sizeof(WCHAR)])];
     KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
     HKEY hkey;
     DWORD i;
 
     if (!(hkey = reg_open_key( NULL, fonts_config_keyW, sizeof(fonts_config_keyW) ))) return;
-    for (i = 0; i < ARRAY_SIZE(fonts); i++)
+    for (i = 0; i < ARRAY_SIZE(system_fonts); i++)
     {
-        if (query_reg_ascii_value( hkey, fonts[i], info, sizeof(value_buffer) ) && info->Type == REG_SZ)
+        if (query_reg_ascii_value( hkey, system_fonts[i], info, sizeof(value_buffer) ) && info->Type == REG_SZ)
             add_system_font_resource( (const WCHAR *)info->Data, ADDFONT_ALLOW_BITMAP );
     }
     NtClose( hkey );
@@ -6757,6 +6904,15 @@ static void load_directory_fonts( WCHAR *path, UINT flags )
     HANDLE handle;
     char buf[8192];
     size_t len;
+
+    if (recording)
+    {
+        char *unix_name = NULL;
+
+        if (!ntdll_get_unix_file_name( path, &unix_name, FILE_OPEN ) && unix_name) font_list_depends_on( unix_name );
+        else recording = FALSE;
+        free( unix_name );
+    }
 
     len = lstrlenW( path );
     while (len && path[len - 1] == '\\') len--;
@@ -7085,6 +7241,228 @@ DWORD WINAPI NtGdiGetEudcTimeStampEx( WCHAR *file, UINT size )
     return eudc_timestamp;
 }
 
+static UINT font_list_checksum( const void *data, size_t len )
+{
+    const ULONGLONG *ptr = data;
+    ULONGLONG hash = 0xcbf29ce484222325;
+
+    for (len /= sizeof(*ptr); len; len--) hash = ((hash ^ *ptr++) * 0x100000001b3) ^ (hash >> 32);
+    return hash ^ (hash >> 32);
+}
+
+/* what the list depends on besides files */
+static void get_font_list_key( struct font_list_buffer *key )
+{
+    static const char * const vars[] =
+        { "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FONTCONFIG_FILE", "FONTCONFIG_PATH", "FONTCONFIG_SYSROOT", "FC_LANG" };
+    char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[1024 * sizeof(WCHAR)])];
+    KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
+    WCHAR path[MAX_PATH];
+    UINT *header, i;
+    HKEY hkey;
+    LCID lcid = 0;
+    char *ptr;
+
+    NtQueryDefaultLocale( FALSE, &lcid );
+    if ((header = buffer_add( key, 4 * sizeof(*header) )))
+    {
+        header[0] = lcid;
+        header[1] = sizeof(struct font_list_face);
+        header[2] = sizeof(struct font_list_file);
+    }
+    get_fonts_data_dir_path( NULL, path );
+    if ((ptr = buffer_add( key, (wcslen( path ) + 1) * sizeof(WCHAR) )))
+        memcpy( ptr, path, wcslen( path ) * sizeof(WCHAR) );
+    memset( value_buffer, 0, sizeof(value_buffer) );
+    if (query_reg_ascii_value( wine_fonts_key, "Path", info, sizeof(value_buffer) ) &&
+        (ptr = buffer_add( key, info->DataLength )))
+        memcpy( ptr, info->Data, info->DataLength );
+    /* load_system_bitmap_fonts */
+    if ((hkey = reg_open_key( NULL, fonts_config_keyW, sizeof(fonts_config_keyW) )))
+    {
+        for (i = 0; i < ARRAY_SIZE(system_fonts); i++)
+        {
+            memset( value_buffer, 0, sizeof(value_buffer) );
+            if (query_reg_ascii_value( hkey, system_fonts[i], info, sizeof(value_buffer) ) &&
+                (ptr = buffer_add( key, info->DataLength + 1 )))
+                memcpy( ptr, info->Data, info->DataLength );
+        }
+        NtClose( hkey );
+    }
+    for (i = 0; i < ARRAY_SIZE(vars); i++)
+    {
+        const char *value = getenv( vars[i] );
+        size_t len = value ? strlen( value ) + 1 : 0;
+
+        if ((ptr = buffer_add( key, len + 1 )) && value)
+        {
+            ptr[0] = '=';
+            memcpy( ptr + 1, value, len );
+        }
+    }
+}
+
+/* PREFIX/.fonts-HASH.list, or NULL */
+static char *get_font_list_name( const struct font_list_buffer *key )
+{
+    static const WCHAR windowsW[] = {'\\','?','?','\\','C',':','\\','w','i','n','d','o','w','s',0};
+    char *unix_name = NULL, *ret = NULL, *p;
+
+    if (ntdll_get_unix_file_name( windowsW, &unix_name, FILE_OPEN ) || !unix_name) return NULL;
+    if ((p = strstr( unix_name, "/dosdevices/" )))
+    {
+        *p = 0;
+        if (asprintf( &ret, "%s/.fonts-%08x.list", unix_name, font_list_checksum( key->data, key->len )) == -1)
+            ret = NULL;
+    }
+    free( unix_name );
+    return ret;
+}
+
+static BOOL read_font_list( const char *name, const struct font_list_buffer *key )
+{
+    const struct font_list_header *header;
+    char *data = NULL, *ptr, *end;
+    struct stat st;
+    BOOL ret = FALSE;
+    UINT i, j;
+    int fd;
+
+    if ((fd = open( name, O_RDONLY | O_CLOEXEC )) == -1) return FALSE;
+    if (fstat( fd, &st ) || !S_ISREG( st.st_mode ) || st.st_uid != getuid() || (st.st_size & 7) ||
+        st.st_size < sizeof(*header) || st.st_size > 0x4000000 || !(data = malloc( st.st_size )) ||
+        read( fd, data, st.st_size ) != st.st_size) goto done;
+
+    header = (const struct font_list_header *)data;
+    ptr = data + sizeof(*header);
+    end = data + st.st_size;
+    if (header->magic != FONT_LIST_MAGIC || header->version != FONT_LIST_VERSION || header->total != st.st_size ||
+        header->key_len != key->len || key->len > end - ptr ||
+        header->checksum != font_list_checksum( ptr, end - ptr ) || memcmp( ptr, key->data, key->len )) goto done;
+    ptr += key->len;
+
+    for (i = 0; i < header->files; i++)
+    {
+        struct font_list_file *file = (struct font_list_file *)ptr, now;
+
+        if (sizeof(*file) > end - ptr || !file->len || file->len > end - ptr - sizeof(*file)) goto done;
+        stamp_file( (char *)(file + 1), &now );
+        if (now.size != file->size || now.ino != file->ino || now.mtime != file->mtime || now.ctime != file->ctime)
+        {
+            TRACE( "%s changed\n", debugstr_a( (char *)(file + 1) ));
+            goto done;
+        }
+        ptr += (sizeof(*file) + file->len + 7) & ~7;
+    }
+
+    font_funcs->set_default_aa_flags( header->aa_flags );
+    for (i = 0; i < header->faces; i++)
+    {
+        const struct font_list_face *face = (const struct font_list_face *)ptr;
+        const WCHAR *str[5], *next = (const WCHAR *)(face + 1);
+
+        if (sizeof(*face) > end - ptr || face->total > end - ptr) break;  /* not with the right checksum */
+        for (j = 0; j < ARRAY_SIZE(str); j++)
+        {
+            str[j] = face->len[j] ? next : NULL;
+            next += face->len[j];
+        }
+        add_gdi_face( str[0], str[1], str[2], str[3], str[4], NULL, 0, face->index, face->fs, face->ntm_flags,
+                      face->weight, face->version, face->flags, face->scalable ? NULL : &face->size );
+        ptr += face->total;
+    }
+    TRACE( "%u faces from %s\n", header->faces, debugstr_a( name ));
+    ret = TRUE;
+
+done:
+    free( data );
+    close( fd );
+    return ret;
+}
+
+static void write_font_list( const char *name, const struct font_list_buffer *key )
+{
+    const struct font_list_buffer *parts[] = { key, &recorded_files, &recorded_faces };
+    struct font_list_header header = { FONT_LIST_MAGIC, FONT_LIST_VERSION };
+    const char *ptr = recorded_files.data;
+    struct timespec now;
+    ULONGLONG recent;
+    char *data, *pos, *tmp;
+    BOOL good;
+    UINT i;
+    int fd;
+
+    /* A change right after a file was read may not show in its time. */
+    clock_gettime( CLOCK_REALTIME, &now );
+    recent = (now.tv_sec - 2) * (ULONGLONG)1000000000;
+    for (i = 0; i < recorded_files.count; i++)
+    {
+        const struct font_list_file *file = (const struct font_list_file *)ptr;
+        struct font_list_file again;
+
+        stamp_file( (const char *)(file + 1), &again );
+        if (file->mtime > recent || file->ctime > recent || again.mtime != file->mtime || again.ctime != file->ctime ||
+            again.size != file->size || again.ino != file->ino) return;
+        ptr += (sizeof(*file) + file->len + 7) & ~7;
+    }
+
+    header.total = sizeof(header);
+    for (i = 0; i < ARRAY_SIZE(parts); i++) header.total += parts[i]->len;
+    header.key_len  = key->len;
+    header.files    = recorded_files.count;
+    header.faces    = recorded_faces.count;
+    header.aa_flags = font_funcs->get_default_aa_flags();
+    if (!(data = malloc( header.total ))) return;
+    pos = data + sizeof(header);
+    for (i = 0; i < ARRAY_SIZE(parts); i++)
+    {
+        if (parts[i]->len) memcpy( pos, parts[i]->data, parts[i]->len );
+        pos += parts[i]->len;
+    }
+    header.checksum = font_list_checksum( data + sizeof(header), header.total - sizeof(header) );
+    memcpy( data, &header, sizeof(header) );
+
+    if (asprintf( &tmp, "%s.%u", name, (UINT)getpid() ) != -1)
+    {
+        if ((fd = open( tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600 )) != -1)
+        {
+            good = write( fd, data, header.total ) == header.total;
+            if (close( fd )) good = FALSE;
+            if (!good || rename( tmp, name )) unlink( tmp );
+        }
+        free( tmp );
+    }
+    free( data );
+}
+
+static void load_font_list(void)
+{
+    struct font_list_buffer key = { 0 };
+    char *name;
+
+    recording = TRUE;
+    get_font_list_key( &key );
+    name = recording ? get_font_list_name( &key ) : NULL;
+    recording = FALSE;
+
+    if (!name || !read_font_list( name, &key ))
+    {
+        font_funcs->get_default_aa_flags();  /* the fonts get them */
+        recording = !!name;
+        load_system_bitmap_fonts();
+        load_file_system_fonts();
+        font_funcs->load_fonts();
+        if (recording) write_font_list( name, &key );
+        recording = FALSE;
+        free( recorded_files.data );
+        free( recorded_faces.data );
+        memset( &recorded_files, 0, sizeof(recorded_files) );
+        memset( &recorded_faces, 0, sizeof(recorded_faces) );
+    }
+    free( key.data );
+    free( name );
+}
+
 /***********************************************************************
  *              font_init
  */
@@ -7112,9 +7490,7 @@ UINT font_init(void)
     if (!(font_funcs = init_freetype_lib()))
         return dpi;
 
-    load_system_bitmap_fonts();
-    load_file_system_fonts();
-    font_funcs->load_fonts();
+    load_font_list();
 
     attr.Attributes = OBJ_OPENIF;
     attr.ObjectName = &name;
