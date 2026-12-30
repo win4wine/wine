@@ -933,6 +933,7 @@ done:
 
 static void create_volatile_environment_registry_key(void)
 {
+    BOOL win2k = win4wine_shell() == WIN4WINE_SHELL_WIN2K;
     WCHAR path[MAX_PATH];
     WCHAR computername[MAX_COMPUTERNAME_LENGTH + 1 + 2];
     DWORD size;
@@ -954,9 +955,18 @@ static void create_volatile_environment_registry_key(void)
     if (SUCCEEDED(hr))
     {
         set_reg_value( hkey, L"USERPROFILE", path );
-        set_reg_value( hkey, L"HOMEPATH", path + 2 );
+        /* Windows 2000's local logon: HOMEPATH is the root of the home drive. */
+        set_reg_value( hkey, L"HOMEPATH", win2k ? L"\\" : path + 2 );
         path[2] = '\0';
         set_reg_value( hkey, L"HOMEDRIVE", path );
+    }
+
+    /* Windows 2000's ALLUSERSPROFILE: the All Users profile, which has its Application Data. */
+    if (win2k && SUCCEEDED(SHGetFolderPathW( NULL, CSIDL_COMMON_APPDATA | CSIDL_FLAG_CREATE, NULL,
+                                             SHGFP_TYPE_CURRENT, path )))
+    {
+        PathRemoveFileSpecW( path );
+        set_reg_value( hkey, L"ALLUSERSPROFILE", path );
     }
 
     size = ARRAY_SIZE(path);
@@ -964,7 +974,9 @@ static void create_volatile_environment_registry_key(void)
 
     set_reg_value( hkey, L"HOMESHARE", L"" );
 
-    hr = SHGetFolderPathW( NULL, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE, NULL, SHGFP_TYPE_CURRENT, path );
+    /* LOCALAPPDATA came with Vista. */
+    hr = win2k ? E_FAIL : SHGetFolderPathW( NULL, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE, NULL,
+                                            SHGFP_TYPE_CURRENT, path );
     if (SUCCEEDED(hr))
         set_reg_value( hkey, L"LOCALAPPDATA", path );
 

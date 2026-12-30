@@ -2188,6 +2188,22 @@ static HRESULT _SHGetUserShellFolderPath(HANDLE hToken, HKEY rootKey, LPCWSTR us
         else
             hr = S_OK;
     }
+    else if (win4wine_shell() == WIN4WINE_SHELL_WIN2K && (dwPathLen = MAX_PATH * sizeof(WCHAR),
+             !RegQueryValueExW(shellFolderKey, value, NULL, &dwType, (LPBYTE)path, &dwPathLen)) &&
+             (dwType == REG_EXPAND_SZ || dwType == REG_SZ))
+    {
+        /* Windows 2000 keeps some folders in Shell Folders only (Administrative
+         * Tools, Common Administrative Tools), and its shell finds them there. */
+        path[dwPathLen / sizeof(WCHAR)] = '\0';
+        if (dwType == REG_EXPAND_SZ && path[0] == '%')
+        {
+            WCHAR szTemp[MAX_PATH];
+
+            _SHExpandEnvironmentStrings(hToken, path, szTemp);
+            lstrcpynW(path, szTemp, MAX_PATH);
+        }
+        hr = S_OK;
+    }
     else
         hr = E_FAIL;
     RegCloseKey(shellFolderKey);
@@ -2558,6 +2574,17 @@ static HRESULT _SHGetProfilesValue(HKEY profilesKey, LPCWSTR szValueName,
  * If one of the directly handled environment variables is expanded, only
  * expands a single variable, and only in the beginning of szSrc.
  */
+/* The length of the common profile's variable that NAME starts with, or 0. */
+static int win2k_common_variable(const WCHAR *name)
+{
+    static const WCHAR *const variables[] = { L"%ALLUSERSPROFILE%", L"%PUBLIC%", L"%ProgramData%" };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(variables); i++)
+        if (!wcsnicmp(name, variables[i], lstrlenW(variables[i]))) return lstrlenW(variables[i]);
+    return 0;
+}
+
 static HRESULT _SHExpandEnvironmentStrings(HANDLE hToken, LPCWSTR szSrc, LPWSTR szDest)
 {
     HRESULT hr;
@@ -2592,7 +2619,21 @@ static HRESULT _SHExpandEnvironmentStrings(HANDLE hToken, LPCWSTR szSrc, LPWSTR 
     lstrcpyW(szTemp, szSrc);
     while (SUCCEEDED(hr) && szTemp[0] == '%')
     {
-        if (!wcsnicmp(szTemp, L"%ALLUSERSPROFILE%", lstrlenW(L"%ALLUSERSPROFILE%")))
+        int common;
+
+        if (win4wine_shell() == WIN4WINE_SHELL_WIN2K && (common = win2k_common_variable(szTemp)))
+        {
+            /* Windows 2000's common profile is AllUsersProfile in ProfilesDirectory
+             * (Documents and Settings\All Users); it has no Public or ProgramData
+             * folder of its own. */
+            WCHAR szAllUsers[MAX_PATH];
+
+            hr = _SHGetProfilesValue(key, L"AllUsersProfile", szAllUsers, L"All Users");
+            PathAppendW(szDest, szProfilesPrefix);
+            PathAppendW(szDest, szAllUsers);
+            PathAppendW(szDest, szTemp + common);
+        }
+        else if (!wcsnicmp(szTemp, L"%ALLUSERSPROFILE%", lstrlenW(L"%ALLUSERSPROFILE%")))
         {
             WCHAR szAllUsers[MAX_PATH], def_val[MAX_PATH];
 
