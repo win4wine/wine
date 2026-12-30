@@ -681,33 +681,77 @@ BOOL WINAPI IsSETEnabled(void)
 /***********************************************************************
  *      CalculatePopupWindowPosition (USER32.@)
  *
- * Place a popup of SIZE at ANCHOR inside the work area of the anchor's
- * monitor, flipping it to the other side of the anchor when it does not fit.
+ * As Windows 7 places a popup of SIZE at ANCHOR (measured over anchors,
+ * sizes, flags and excluded rectangles):
+ *  - the alignment flags put the popup's left, center or right edge and its
+ *    top, middle or bottom edge at the anchor;
+ *  - it is moved into the area: the work area of the anchor's monitor with
+ *    TPM_WORKAREA or when the anchor is inside that work area, else the
+ *    monitor; a popup larger than the area keeps the aligned edge inside
+ *    (its right edge with TPM_RIGHTALIGN, its bottom with TPM_BOTTOMALIGN);
+ *  - when the part of it inside the area covers EXCLUDE, it is moved beside
+ *    EXCLUDE: left or right (up or down with TPM_VERTICAL), on the side of
+ *    its alignment first, then the other side, then along the other
+ *    direction; only places where it fits in the area are taken, and it
+ *    stays where it is when there is none.
  */
 BOOL WINAPI CalculatePopupWindowPosition( const POINT *anchor, const SIZE *size, UINT flags,
                                           RECT *exclude, RECT *popup )
 {
     MONITORINFO info = {sizeof(info)};
     HMONITOR monitor;
+    const RECT *area;
+    RECT inside;
     LONG x, y;
 
-    if (!anchor || !size || !popup)
+    if (!anchor || !size || !popup) return FALSE;
+    if (flags & ~0x1fdff)
     {
-        SetLastError( ERROR_INVALID_PARAMETER );
+        SetLastError( ERROR_INVALID_FLAGS );
         return FALSE;
     }
     monitor = MonitorFromPoint( *anchor, MONITOR_DEFAULTTONEAREST );
     if (!GetMonitorInfoW( monitor, &info )) return FALSE;
+    area = (flags & TPM_WORKAREA) || PtInRect( &info.rcWork, *anchor ) ? &info.rcWork : &info.rcMonitor;
+
     if (flags & TPM_CENTERALIGN) x = anchor->x - size->cx / 2;
     else if (flags & TPM_RIGHTALIGN) x = anchor->x - size->cx;
     else x = anchor->x;
     if (flags & TPM_VCENTERALIGN) y = anchor->y - size->cy / 2;
     else if (flags & TPM_BOTTOMALIGN) y = anchor->y - size->cy;
     else y = anchor->y;
-    if (x + size->cx > info.rcWork.right) x = (flags & TPM_RIGHTALIGN) ? info.rcWork.right - size->cx : anchor->x - size->cx;
-    if (y + size->cy > info.rcWork.bottom) y = anchor->y - size->cy;
-    if (x < info.rcWork.left) x = info.rcWork.left;
-    if (y < info.rcWork.top) y = info.rcWork.top;
+
+    if (flags & TPM_RIGHTALIGN) x = min( max( x, area->left ), area->right - size->cx );
+    else x = max( min( x, area->right - size->cx ), area->left );
+    if (flags & TPM_BOTTOMALIGN) y = min( max( y, area->top ), area->bottom - size->cy );
+    else y = max( min( y, area->bottom - size->cy ), area->top );
+
+    SetRect( &inside, max( x, area->left ), max( y, area->top ),
+             min( x + size->cx, area->right ), min( y + size->cy, area->bottom ) );
+    if (exclude && inside.left < exclude->right && exclude->left < inside.right &&
+        inside.top < exclude->bottom && exclude->top < inside.bottom)
+    {
+        LONG across[2], down[2];
+        BOOL vertical = !!(flags & TPM_VERTICAL);
+        int i, pass;
+
+        across[0] = (flags & TPM_RIGHTALIGN) ? exclude->left - size->cx : exclude->right;
+        across[1] = (flags & TPM_RIGHTALIGN) ? exclude->right : exclude->left - size->cx;
+        down[0] = (flags & TPM_BOTTOMALIGN) ? exclude->top - size->cy : exclude->bottom;
+        down[1] = (flags & TPM_BOTTOMALIGN) ? exclude->bottom : exclude->top - size->cy;
+        for (pass = 0; pass < 2; pass++, vertical = !vertical)
+        {
+            for (i = 0; i < 2; i++)
+            {
+                if (vertical && down[i] >= area->top && down[i] + size->cy <= area->bottom) break;
+                if (!vertical && across[i] >= area->left && across[i] + size->cx <= area->right) break;
+            }
+            if (i == 2) continue;
+            if (vertical) y = down[i];
+            else x = across[i];
+            break;
+        }
+    }
     SetRect( popup, x, y, x + size->cx, y + size->cy );
     return TRUE;
 }

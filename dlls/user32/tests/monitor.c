@@ -4315,6 +4315,60 @@ static void test_monitor_dpi(void)
     pSetThreadDpiAwarenessContext( old_ctx );
 }
 
+static void test_popup_position(void)
+{
+    MONITORINFO info = {sizeof(info)};
+    POINT anchor;
+    SIZE size = {50, 40};
+    RECT popup, exclude;
+    BOOL ret;
+
+    GetMonitorInfoW( MonitorFromPoint( (POINT){0, 0}, MONITOR_DEFAULTTOPRIMARY ), &info );
+    anchor.x = (info.rcWork.left + info.rcWork.right) / 2;
+    anchor.y = (info.rcWork.top + info.rcWork.bottom) / 2;
+
+    ret = CalculatePopupWindowPosition( &anchor, &size, 0, NULL, &popup );
+    ok( ret, "got %d\n", ret );
+    ok( popup.left == anchor.x && popup.top == anchor.y && popup.right == anchor.x + 50 && popup.bottom == anchor.y + 40,
+        "got %s\n", wine_dbgstr_rect( &popup ) );
+    ret = CalculatePopupWindowPosition( &anchor, &size, TPM_CENTERALIGN | TPM_BOTTOMALIGN, NULL, &popup );
+    ok( ret, "got %d\n", ret );
+    ok( popup.left == anchor.x - 25 && popup.top == anchor.y - 40, "got %s\n", wine_dbgstr_rect( &popup ) );
+
+    SetLastError( 0xdeadbeef );
+    ret = CalculatePopupWindowPosition( &anchor, &size, 0x200, NULL, &popup );
+    ok( !ret && GetLastError() == ERROR_INVALID_FLAGS, "got %d, error %lu\n", ret, GetLastError() );
+    ret = CalculatePopupWindowPosition( &anchor, &size, TPM_WORKAREA | TPM_LAYOUTRTL | TPM_RETURNCMD, NULL, &popup );
+    ok( ret, "got %d\n", ret );
+    SetLastError( 0xdeadbeef );
+    ret = CalculatePopupWindowPosition( &anchor, NULL, 0, NULL, &popup );
+    ok( !ret && GetLastError() == 0xdeadbeef, "got %d, error %lu\n", ret, GetLastError() );
+
+    /* kept inside the work area, which contains the anchor */
+    anchor.x = info.rcWork.right - 10;
+    anchor.y = info.rcWork.bottom - 10;
+    ret = CalculatePopupWindowPosition( &anchor, &size, 0, NULL, &popup );
+    ok( ret, "got %d\n", ret );
+    ok( popup.left == info.rcWork.right - 50 && popup.top == info.rcWork.bottom - 40, "got %s\n", wine_dbgstr_rect( &popup ) );
+
+    /* moved beside the excluded rectangle: across, or down with TPM_VERTICAL */
+    anchor.x = (info.rcWork.left + info.rcWork.right) / 2;
+    anchor.y = (info.rcWork.top + info.rcWork.bottom) / 2;
+    SetRect( &exclude, anchor.x - 12, anchor.y - 13, anchor.x + 12, anchor.y + 15 );
+    ret = CalculatePopupWindowPosition( &anchor, &size, 0, &exclude, &popup );
+    ok( ret, "got %d\n", ret );
+    ok( popup.left == exclude.right && popup.top == anchor.y, "got %s\n", wine_dbgstr_rect( &popup ) );
+    ret = CalculatePopupWindowPosition( &anchor, &size, TPM_RIGHTALIGN, &exclude, &popup );
+    ok( ret, "got %d\n", ret );
+    ok( popup.right == exclude.left && popup.top == anchor.y, "got %s\n", wine_dbgstr_rect( &popup ) );
+    ret = CalculatePopupWindowPosition( &anchor, &size, TPM_VERTICAL, &exclude, &popup );
+    ok( ret, "got %d\n", ret );
+    ok( popup.left == anchor.x && popup.top == exclude.bottom, "got %s\n", wine_dbgstr_rect( &popup ) );
+    ret = CalculatePopupWindowPosition( &anchor, &size, TPM_VERTICAL | TPM_BOTTOMALIGN, &exclude, &popup );
+    ok( ret, "got %d\n", ret );
+    ok( popup.left == anchor.x && popup.bottom == exclude.top, "got %s\n", wine_dbgstr_rect( &popup ) );
+}
+
 START_TEST(monitor)
 {
     char** myARGV;
@@ -4344,6 +4398,7 @@ START_TEST(monitor)
     test_monitor_dpi();
     test_monitors();
     test_work_area();
+    test_popup_position();
     test_display_config();
     test_handles();
     test_display_dc();
