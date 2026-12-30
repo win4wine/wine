@@ -506,14 +506,15 @@ static HRESULT create_assoc_enum( enum wbm_namespace ns, const WCHAR *class, UIN
     return hr;
 }
 
-static WCHAR *build_antecedent_query( const WCHAR *assocclass, const WCHAR *dependent )
+static WCHAR *build_reference_query( const WCHAR *assocclass, const WCHAR *role, const WCHAR *result_role,
+                                     const WCHAR *path )
 {
-    static const WCHAR fmtW[] = L"SELECT Antecedent FROM %s WHERE Dependent='%s'";
-    UINT len = lstrlenW(assocclass) + lstrlenW(dependent) + ARRAY_SIZE(fmtW);
+    static const WCHAR fmtW[] = L"SELECT %s FROM %s WHERE %s='%s'";
+    UINT len = lstrlenW(result_role) + lstrlenW(assocclass) + lstrlenW(role) + lstrlenW(path) + ARRAY_SIZE(fmtW);
     WCHAR *ret;
 
     if (!(ret = malloc( len * sizeof(WCHAR) ))) return NULL;
-    swprintf( ret, len, fmtW, assocclass, dependent );
+    swprintf( ret, len, fmtW, result_role, assocclass, role, path );
     return ret;
 }
 
@@ -562,38 +563,6 @@ static WCHAR *build_canonical_path( const WCHAR *relpath )
     return ret;
 }
 
-static HRESULT get_antecedent( enum wbm_namespace ns, const WCHAR *assocclass, const WCHAR *dependent, BSTR *ret )
-{
-    WCHAR *fullpath, *str;
-    IEnumWbemClassObject *iter = NULL;
-    IWbemClassObject *obj;
-    HRESULT hr = E_OUTOFMEMORY;
-    ULONG count;
-    VARIANT var;
-
-    if (!(fullpath = build_canonical_path( dependent ))) return E_OUTOFMEMORY;
-    if (!(str = build_antecedent_query( assocclass, fullpath ))) goto done;
-    if ((hr = exec_query( ns, str, &iter )) != S_OK) goto done;
-
-    IEnumWbemClassObject_Next( iter, WBEM_INFINITE, 1, &obj, &count );
-    if (!count)
-    {
-        *ret = NULL;
-        goto done;
-    }
-
-    hr = IWbemClassObject_Get( obj, L"Antecedent", 0, &var, NULL, NULL );
-    IWbemClassObject_Release( obj );
-    if (hr != S_OK) goto done;
-    *ret = V_BSTR( &var );
-
-done:
-    if (iter) IEnumWbemClassObject_Release( iter );
-    free( str );
-    free( fullpath );
-    return hr;
-}
-
 static HRESULT do_query( enum wbm_namespace ns, const WCHAR *str, struct query **ret_query )
 {
     struct query *query;
@@ -609,76 +578,129 @@ static HRESULT do_query( enum wbm_namespace ns, const WCHAR *str, struct query *
     return S_OK;
 }
 
-static HRESULT get_antecedent_table( enum wbm_namespace ns, const WCHAR *assocclass, const WCHAR *dependent,
-                                     struct table **table )
+static HRESULT append_object( struct view *view, const WCHAR *object )
 {
-    BSTR antecedent = NULL;
     struct path *path = NULL;
     WCHAR *str = NULL;
     struct query *query = NULL;
+    struct table *table;
     HRESULT hr;
 
-    if ((hr = get_antecedent( ns, assocclass, dependent, &antecedent )) != S_OK) return hr;
-    if (!antecedent)
-    {
-        *table = NULL;
-        return S_OK;
-    }
-    if ((hr = parse_path( antecedent, &path )) != S_OK) goto done;
+    if ((hr = parse_path( object, &path )) != S_OK) return hr;
     if (!(str = query_from_path( path )))
     {
         hr = E_OUTOFMEMORY;
         goto done;
     }
 
-    if ((hr = do_query( ns, str, &query )) != S_OK) goto done;
-    if (query->view->table_count) *table = grab_table( query->view->table[0] );
-    else *table = NULL;
+    if ((hr = do_query( view->ns, str, &query )) != S_OK) goto done;
+    if (query->view->table_count && query->view->result_count)
+    {
+        table = grab_table( query->view->table[0] );
+        if ((hr = append_table( view, table )) != S_OK) release_table( table );
+    }
 
 done:
     if (query) release_query( query );
     free_path( path );
-    SysFreeString( antecedent );
     free( str );
     return hr;
+}
+
+/* Add the objects that ASSOCCLASS has as RESULT_ROLE where the object PATH is ROLE. */
+static HRESULT append_associated_objects( struct view *view, const WCHAR *assocclass, const WCHAR *role,
+                                          const WCHAR *result_role, const WCHAR *path )
+{
+    IEnumWbemClassObject *iter = NULL;
+    IWbemClassObject *obj;
+    HRESULT hr;
+    ULONG count;
+    VARIANT var;
+    WCHAR *str;
+
+    if (!(str = build_reference_query( assocclass, role, result_role, path ))) return E_OUTOFMEMORY;
+    hr = exec_query( view->ns, str, &iter );
+    free( str );
+    if (hr != S_OK) return hr;
+
+    for (;;)
+    {
+        IEnumWbemClassObject_Next( iter, WBEM_INFINITE, 1, &obj, &count );
+        if (!count) break;
+        hr = IWbemClassObject_Get( obj, result_role, 0, &var, NULL, NULL );
+        IWbemClassObject_Release( obj );
+        if (hr != S_OK) break;
+        hr = append_object( view, V_BSTR( &var ) );
+        VariantClear( &var );
+        if (hr != S_OK) break;
+    }
+    IEnumWbemClassObject_Release( iter );
+    return hr;
+}
+
+static BOOL match_keyword( const struct view *view, const WCHAR *name, const WCHAR *value )
+{
+    const struct keyword *keyword;
+
+    for (keyword = view->keywordlist; keyword; keyword = keyword->next)
+        if (!wcsicmp( keyword->name, name )) return keyword->value && !wcsicmp( keyword->value, value );
+    return TRUE;
 }
 
 static HRESULT exec_assoc_view( struct view *view )
 {
     IEnumWbemClassObject *iter = NULL;
+    const struct keyword *keyword;
+    WCHAR *relpath = NULL, *fullpath = NULL;
+    const WCHAR *class;
     struct path *path;
     HRESULT hr;
+    UINT len;
 
-    if (view->keywordlist) FIXME( "ignoring keywords\n" );
+    for (keyword = view->keywordlist; keyword; keyword = keyword->next)
+        if (wcsicmp( keyword->name, L"AssocClass" ) && wcsicmp( keyword->name, L"ResultClass" ) &&
+            wcsicmp( keyword->name, L"Role" )) FIXME( "ignoring keyword %s\n", debugstr_w(keyword->name) );
+
     if ((hr = parse_path( view->path, &path )) != S_OK) return hr;
 
-    if ((hr = create_assoc_enum( view->ns, path->class, path->class_len, &iter )) != S_OK) goto done;
-    for (;;)
+    /* the class that Win32_Service is derived from */
+    class = wcsicmp( path->class, L"Win32_BaseService" ) ? path->class : L"Win32_Service";
+    if (path->filter)
+    {
+        hr = E_OUTOFMEMORY;
+        len = lstrlenW( class ) + path->filter_len + 2;
+        if (!(relpath = malloc( len * sizeof(WCHAR) ))) goto done;
+        swprintf( relpath, len, L"%s.%s", class, path->filter );
+        if (!(fullpath = build_canonical_path( relpath ))) goto done;
+    }
+
+    if ((hr = create_assoc_enum( view->ns, class, lstrlenW( class ), &iter )) != S_OK) goto done;
+    while (fullpath)
     {
         ULONG count;
         IWbemClassObject *obj;
-        struct table *table;
-        VARIANT var;
+        VARIANT var, associator;
 
         IEnumWbemClassObject_Next( iter, WBEM_INFINITE, 1, &obj, &count );
         if (!count) break;
 
-        if ((hr = IWbemClassObject_Get( obj, L"AssocClass", 0, &var, NULL, NULL )) != S_OK)
-        {
-            IWbemClassObject_Release( obj );
-            goto done;
-        }
+        hr = IWbemClassObject_Get( obj, L"AssocClass", 0, &var, NULL, NULL );
+        if (hr == S_OK && (hr = IWbemClassObject_Get( obj, L"Associator", 0, &associator, NULL, NULL )) != S_OK)
+            VariantClear( &var );
         IWbemClassObject_Release( obj );
-
-        hr = get_antecedent_table( view->ns, V_BSTR(&var), view->path, &table );
-        VariantClear( &var );
         if (hr != S_OK) goto done;
 
-        if (table && (hr = append_table( view, table )) != S_OK)
+        if (match_keyword( view, L"AssocClass", V_BSTR(&var) ) &&
+            match_keyword( view, L"ResultClass", V_BSTR(&associator) ))
         {
-            release_table( table );
-            goto done;
+            if (match_keyword( view, L"Role", L"Dependent" ))
+                hr = append_associated_objects( view, V_BSTR(&var), L"Dependent", L"Antecedent", fullpath );
+            if (hr == S_OK && match_keyword( view, L"Role", L"Antecedent" ))
+                hr = append_associated_objects( view, V_BSTR(&var), L"Antecedent", L"Dependent", fullpath );
         }
+        VariantClear( &var );
+        VariantClear( &associator );
+        if (hr != S_OK) goto done;
     }
 
     if (view->table_count)
@@ -689,6 +711,8 @@ static HRESULT exec_assoc_view( struct view *view )
 
 done:
     if (iter) IEnumWbemClassObject_Release( iter );
+    free( fullpath );
+    free( relpath );
     free_path( path );
     return hr;
 }

@@ -132,6 +132,11 @@ static const struct column col_datafile[] =
     { L"Name",    CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
     { L"Version", CIM_STRING|COL_FLAG_DYNAMIC },
 };
+static const struct column col_dependentservice[] =
+{
+    { L"Antecedent", CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"Dependent",  CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+};
 static const struct column col_desktopmonitor[] =
 {
     { L"Name",                  CIM_STRING },
@@ -475,6 +480,7 @@ static const struct column col_service[] =
 {
     { L"AcceptPause",   CIM_BOOLEAN },
     { L"AcceptStop",    CIM_BOOLEAN },
+    { L"CreationClassName", CIM_STRING },
     { L"Description",   CIM_STRING|COL_FLAG_DYNAMIC },
     { L"DisplayName",   CIM_STRING|COL_FLAG_DYNAMIC },
     { L"Name",          CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
@@ -723,6 +729,11 @@ struct record_datafile
 {
     const WCHAR *name;
     const WCHAR *version;
+};
+struct record_dependentservice
+{
+    const WCHAR *antecedent;
+    const WCHAR *dependent;
 };
 struct record_desktopmonitor
 {
@@ -1068,6 +1079,7 @@ struct record_service
 {
     int          accept_pause;
     int          accept_stop;
+    const WCHAR *creationclassname;
     const WCHAR *description;
     const WCHAR *displayname;
     const WCHAR *name;
@@ -1235,6 +1247,7 @@ struct record_winsat
 
 static const struct record_associator data_associator[] =
 {
+    { L"Win32_DependentService", L"Win32_Service", L"Win32_Service" },
     { L"Win32_DiskDriveToDiskPartition", L"Win32_DiskPartition", L"Win32_DiskDrive" },
     { L"Win32_LogicalDiskToPartition", L"Win32_LogicalDisk", L"Win32_DiskPartition" },
 };
@@ -4458,6 +4471,7 @@ static enum fill_status fill_service( struct table *table, const struct expr *co
         rec = (struct record_service *)(table->data + offset);
         rec->accept_pause      = (status->dwControlsAccepted & SERVICE_ACCEPT_PAUSE_CONTINUE) ? -1 : 0;
         rec->accept_stop       = (status->dwControlsAccepted & SERVICE_ACCEPT_STOP) ? -1 : 0;
+        rec->creationclassname = (status->dwServiceType & SERVICE_DRIVER) ? L"Win32_SystemDriver" : L"Win32_Service";
         rec->description       = get_service_description( manager, services[i].lpServiceName );
         rec->displayname       = wcsdup( services[i].lpDisplayName );
         rec->name              = wcsdup( services[i].lpServiceName );
@@ -4490,6 +4504,79 @@ done:
     CloseServiceHandle( manager );
     free( services );
     return fill_status;
+}
+
+static WCHAR *get_service_path( const WCHAR *name )
+{
+    static const WCHAR fmtW[] = L"\\\\%s\\ROOT\\CIMV2:Win32_Service.Name=\"%s\"";
+    WCHAR server[MAX_COMPUTERNAME_LENGTH + 1], *ret;
+    DWORD len = ARRAY_SIZE( server );
+
+    if (!GetComputerNameW( server, &len )) return NULL;
+    wcsupr( server );
+    len += wcslen( name ) + ARRAY_SIZE( fmtW );
+    if ((ret = malloc( len * sizeof(WCHAR) ))) swprintf( ret, len, fmtW, server, name );
+    return ret;
+}
+
+static enum fill_status fill_dependentservice( struct table *table, const struct expr *cond )
+{
+    struct record_dependentservice *rec;
+    ENUM_SERVICE_STATUSW *services = NULL, *tmp;
+    DWORD size = 0, needed = 0, count = 0;
+    UINT i, j, row = 0;
+    enum fill_status status = FILL_STATUS_FAILED;
+    SC_HANDLE manager;
+
+    if (!(manager = OpenSCManagerW( NULL, NULL, SC_MANAGER_ENUMERATE_SERVICE ))) return FILL_STATUS_FAILED;
+    while (!EnumServicesStatusW( manager, SERVICE_TYPE_ALL, SERVICE_STATE_ALL, services, size, &needed, &count, NULL ))
+    {
+        if (GetLastError() != ERROR_MORE_DATA) goto done;
+        size += needed;
+        if (!(tmp = realloc( services, size ))) goto done;
+        services = tmp;
+    }
+
+    status = FILL_STATUS_UNFILTERED;
+    for (i = 0; i < count; i++)
+    {
+        QUERY_SERVICE_CONFIGW *config;
+        const WCHAR *name;
+
+        if (!(config = query_service_config( manager, services[i].lpServiceName ))) continue;
+        for (name = config->lpDependencies; name && *name; name += wcslen( name ) + 1)
+        {
+            /* groups have a '+' in front, and are not found */
+            for (j = 0; j < count; j++) if (!wcsicmp( name, services[j].lpServiceName )) break;
+            if (j == count) continue;
+
+            if (!resize_table( table, row + 1, sizeof(*rec) ))
+            {
+                free( config );
+                table->num_rows = row;
+                status = FILL_STATUS_FAILED;
+                goto done;
+            }
+            rec = (struct record_dependentservice *)(table->data + row * sizeof(*rec));
+            rec->antecedent = get_service_path( services[j].lpServiceName );
+            rec->dependent  = get_service_path( services[i].lpServiceName );
+            if (!match_row( table, row, cond, &status ))
+            {
+                free_row_values( table, row );
+                continue;
+            }
+            row++;
+        }
+        free( config );
+    }
+
+    TRACE("created %u rows\n", row);
+    table->num_rows = row;
+
+done:
+    CloseServiceHandle( manager );
+    free( services );
+    return status;
 }
 
 static WCHAR *get_accountname( LSA_TRANSLATED_NAME *name )
@@ -5013,6 +5100,7 @@ static struct table cimv2_builtin_classes[] =
     { L"Win32_CDROMDrive", C(col_cdromdrive), 0, 0, NULL, fill_cdromdrive },
     { L"Win32_ComputerSystem", C(col_compsys), 0, 0, NULL, fill_compsys },
     { L"Win32_ComputerSystemProduct", C(col_compsysproduct), 0, 0, NULL, fill_compsysproduct },
+    { L"Win32_DependentService", C(col_dependentservice), 0, 0, NULL, fill_dependentservice },
     { L"Win32_DesktopMonitor", C(col_desktopmonitor), 0, 0, NULL, fill_desktopmonitor },
     { L"Win32_Directory", C(col_directory), 0, 0, NULL, fill_directory },
     { L"Win32_DiskDrive", C(col_diskdrive), 0, 0, NULL, fill_diskdrive },

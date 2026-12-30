@@ -213,6 +213,7 @@ struct wbem_services
     enum wbm_namespace ns;
     struct async_header *async;
     IWbemContext *context;
+    IUnknown *marshal;
 };
 
 static inline struct wbem_services *impl_from_IWbemServices( IWbemServices *iface )
@@ -248,6 +249,8 @@ static ULONG WINAPI wbem_services_Release(
         DeleteCriticalSection( &ws->cs );
         if (ws->context)
             IWbemContext_Release( ws->context );
+        if (ws->marshal)
+            IUnknown_Release( ws->marshal );
         free( ws );
     }
     return refs;
@@ -271,6 +274,11 @@ static HRESULT WINAPI wbem_services_QueryInterface(
     {
         *ppvObject = &client_security;
         return S_OK;
+    }
+    else if ( IsEqualGUID( riid, &IID_IMarshal ) && ws->marshal )
+    {
+        /* The methods can be called from any thread. */
+        return IUnknown_QueryInterface( ws->marshal, riid, ppvObject );
     }
     else
     {
@@ -998,6 +1006,7 @@ HRESULT WbemServices_create( const WCHAR *namespace, IWbemContext *context, LPVO
     ws->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": wbemprox_services.cs");
     if (context)
         IWbemContext_Clone( context, &ws->context );
+    CoCreateFreeThreadedMarshaler( (IUnknown *)&ws->IWbemServices_iface, &ws->marshal );
 
     *ppObj = &ws->IWbemServices_iface;
 
