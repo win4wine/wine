@@ -1792,6 +1792,40 @@ CONFIGRET WINAPI CM_Get_Device_ID_ListA( const char *filter, char *buffer, ULONG
     return CM_Get_Device_ID_List_ExA( filter, buffer, len, flags, NULL );
 }
 
+static LSTATUS find_present_interface( HKEY hkey, const void *object, const WCHAR *path, UINT path_len, void *context )
+{
+    const struct device_interface *iface = object;
+    DEVPROP_BOOLEAN *present = context;
+
+    if (!hkey) return ERROR_SUCCESS;
+    /* any interface at all: absent, unless one of them is enabled */
+    if (*present != DEVPROP_TRUE) *present = device_interface_enabled( hkey, iface );
+    return ERROR_SUCCESS;
+}
+
+/* Wine keeps the keys of the devices that were removed, and does not mark them.
+ * The interfaces of such a device are all disabled. */
+static BOOL is_removed_device( const struct device *dev )
+{
+    static const DEVPROP_BOOLEAN no_interface = 1;
+    DEVPROP_BOOLEAN present = no_interface;
+    WCHAR instance_id[MAX_PATH];
+    struct device_interface iface;
+    HKEY root, class_key;
+
+    if ((root = cache_root_key( HKEY_LOCAL_MACHINE, device_classesW, NULL )) == (HKEY)-1) return FALSE;
+    swprintf( instance_id, ARRAY_SIZE(instance_id), L"%s\\%s\\%s", dev->enumerator, dev->device, dev->instance );
+
+    for (UINT i = 0; present != DEVPROP_TRUE && !RegEnumKeyW( root, i, iface.class, ARRAY_SIZE(iface.class) ); i++)
+    {
+        if (guid_from_string( iface.class, &iface.class_guid )) continue;
+        if (open_key( root, iface.class, KEY_ENUMERATE_SUB_KEYS, TRUE, &class_key )) continue;
+        enum_class_device_interfaces( class_key, &iface, instance_id, TRUE, find_present_interface, &present );
+        RegCloseKey( class_key );
+    }
+    return present == DEVPROP_FALSE;
+}
+
 /***********************************************************************
  *           CM_Locate_DevNode_ExW (cfgmgr32.@)
  */
@@ -1804,11 +1838,12 @@ CONFIGRET WINAPI CM_Locate_DevNode_ExW( DEVINST *node, DEVINSTID_W instance_id, 
 
     TRACE( "node %p, instance_id %s, flags %#lx, machine %p\n", node, debugstr_w(instance_id), flags, machine );
     if (machine) FIXME( "machine %p not implemented!\n", machine );
-    if (flags) FIXME( "flags %#lx not implemented!\n", flags );
+    if (flags & ~CM_LOCATE_DEVNODE_PHANTOM) FIXME( "flags %#lx not implemented!\n", flags );
     if (!node) return CR_INVALID_POINTER;
     *node = 0;
 
     if (init_device( &dev, instance )) return CR_INVALID_DEVICE_ID;
+    if (!(flags & CM_LOCATE_DEVNODE_PHANTOM) && is_removed_device( &dev )) return CR_NO_SUCH_DEVNODE;
 
     EnterCriticalSection( &devnode_cs );
 
@@ -2139,40 +2174,6 @@ CONFIGRET WINAPI CM_Get_DevNode_Property_Keys_Ex( DEVINST node, DEVPROPKEY *keys
 CONFIGRET WINAPI CM_Get_DevNode_Property_Keys( DEVINST node, DEVPROPKEY *keys, ULONG *count, ULONG flags )
 {
     return CM_Get_DevNode_Property_Keys_Ex( node, keys, count, flags, NULL );
-}
-
-static LSTATUS find_present_interface( HKEY hkey, const void *object, const WCHAR *path, UINT path_len, void *context )
-{
-    const struct device_interface *iface = object;
-    DEVPROP_BOOLEAN *present = context;
-
-    if (!hkey) return ERROR_SUCCESS;
-    /* any interface at all: absent, unless one of them is enabled */
-    if (*present != DEVPROP_TRUE) *present = device_interface_enabled( hkey, iface );
-    return ERROR_SUCCESS;
-}
-
-/* Wine keeps the keys of the devices that were removed, and does not mark them.
- * The interfaces of such a device are all disabled. */
-static BOOL is_removed_device( const struct device *dev )
-{
-    static const DEVPROP_BOOLEAN no_interface = 1;
-    DEVPROP_BOOLEAN present = no_interface;
-    WCHAR instance_id[MAX_PATH];
-    struct device_interface iface;
-    HKEY root, class_key;
-
-    if ((root = cache_root_key( HKEY_LOCAL_MACHINE, device_classesW, NULL )) == (HKEY)-1) return FALSE;
-    swprintf( instance_id, ARRAY_SIZE(instance_id), L"%s\\%s\\%s", dev->enumerator, dev->device, dev->instance );
-
-    for (UINT i = 0; present != DEVPROP_TRUE && !RegEnumKeyW( root, i, iface.class, ARRAY_SIZE(iface.class) ); i++)
-    {
-        if (guid_from_string( iface.class, &iface.class_guid )) continue;
-        if (open_key( root, iface.class, KEY_ENUMERATE_SUB_KEYS, TRUE, &class_key )) continue;
-        enum_class_device_interfaces( class_key, &iface, instance_id, TRUE, find_present_interface, &present );
-        RegCloseKey( class_key );
-    }
-    return present == DEVPROP_FALSE;
 }
 
 /* The device after AFTER (the first one for NULL) among the present devices. */
