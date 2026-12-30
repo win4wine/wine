@@ -2354,6 +2354,23 @@ void window_net_wm_state_notify( struct x11drv_win_data *data, unsigned long ser
     window_request_desired_state( data );
 }
 
+/* win4wine: the answer to maximizing or restoring a window sends its new place
+ * and size (window_set_config). A window that still has to paint kept its old
+ * picture in the new place until then; handle the answer when it has painted. */
+BOOL hold_net_wm_state_notify( struct x11drv_win_data *data, unsigned long serial, UINT value )
+{
+    data->held_state_serial = 0;
+    if (!win4wine_external_shell() || !data->managed || !data->net_wm_state_serial) return FALSE;
+    if (serial < data->net_wm_state_serial || value != data->pending_state.net_wm_state) return FALSE;
+    if (!((value ^ data->current_state.net_wm_state) & (1 << NET_WM_STATE_MAXIMIZED))) return FALSE;
+    if (data->pending_state.wm_state != NormalState || data->wm_state_serial) return FALSE;
+    if (EqualRect( &data->desired_state.rect, &data->pending_state.rect )) return FALSE;
+    if (!window_surface_notify_painted( data->hwnd, WM_X11DRV_PAINTED )) return FALSE;
+    data->held_state_serial = serial;
+    data->held_state = value;
+    return TRUE;
+}
+
 void window_wm_hints_notify( struct x11drv_win_data *data, unsigned long serial, const XWMHints *value )
 {
     XWMHints *desired = &data->desired_state.wm_hints, *pending = &data->pending_state.wm_hints, *current = &data->current_state.wm_hints;
@@ -2984,6 +3001,7 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
     memset( &data->current_state, 0, sizeof(data->current_state) );
     data->wm_state_serial = 0;
     data->net_wm_state_serial = 0;
+    data->held_state_serial = 0;
     data->mwm_hints_serial = 0;
     data->wm_normal_hints_serial = 0;
     data->configure_serial = 0;
@@ -4046,6 +4064,41 @@ static void taskbar_delete_tab( HWND hwnd )
     release_win_data( data );
 }
 
+/* win4wine: a window that was maximized or restored has painted: send its new
+ * place and size, and its picture once the window manager has set them. */
+static LRESULT show_painted_window( HWND hwnd )
+{
+    struct x11drv_win_data *data;
+    Window window = 0, root;
+    unsigned int i, width = 0, height = 0, w, h, border, depth;
+    int x, y;
+
+    if ((data = get_win_data( hwnd )))
+    {
+        if (data->held_state_serial)
+        {
+            window_net_wm_state_notify( data, data->held_state_serial, data->held_state );
+            data->held_state_serial = 0;
+            XFlush( data->display );
+            if (data->configure_serial) window = data->whole_window;
+            width = data->pending_state.rect.right - data->pending_state.rect.left;
+            height = data->pending_state.rect.bottom - data->pending_state.rect.top;
+        }
+        release_win_data( data );
+    }
+    /* about 1 ms, and 20 ms at most */
+    for (i = 0; window && i < 40; i++)
+    {
+        if (!XGetGeometry( gdi_display, window, &root, &x, &y, &w, &h, &border, &depth )) break;
+        if (w == width && h == height) break;
+        usleep( 500 );
+    }
+    window_surface_notify_painted( hwnd, 0 );
+    NtUserCallHwndParam( hwnd, 0, NtUserCallHwndParam_FlushSurface );
+    NtUserPostMessage( hwnd, WM_WINE_WINDOW_STATE_CHANGED, 0, 0 );
+    return 0;
+}
+
 /**********************************************************************
  *           X11DRV_WindowMessage   (X11DRV.@)
  */
@@ -4064,6 +4117,8 @@ LRESULT X11DRV_WindowMessage( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             release_win_data( data );
         }
         return 0;
+    case WM_X11DRV_PAINTED:
+        return show_painted_window( hwnd );
     case WM_X11DRV_DELETE_TAB:
         taskbar_delete_tab( hwnd );
         return 0;

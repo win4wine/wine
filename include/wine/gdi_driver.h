@@ -338,6 +338,7 @@ W32KAPI struct window_surface *window_surface_create( const struct window_surfac
                                                       const RECT *rect, BITMAPINFO *info, HBITMAP bitmap );
 W32KAPI void window_surface_add_ref( struct window_surface *surface );
 W32KAPI void window_surface_release( struct window_surface *surface );
+W32KAPI BOOL window_surface_notify_painted( HWND hwnd, UINT msg );
 W32KAPI void window_surface_set_shape( struct window_surface *surface, HRGN shape_region );
 
 /* display manager interface, used to initialize display device registry data */

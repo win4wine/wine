@@ -2986,6 +2986,12 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
 
     if (ret)
     {
+        /* win4wine: a window shown, maximized or restored; before its region
+         * is set, which sends the whole new surface, still white */
+        if (win4wine_external_shell() && !is_child && new_surface && new_surface != &dummy_surface && !is_layered &&
+            ((swp_flags & SWP_SHOWWINDOW) ||
+             ((swp_flags & SWP_STATECHANGED) && old_surface && old_surface != new_surface)))
+            hold_window_surface( new_surface, hwnd );
         if (surface_clip || !win4wine_external_shell() || has_other_process_child( surface_win ))
             update_surface_region( surface_win );
         if (((swp_flags & SWP_AGG_NOPOSCHANGE) != SWP_AGG_NOPOSCHANGE) ||
@@ -3038,9 +3044,6 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
             new_surface != &dummy_surface && !is_layered && (swp_flags & SWP_SHOWWINDOW) &&
             !get_class_long_ptr( hwnd, GCLP_HBRBACKGROUND, FALSE ))
             copy_screen_to_new_surface( hwnd, &new_rects->window );
-        if (win4wine_external_shell() && !is_child && new_surface &&
-            new_surface != &dummy_surface && !is_layered && (swp_flags & SWP_SHOWWINDOW))
-            hold_window_surface( new_surface, hwnd );
         if (old_surface)
         {
             if (valid_rects)
@@ -5033,7 +5036,7 @@ BOOL set_window_pos( WINDOWPOS *winpos, int parent_x, int parent_y )
     struct window_surface *surface;
     struct window_rects old_rects, new_rects;
     UINT orig_flags, context;
-    BOOL ret = FALSE;
+    BOOL ret = FALSE, hold;
 
     orig_flags = winpos->flags;
 
@@ -5159,7 +5162,13 @@ BOOL set_window_pos( WINDOWPOS *winpos, int parent_x, int parent_y )
         winpos->y  = new_rects.window.top;
         winpos->cx = new_rects.window.right - new_rects.window.left;
         winpos->cy = new_rects.window.bottom - new_rects.window.top;
+        /* win4wine: a maximized or restored window shows once its children have
+         * their new places, not after each step */
+        hold = win4wine_external_shell() && (winpos->flags & SWP_STATECHANGED) &&
+               !(get_window_long( winpos->hwnd, GWL_STYLE ) & (WS_CHILD | WS_MINIMIZE));
+        if (hold) hold_window_frame( winpos->hwnd, TRUE );
         send_message( winpos->hwnd, WM_WINDOWPOSCHANGED, 0, (LPARAM)winpos );
+        if (hold) hold_window_frame( winpos->hwnd, FALSE );
     }
 
     if ((winpos->flags & (SWP_NOSIZE|SWP_NOMOVE|SWP_FRAMECHANGED)) != (SWP_NOSIZE|SWP_NOMOVE))

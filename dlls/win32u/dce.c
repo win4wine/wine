@@ -84,11 +84,14 @@ static BOOL get_update_flags( HWND hwnd, HWND *child, UINT *flags );
  * until the window and its children have painted, for at most HOLD_MS. */
 #define HELD_SURFACES 8
 #define HOLD_MS 300
+#define HOLD_POSTED_MS 100
 static struct
 {
     struct window_surface *surface;  /* compared only, never used */
     HWND hwnd;
     DWORD until;
+    UINT msg;     /* the driver waits for the paint, with this message */
+    BOOL posted;  /* that message is on its way */
 } held_surfaces[HELD_SURFACES];
 static pthread_mutex_t held_surfaces_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -670,21 +673,66 @@ void hold_window_surface( struct window_surface *surface, HWND hwnd )
 {
     DWORD now = NtGetTickCount();
     unsigned int i, slot = HELD_SURFACES;
+    HWND lost = 0;
+    UINT msg = 0;
 
     pthread_mutex_lock( &held_surfaces_lock );
     for (i = 0; i < HELD_SURFACES; i++)
     {
-        if (held_surfaces[i].surface == surface) { slot = i; break; }
+        if (held_surfaces[i].surface && held_surfaces[i].hwnd == hwnd) { slot = i; break; }
         if (slot == HELD_SURFACES && (!held_surfaces[i].surface || (int)(now - held_surfaces[i].until) >= 0))
             slot = i;
     }
     if (slot < HELD_SURFACES)
     {
+        /* the same window keeps its message, for the end of the new hold */
+        if (!held_surfaces[slot].surface) held_surfaces[slot].msg = 0;
+        else if (held_surfaces[slot].hwnd != hwnd)
+        {
+            lost = held_surfaces[slot].hwnd;
+            msg = held_surfaces[slot].msg;
+            held_surfaces[slot].msg = 0;
+        }
         held_surfaces[slot].surface = surface;
         held_surfaces[slot].hwnd = hwnd;
+        held_surfaces[slot].posted = FALSE;
         held_surfaces[slot].until = now + HOLD_MS;
     }
     pthread_mutex_unlock( &held_surfaces_lock );
+    if (msg) NtUserPostMessage( lost, msg, 0, 0 );
+}
+
+/* Whether HWND or a window in it still has to paint. */
+static BOOL has_paint_pending( HWND hwnd )
+{
+    UINT flags = UPDATE_NONCLIENT | UPDATE_PAINT | UPDATE_ALLCHILDREN;
+    return get_update_flags( hwnd, NULL, &flags ) && (flags & (UPDATE_NONCLIENT | UPDATE_PAINT));
+}
+
+/*******************************************************************
+ *           window_surface_notify_painted
+ *
+ * win4wine: when the surface of HWND is held, post MSG to it once it has
+ * painted, and return TRUE. The surface stays held until the call with MSG 0,
+ * for at most HOLD_POSTED_MS. A window with nothing left to paint may still
+ * be drawing its last part; the next flush ends its hold.
+ */
+W32KAPI BOOL window_surface_notify_painted( HWND hwnd, UINT msg )
+{
+    DWORD now = NtGetTickCount();
+    unsigned int i;
+    BOOL ret = FALSE;
+
+    pthread_mutex_lock( &held_surfaces_lock );
+    for (i = 0; i < HELD_SURFACES && !ret; i++)
+    {
+        if (!held_surfaces[i].surface || held_surfaces[i].hwnd != hwnd) continue;
+        if ((int)(now - held_surfaces[i].until) >= 0) continue;
+        if (!(held_surfaces[i].msg = msg)) held_surfaces[i].surface = NULL;
+        ret = TRUE;
+    }
+    pthread_mutex_unlock( &held_surfaces_lock );
+    return ret;
 }
 
 /* win4wine: surfaces whose window frame is being painted, in two passes (the
@@ -779,26 +827,36 @@ static BOOL surface_held( struct window_surface *surface )
     DWORD now = NtGetTickCount();
     unsigned int i;
     HWND hwnd = 0;
-    UINT flags;
+    UINT msg = 0;
+    BOOL expired = FALSE, posted = FALSE;
 
     pthread_mutex_lock( &held_surfaces_lock );
     for (i = 0; i < HELD_SURFACES; i++)
     {
         if (held_surfaces[i].surface != surface) continue;
-        if ((int)(now - held_surfaces[i].until) < 0) hwnd = held_surfaces[i].hwnd;
-        else held_surfaces[i].surface = NULL;
+        expired = (int)(now - held_surfaces[i].until) >= 0;
+        hwnd = held_surfaces[i].hwnd;
+        posted = held_surfaces[i].posted;
         break;
     }
     pthread_mutex_unlock( &held_surfaces_lock );
     if (!hwnd) return FALSE;
-
-    flags = UPDATE_NONCLIENT | UPDATE_PAINT | UPDATE_ALLCHILDREN;
-    if (get_update_flags( hwnd, NULL, &flags ) && (flags & (UPDATE_NONCLIENT | UPDATE_PAINT))) return TRUE;
+    if (!expired && (posted || has_paint_pending( hwnd ))) return TRUE;
 
     pthread_mutex_lock( &held_surfaces_lock );
-    if (i < HELD_SURFACES && held_surfaces[i].surface == surface) held_surfaces[i].surface = NULL;
+    if (held_surfaces[i].surface == surface)
+    {
+        if ((msg = held_surfaces[i].msg))
+        {
+            /* the driver gives the window its new place first */
+            held_surfaces[i].msg = 0;
+            held_surfaces[i].posted = TRUE;
+            held_surfaces[i].until = now + HOLD_POSTED_MS;
+        }
+        else held_surfaces[i].surface = NULL;
+    }
     pthread_mutex_unlock( &held_surfaces_lock );
-    return FALSE;
+    return msg && NtUserPostMessage( hwnd, msg, 0, 0 );
 }
 
 void window_surface_flush( struct window_surface *surface )

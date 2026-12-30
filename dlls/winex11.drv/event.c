@@ -1202,6 +1202,11 @@ static void handle_net_wm_state_notify( HWND hwnd, XPropertyEvent *event )
 
     if (!(data = get_win_data( hwnd ))) return;
     if (event->state == PropertyNewValue) value = get_window_net_wm_state( event->display, event->window );
+    if (hold_net_wm_state_notify( data, event->serial, value ))
+    {
+        release_win_data( data );
+        return;
+    }
     window_net_wm_state_notify( data, event->serial, value );
     release_win_data( data );
 
