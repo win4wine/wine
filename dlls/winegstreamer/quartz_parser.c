@@ -2530,6 +2530,16 @@ static BOOL avi_splitter_filter_init_gst(struct parser *filter)
     return TRUE;
 }
 
+/* A codec that Wine has no media type for is decoded by GStreamer. Renderers
+ * may not take the decoder's own YUV format (the VMR has no I420), so that such
+ * a stream is offered in the other formats too, as decodebin_parser does.
+ * A stream that is uncompressed in the file has only its own format. */
+static BOOL avi_splitter_stream_is_decoded_yuv(struct parser_source *pin, const struct wg_format *format)
+{
+    return format->major_type == WG_MAJOR_TYPE_VIDEO && !wg_video_format_is_rgb(format->u.video.format)
+            && wg_parser_stream_is_decoded(pin->wg_stream);
+}
+
 static HRESULT avi_splitter_source_query_accept(struct parser_source *pin, const AM_MEDIA_TYPE *mt)
 {
     struct wg_format format;
@@ -2556,6 +2566,9 @@ static HRESULT avi_splitter_source_query_accept(struct parser_source *pin, const
         FreeMediaType(&pad_mt);
     }
 
+    if (hr == S_FALSE && avi_splitter_stream_is_decoded_yuv(pin, &format))
+        hr = amt_to_wg_format(mt, &format) && format.major_type == WG_MAJOR_TYPE_VIDEO ? S_OK : S_FALSE;
+
     return hr;
 }
 
@@ -2564,10 +2577,13 @@ static HRESULT avi_splitter_source_get_media_type(struct parser_source *pin,
 {
     struct wg_format format;
 
+    wg_parser_stream_get_current_format(pin->wg_stream, &format);
+    if (avi_splitter_stream_is_decoded_yuv(pin, &format))
+        return decodebin_parser_source_get_media_type(pin, index, mt);
+
     if (index > 1)
         return VFW_S_NO_MORE_ITEMS;
 
-    wg_parser_stream_get_current_format(pin->wg_stream, &format);
     if (format.major_type == WG_MAJOR_TYPE_VIDEO
         && format.u.video.format == WG_VIDEO_FORMAT_BGRx)
     {

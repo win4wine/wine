@@ -110,6 +110,7 @@ struct wg_parser_stream
     GstCaps *codec_caps;
     GstCaps *current_caps;
     GstCaps *desired_caps;
+    bool decoded;
 
     pthread_cond_t event_cond, event_empty_cond;
     GstBuffer *buffer;
@@ -250,6 +251,7 @@ static NTSTATUS wg_parser_stream_get_codec_format(void *args)
         wg_format_from_caps(params->format, stream->current_caps);
     else
         memset(params->format, 0, sizeof(*params->format));
+    params->decoded = stream->decoded;
 
     return S_OK;
 }
@@ -1069,6 +1071,27 @@ static bool stream_decodebin_create(struct wg_parser_stream *stream)
     return true;
 }
 
+/* Whether decodebin's pad belongs to a decoder. For a stream that the file has
+ * uncompressed it is the pad of a queue or of the demuxer. */
+static bool pad_is_from_decoder(GstPad *pad)
+{
+    GstElementFactory *factory;
+    GstElement *element;
+    GstPad *target;
+    bool ret = false;
+
+    if (!GST_IS_GHOST_PAD(pad) || !(target = gst_ghost_pad_get_target(GST_GHOST_PAD(pad))))
+        return false;
+    if ((element = gst_pad_get_parent_element(target)))
+    {
+        if ((factory = gst_element_get_factory(element)))
+            ret = gst_element_factory_list_is_type(factory, GST_ELEMENT_FACTORY_TYPE_DECODER);
+        gst_object_unref(element);
+    }
+    gst_object_unref(target);
+    return ret;
+}
+
 static void pad_added_cb(GstElement *element, GstPad *pad, gpointer user)
 {
     struct wg_parser_stream *stream;
@@ -1082,6 +1105,7 @@ static void pad_added_cb(GstElement *element, GstPad *pad, gpointer user)
     if (!(stream = create_stream(parser)))
         return;
     stream->codec_caps = gst_pad_query_caps(pad, NULL);
+    stream->decoded = pad_is_from_decoder(pad);
 
     /* For compressed stream, create an extra decodebin to decode it. */
     if (!parser->output_compressed && caps_is_compressed(stream->codec_caps))
@@ -2072,14 +2096,17 @@ static NTSTATUS wow64_wg_parser_stream_get_codec_format(void *args)
     {
         wg_parser_stream_t stream;
         PTR32 format;
+        UINT32 decoded;
     } *params32 = args;
     struct wg_parser_stream_get_codec_format_params params =
     {
         .stream = params32->stream,
         .format = ULongToPtr(params32->format),
     };
+    NTSTATUS status = wg_parser_stream_get_codec_format(&params);
 
-    return wg_parser_stream_get_codec_format(&params);
+    params32->decoded = params.decoded;
+    return status;
 }
 
 static NTSTATUS wow64_wg_parser_stream_enable(void *args)

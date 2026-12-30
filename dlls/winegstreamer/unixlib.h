@@ -277,6 +277,7 @@ struct wg_parser_stream_get_codec_format_params
 {
     wg_parser_stream_t stream;
     struct wg_format *format;
+    UINT32 decoded; /* out: the file has the stream in another format, which GStreamer decodes */
 };
 
 struct wg_parser_stream_enable_params

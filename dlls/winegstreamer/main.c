@@ -292,6 +292,22 @@ void wg_parser_stream_get_codec_format(wg_parser_stream_t stream, struct wg_form
     WINE_UNIX_CALL(unix_wg_parser_stream_get_codec_format, &params);
 }
 
+bool wg_parser_stream_is_decoded(wg_parser_stream_t stream)
+{
+    struct wg_format format;
+    struct wg_parser_stream_get_codec_format_params params =
+    {
+        .stream = stream,
+        .format = &format,
+    };
+
+    if (WINE_UNIX_CALL(unix_wg_parser_stream_get_codec_format, &params))
+        return false;
+
+    TRACE("stream %#I64x, decoded %u.\n", stream, params.decoded);
+    return !!params.decoded;
+}
+
 void wg_parser_stream_enable(wg_parser_stream_t stream, const struct wg_format *format)
 {
     struct wg_parser_stream_enable_params params =
