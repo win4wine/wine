@@ -1176,6 +1176,13 @@ static void handle_wm_state_notify( HWND hwnd, XPropertyEvent *event )
 
     if (!(data = get_win_data( hwnd ))) return;
     if (event->state == PropertyNewValue) value = get_window_wm_state( event->display, event->window );
+    if (value == ~0u)
+    {
+        /* Deleted since: the event for that follows. Taken for a state of its own, it was not the
+         * WithdrawnState that a window waits for before it is mapped again, and it stayed unmapped. */
+        release_win_data( data );
+        return;
+    }
     window_wm_state_notify( data, event->serial, value, event->time );
     activate = value == NormalState && !data->wm_state_serial && data->current_state.activate;
     release_win_data( data );
