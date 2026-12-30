@@ -216,6 +216,31 @@ LRESULT WINAPI DesktopWndProcW( HWND hwnd, UINT message, WPARAM wParam, LPARAM l
     }
 }
 
+/* The XP shell paints its desktop in its own process, where the desktop
+ * thread's wallpaper bitmap is not loaded. */
+static void load_shell_wallpaper(void)
+{
+    WCHAR wallpaper[MAX_PATH], pattern[256];
+    LONG serial;
+
+    if (!win4wine_external_shell()) return;
+    /* A new WallpaperStyle comes with the same picture: win32u's serial
+     * says that the wallpaper was set again. */
+    serial = NtUserCallNoParam( NtUserCallNoParam_GetDeskWallpaperSerial );
+    if (SystemParametersInfoW( SPI_GETDESKWALLPAPER, MAX_PATH, wallpaper, 0 ) &&
+        (wcscmp( wallpaper, loaded_wallpaper ) || serial != loaded_wallpaper_serial))
+    {
+        init_wallpaper( wallpaper );
+        loaded_wallpaper_serial = serial;
+    }
+    /* The pattern too, which Windows 2000's Display Properties sets */
+    if (serial != loaded_pattern_serial)
+    {
+        set_pattern( NtUserCallOneParam( (ULONG_PTR)pattern, NtUserGetDeskPattern ) ? pattern : NULL );
+        loaded_pattern_serial = serial;
+    }
+}
+
 /***********************************************************************
  *           paint_desktop_area
  *
@@ -232,28 +257,7 @@ BOOL paint_desktop_area( HDC hdc, const RECT *area )
         RECT rect = *area;
         int width = rect.right - rect.left, height = rect.bottom - rect.top;
 
-        /* The XP shell paints its desktop in its own process, where the
-         * desktop thread's wallpaper bitmap is not loaded. */
-        if (win4wine_external_shell())
-        {
-            WCHAR wallpaper[MAX_PATH];
-            /* A new WallpaperStyle comes with the same picture: win32u's serial
-             * says that the wallpaper was set again. */
-            LONG serial = NtUserCallNoParam( NtUserCallNoParam_GetDeskWallpaperSerial );
-            WCHAR pattern[256];
-            if (SystemParametersInfoW( SPI_GETDESKWALLPAPER, MAX_PATH, wallpaper, 0 ) &&
-                (wcscmp( wallpaper, loaded_wallpaper ) || serial != loaded_wallpaper_serial))
-            {
-                init_wallpaper( wallpaper );
-                loaded_wallpaper_serial = serial;
-            }
-            /* The pattern too, which Windows 2000's Display Properties sets */
-            if (serial != loaded_pattern_serial)
-            {
-                set_pattern( NtUserCallOneParam( (ULONG_PTR)pattern, NtUserGetDeskPattern ) ? pattern : NULL );
-                loaded_pattern_serial = serial;
-            }
-        }
+        load_shell_wallpaper();
 
         /* Paint desktop pattern (only if wall paper does not cover everything) */
 
@@ -336,6 +340,19 @@ BOOL paint_desktop_area( HDC hdc, const RECT *area )
     return TRUE;
 }
 
+static BOOL CALLBACK paint_monitor_proc( HMONITOR monitor, HDC unused, RECT *rect, LPARAM hdc )
+{
+    RECT area = *rect;
+    int saved = SaveDC( (HDC)hdc );
+
+    /* the desktop's coordinates start at the virtual screen's corner */
+    OffsetRect( &area, -GetSystemMetrics( SM_XVIRTUALSCREEN ), -GetSystemMetrics( SM_YVIRTUALSCREEN ) );
+    IntersectClipRect( (HDC)hdc, area.left, area.top, area.right, area.bottom );
+    paint_desktop_area( (HDC)hdc, &area );
+    RestoreDC( (HDC)hdc, saved );
+    return TRUE;
+}
+
 /***********************************************************************
  *           PaintDesktop   (USER32.@)
  *
@@ -345,6 +362,13 @@ BOOL WINAPI PaintDesktop(HDC hdc)
     RECT rect;
 
     GetClientRect( GetDesktopWindow(), &rect );
+    /* win4wine: as Windows does with more than one monitor, the shell's
+     * desktop has a centered, stretched or fitted wallpaper on each
+     * monitor; a tiled one goes on across them. */
+    load_shell_wallpaper();
+    if (win4wine_external_shell() && !(hbitmapWallPaper && fTileWallPaper && !scaled_wallpaper) &&
+        GetSystemMetrics( SM_CMONITORS ) > 1)
+        return NtUserEnumDisplayMonitors( NULL, NULL, paint_monitor_proc, (LPARAM)hdc );
     return paint_desktop_area( hdc, &rect );
 }
 

@@ -761,7 +761,7 @@ BOOL WINAPI CalculatePopupWindowPosition( const POINT *anchor, const SIZE *size,
  *
  * Windows 7's desktop calls it for each monitor when it has a wallpaper.
  * There is no public description; traces show a monitor, a memory DC and a
- * rectangle in the desktop's coordinates, such as (0,0)-(1024,728) on a
+ * rectangle in screen coordinates, such as (0,0)-(1024,728) on a
  * 1024x768 monitor and (1280,0)-(2560,800) on a second monitor right of a
  * 1280x800 one, so the monitor's own wallpaper (fitted to that monitor, as
  * Windows does on each) is drawn there, within the rectangle. Exported on
@@ -778,9 +778,10 @@ BOOL WINAPI PaintMonitor( HMONITOR monitor, HDC hdc, const RECT *rect )
 
     if (!GetMonitorInfoW( monitor, &info ) || !(saved = SaveDC( hdc ))) return FALSE;
     if (rect) IntersectClipRect( hdc, rect->left, rect->top, rect->right, rect->bottom );
-    /* the desktop's coordinates start at the virtual screen's corner */
+    /* in screen coordinates: with a monitor left of or above the primary
+     * one, Windows 7's desktop draws the left part of the primary monitor's
+     * wallpaper where the virtual screen's corner was taken off */
     area = info.rcMonitor;
-    OffsetRect( &area, -GetSystemMetrics( SM_XVIRTUALSCREEN ), -GetSystemMetrics( SM_YVIRTUALSCREEN ) );
     ret = paint_desktop_area( hdc, &area );
     RestoreDC( hdc, saved );
     return ret;

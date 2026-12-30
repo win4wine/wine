@@ -2694,6 +2694,34 @@ static BOOL update_display_cache_from_registry( UINT64 serial )
         NtClose( hkey );
     }
 
+    /* win4wine: as on Windows, a display change brings new monitor handles.
+     * Windows 7's desktop keeps the wallpaper it drew for each monitor while
+     * the handles stay the same, and showed the old arrangement when the
+     * monitors were arranged again. The handles come from the arrangement,
+     * the same in every process and for as long as it lasts. */
+    if (win4wine_external_shell() && monitor_count < 0x20)
+    {
+        UINT hash = 2166136261u;
+
+        LIST_FOR_EACH_ENTRY( monitor, &monitors, struct monitor, entry )
+        {
+            DEVMODEW mode = {.dmSize = sizeof(mode)};
+            INT values[4] = {0};
+
+            if (monitor->source && source_get_current_settings( monitor->source, &mode ))
+            {
+                values[0] = mode.dmPosition.x;
+                values[1] = mode.dmPosition.y;
+                values[2] = mode.dmPelsWidth;
+                values[3] = mode.dmPelsHeight;
+            }
+            for (UINT i = 0; i < sizeof(values); i++) hash = (hash ^ ((BYTE *)values)[i]) * 16777619u;
+        }
+        LIST_FOR_EACH_ENTRY( monitor, &monitors, struct monitor, entry )
+            if (monitor->handle)
+                monitor->handle = UlongToHandle( ((hash % 0x7ff) + 1) << 5 | HandleToUlong( monitor->handle ) );
+    }
+
     if ((ret = !list_empty( &sources ) && !list_empty( &monitors )))
         last_query_display_time = key.LastWriteTime.QuadPart;
 
