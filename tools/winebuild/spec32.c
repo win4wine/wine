@@ -1530,9 +1530,15 @@ void make_builtin_files( struct strarray files )
 
     if (strip_command.count)  /* strip the files first */
     {
-        struct strarray args = strip_command;
-        strarray_addall( &args, files );
-        spawn( args );
+        /* one at a time: binutils 2.44 keeps the file alignment of the first file
+         * only, and sections off page boundaries cannot be mapped */
+        STRARRAY_FOR_EACH( file, &files )
+        {
+            struct strarray args = { 0 };
+            strarray_addall( &args, strip_command );
+            strarray_add( &args, file );
+            spawn( args );
+        }
     }
 
     STRARRAY_FOR_EACH( file, &files )
