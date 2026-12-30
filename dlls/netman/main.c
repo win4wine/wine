@@ -304,6 +304,44 @@ static HRESULT WINAPI security_CopyProxy( IClientSecurity *iface, IUnknown *prox
     return IUnknown_QueryInterface( proxy, &IID_IUnknown, (void **)copy );
 }
 
+/* One object's security for the static objects and the enumerators, whose
+ * blanket the media manager of the network flyout sets too (RasMM.dll). */
+static HRESULT WINAPI static_security_QueryInterface( IClientSecurity *iface, REFIID riid, void **ppv )
+{
+    if (IsEqualIID( riid, &IID_IUnknown ) || IsEqualIID( riid, &IID_IClientSecurity ))
+    {
+        *ppv = iface;
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI static_security_AddRef( IClientSecurity *iface )
+{
+    return 2;
+}
+
+static ULONG WINAPI static_security_Release( IClientSecurity *iface )
+{
+    return 1;
+}
+
+static const IClientSecurityVtbl static_security_vtbl =
+{
+    static_security_QueryInterface, static_security_AddRef, static_security_Release,
+    security_QueryBlanket, security_SetBlanket, security_CopyProxy,
+};
+
+static IClientSecurity static_security = { &static_security_vtbl };
+
+static BOOL query_static_security( REFIID riid, void **ppv )
+{
+    if (!IsEqualIID( riid, &IID_IClientSecurity )) return FALSE;
+    *ppv = &static_security;
+    return TRUE;
+}
+
 /* ---- a LAN connection: INetConnection ----------------------------------- */
 
 struct lan_connection
@@ -1214,6 +1252,7 @@ static HRESULT WINAPI enum_QueryInterface( IEnumNetConnection *iface, REFIID rii
         IEnumNetConnection_AddRef( iface );
         return S_OK;
     }
+    if (query_static_security( riid, ppv )) return S_OK;
     FIXME( "interface %s\n", debugstr_guid(riid) );
     *ppv = NULL;
     return E_NOINTERFACE;
@@ -1357,6 +1396,7 @@ static HRESULT WINAPI container_QueryInterface( IConnectionPointContainer *iface
         *ppv = iface;
         return S_OK;
     }
+    if (query_static_security( riid, ppv )) return S_OK;
     *ppv = NULL;
     return E_NOINTERFACE;
 }
@@ -1402,6 +1442,7 @@ static HRESULT WINAPI point_QueryInterface( IConnectionPoint *iface, REFIID riid
         *ppv = iface;
         return S_OK;
     }
+    if (query_static_security( riid, ppv )) return S_OK;
     *ppv = NULL;
     return E_NOINTERFACE;
 }
