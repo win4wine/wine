@@ -364,6 +364,11 @@ static HRESULT query_typelib_path( REFGUID guid, WORD wMaj, WORD wMin,
         }
         else
         {
+            /* win4wine: a REG_EXPAND_SZ path, as Windows' own registrations have
+             * ("%SystemRoot%\system32\shgina.dll"), is expanded as on Windows. */
+            WCHAR expanded[MAX_PATH];
+            if (wcschr( Path, '%' ) && ExpandEnvironmentStringsW( Path, expanded, ARRAY_SIZE(expanded) ) - 1 < ARRAY_SIZE(expanded))
+                lstrcpyW( Path, expanded );
             *path = SysAllocString( Path );
             hr = S_OK;
         }

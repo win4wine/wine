@@ -888,6 +888,13 @@ static HRESULT reg_get_typelib_module(REFIID iid, WCHAR *module, DWORD len)
 #endif
     }
     MultiByteToWideChar(CP_ACP, 0, tlfn, -1, module, len);
+    /* win4wine: a REG_EXPAND_SZ path ("%SystemRoot%\system32\shgina.dll"), expanded as on Windows */
+    if (wcschr(module, '%'))
+    {
+        WCHAR expanded[MAX_PATH];
+        DWORD size = ExpandEnvironmentStringsW(module, expanded, ARRAY_SIZE(expanded));
+        if (size && size <= len && size <= ARRAY_SIZE(expanded)) lstrcpyW(module, expanded);
+    }
     return S_OK;
 }
 
