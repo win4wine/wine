@@ -8774,6 +8774,363 @@ static void test_EnumDateFormatsExEx(void)
        "EnumDateFormatsExEx failed, error %#lx.\n", error);
 }
 
+static void test_calendar_functions(void)
+{
+    DWORD (WINAPI *pConvertNLSDayOfWeekToWin32DayOfWeek)(DWORD);
+    int (WINAPI *pGetCalendarDaysInMonth)(CALID, UINT, UINT, UINT);
+    int (WINAPI *pGetCalendarMonthsInYear)(CALID, UINT, UINT);
+    BOOL (WINAPI *pIsCalendarLeapYear)(CALID, UINT, UINT);
+    BOOL (WINAPI *pIsValidCalDateTime)(const CALDATETIME *, DWORD);
+    BOOL (WINAPI *pGetCalendarDifferenceInDays)(const CALDATETIME *, const CALDATETIME *, int *);
+    BOOL (WINAPI *pGetCalendarWeekNumber)(const CALDATETIME *, int, int, int *);
+    BOOL (WINAPI *pAdjustCalendarDate)(CALDATETIME *, int, int);
+    HMODULE mod = GetModuleHandleA( "kernel32" );
+    CALDATETIME a = { CAL_GREGORIAN, 1, 2026, 12, 7, 1 }, b = { CAL_GREGORIAN, 1, 2026, 12, 25, 5 }, c;
+    CALDATETIME showa = { CAL_JAPAN, 3, 64, 1, 7, 6 };
+    int n;
+    BOOL ret;
+
+    pConvertNLSDayOfWeekToWin32DayOfWeek = (void *)GetProcAddress( mod, "ConvertNLSDayOfWeekToWin32DayOfWeek" );
+    pGetCalendarDaysInMonth = (void *)GetProcAddress( mod, "GetCalendarDaysInMonth" );
+    pGetCalendarMonthsInYear = (void *)GetProcAddress( mod, "GetCalendarMonthsInYear" );
+    pIsCalendarLeapYear = (void *)GetProcAddress( mod, "IsCalendarLeapYear" );
+    pIsValidCalDateTime = (void *)GetProcAddress( mod, "IsValidCalDateTime" );
+    pGetCalendarDifferenceInDays = (void *)GetProcAddress( mod, "GetCalendarDifferenceInDays" );
+    pGetCalendarWeekNumber = (void *)GetProcAddress( mod, "GetCalendarWeekNumber" );
+    pAdjustCalendarDate = (void *)GetProcAddress( mod, "AdjustCalendarDate" );
+    if (!pConvertNLSDayOfWeekToWin32DayOfWeek || !pAdjustCalendarDate)
+    {
+        win_skip( "calendar functions not available\n" );
+        return;
+    }
+
+    ok( pConvertNLSDayOfWeekToWin32DayOfWeek( 0 ) == 1, "got %lu\n", pConvertNLSDayOfWeekToWin32DayOfWeek( 0 ) );
+    ok( pConvertNLSDayOfWeekToWin32DayOfWeek( 6 ) == 0, "got %lu\n", pConvertNLSDayOfWeekToWin32DayOfWeek( 6 ) );
+    SetLastError( 0xdeadbeef );
+    ok( pConvertNLSDayOfWeekToWin32DayOfWeek( 7 ) == ~0u && GetLastError() == ERROR_INVALID_PARAMETER, "got %lu\n", GetLastError() );
+
+    /* the month before the year */
+    ok( pGetCalendarDaysInMonth( CAL_GREGORIAN, 2, 2024, 1 ) == 29, "wrong days\n" );
+    ok( pGetCalendarDaysInMonth( CAL_GREGORIAN, 2, 2023, 1 ) == 28, "wrong days\n" );
+    ok( pGetCalendarDaysInMonth( CAL_JAPAN, 2, 12, 4 ) == 29, "wrong days\n" );
+    ok( pGetCalendarDaysInMonth( CAL_JAPAN, 9, 1, 1 ) == 30, "wrong days\n" );
+    SetLastError( 0xdeadbeef );
+    ok( !pGetCalendarDaysInMonth( CAL_GREGORIAN, 13, 2026, 1 ) && GetLastError() == ERROR_INVALID_PARAMETER, "got %lu\n", GetLastError() );
+    SetLastError( 0xdeadbeef );
+    ok( !pGetCalendarDaysInMonth( CAL_GREGORIAN, 1, 10000, 1 ) && GetLastError() == ERROR_NOT_OWNER, "got %lu\n", GetLastError() );
+    SetLastError( 0xdeadbeef );
+    ok( !pGetCalendarDaysInMonth( CAL_JAPAN, 8, 1, 1 ) && GetLastError() == ERROR_NOT_OWNER, "got %lu\n", GetLastError() );
+    SetLastError( 0xdeadbeef );
+    ok( !pGetCalendarDaysInMonth( CAL_GREGORIAN, 2, 2024, 0 ) && GetLastError() == ERROR_INVALID_PARAMETER, "got %lu\n", GetLastError() );
+
+    ok( pGetCalendarMonthsInYear( CAL_GREGORIAN, 2026, 1 ) == 12, "wrong months\n" );
+    SetLastError( 0xdeadbeef );
+    ok( !pGetCalendarMonthsInYear( CAL_GREGORIAN, 0, 1 ) && GetLastError() == ERROR_NOT_OWNER, "got %lu\n", GetLastError() );
+    ok( pIsCalendarLeapYear( CAL_GREGORIAN, 2000, 1 ) && !pIsCalendarLeapYear( CAL_GREGORIAN, 1900, 1 ), "wrong leap years\n" );
+    ok( pIsCalendarLeapYear( CAL_JAPAN, 12, 4 ), "Heisei 12 is a leap year\n" );
+
+    SetLastError( 0xdeadbeef );
+    ok( !pIsValidCalDateTime( &a, 0 ) && GetLastError() == ERROR_INVALID_PARAMETER, "got %lu\n", GetLastError() );
+    ok( pIsValidCalDateTime( &a, 1 ), "not valid %lu\n", GetLastError() );
+    c = a; c.DayOfWeek = 3;
+    SetLastError( 0xdeadbeef );
+    ok( !pIsValidCalDateTime( &c, 1 ) && GetLastError() == ERROR_INVALID_PARAMETER, "got %lu\n", GetLastError() );
+    c = a; c.Year = 0;
+    SetLastError( 0xdeadbeef );
+    ok( !pIsValidCalDateTime( &c, 1 ) && GetLastError() == ERROR_NOT_OWNER, "got %lu\n", GetLastError() );
+    ok( pIsValidCalDateTime( &showa, 1 ), "not valid %lu\n", GetLastError() );
+
+    n = 0;
+    ret = pGetCalendarDifferenceInDays( &a, &b, &n );
+    ok( ret && n == 18, "got %d %d\n", ret, n );
+    ret = pGetCalendarDifferenceInDays( &b, &a, &n );
+    ok( ret && n == -18, "got %d %d\n", ret, n );
+
+    /* Windows' first day of the week (Sunday 0), then the first week's rule */
+    ret = pGetCalendarWeekNumber( &a, 0, 0, &n );
+    ok( ret && n == 50, "got %d %d\n", ret, n );
+    ret = pGetCalendarWeekNumber( &a, 0, 2, &n );
+    ok( ret && n == 49, "got %d %d\n", ret, n );
+    ret = pGetCalendarWeekNumber( &a, 1, 2, &n );
+    ok( ret && n == 50, "got %d %d\n", ret, n );
+    c = a; c.Month = 1; c.Day = 1; c.DayOfWeek = 4;
+    ret = pGetCalendarWeekNumber( &c, 0, 2, &n );
+    ok( ret && n == 53, "got %d %d\n", ret, n );
+    SetLastError( 0xdeadbeef );
+    ret = pGetCalendarWeekNumber( &a, 7, 0, &n );
+    ok( !ret && GetLastError() == ERROR_INVALID_PARAMETER, "got %d %lu\n", ret, GetLastError() );
+
+    c = a; c.Month = 1; c.Day = 31; c.DayOfWeek = 6;
+    ret = pAdjustCalendarDate( &c, 2, 1 );
+    ok( ret && c.Month == 2 && c.Day == 28 && c.DayOfWeek == 6, "got %d %lu-%lu w%lu\n", ret, c.Month, c.Day, c.DayOfWeek );
+    c = showa;
+    ret = pAdjustCalendarDate( &c, 4, 1 );
+    ok( ret && c.Era == 4 && c.Year == 1 && c.Month == 1 && c.Day == 8, "got %d %lu %lu-%lu-%lu\n", ret, c.Era, c.Year, c.Month, c.Day );
+    c = a; c.Year = 9999; c.Month = 12; c.Day = 31; c.DayOfWeek = 5;
+    SetLastError( 0xdeadbeef );
+    ret = pAdjustCalendarDate( &c, 4, 1 );
+    ok( !ret && GetLastError() == ERROR_NOT_OWNER && c.Day == 31, "got %d %lu\n", ret, GetLastError() );
+    c = a;
+    SetLastError( 0xdeadbeef );
+    ret = pAdjustCalendarDate( &c, 5, 1 );
+    ok( !ret && !GetLastError() && c.Hour == 0, "got %d %lu\n", ret, GetLastError() );
+}
+
+static BOOL CALLBACK count_calendar_info( WCHAR *str, CALID id, WCHAR *reserved, LPARAM lparam )
+{
+    WCHAR *last = (WCHAR *)lparam;
+    lstrcpynW( last + 1, str, 63 );
+    last[0]++;
+    return TRUE;
+}
+
+/* Japanese's formats and eras, and the dates before 1601, as Windows 7 answers */
+static void test_japanese_calendar_formats(void)
+{
+    BOOL (WINAPI *pGetCalendarDateFormatEx)(const WCHAR *, DWORD, const CALDATETIME *, const WCHAR *, WCHAR *, int);
+    BOOL (WINAPI *pUpdateCalendarDayOfWeek)(CALDATETIME *);
+    HMODULE mod = GetModuleHandleA( "kernel32" );
+    CALDATETIME first = { CAL_GREGORIAN, 1, 1, 1, 1, 0 }, meiji = { CAL_JAPAN, 1, 1, 9, 8, 0 };
+    SYSTEMTIME st = { 2026, 12, 1, 7 };
+    WCHAR buf[64], last[64];
+    BOOL ret;
+
+    pGetCalendarDateFormatEx = (void *)GetProcAddress( mod, "GetCalendarDateFormatEx" );
+    pUpdateCalendarDayOfWeek = (void *)GetProcAddress( mod, "UpdateCalendarDayOfWeek" );
+    if (!pGetCalendarDateFormatEx || !pUpdateCalendarDayOfWeek || !IsValidLocaleName( L"ja-JP" ))
+    {
+        win_skip( "not available\n" );
+        return;
+    }
+
+    GetLocaleInfoEx( L"ja-JP", LOCALE_SLONGDATE | LOCALE_NOUSEROVERRIDE, buf, ARRAY_SIZE(buf) );
+    ok( !wcscmp( buf, L"yyyy'\x5e74'M'\x6708'd'\x65e5'" ), "got %s\n", debugstr_w(buf) );
+    GetLocaleInfoEx( L"ja-JP", LOCALE_SSHORTDATE | LOCALE_NOUSEROVERRIDE, buf, ARRAY_SIZE(buf) );
+    ok( !wcscmp( buf, L"yyyy/MM/dd" ), "got %s\n", debugstr_w(buf) );
+    GetLocaleInfoEx( L"ja-JP", LOCALE_SABBREVMONTHNAME12 | LOCALE_NOUSEROVERRIDE, buf, ARRAY_SIZE(buf) );
+    ok( !wcscmp( buf, L"12" ), "got %s\n", debugstr_w(buf) );
+    GetDateFormatEx( L"ja-JP", LOCALE_NOUSEROVERRIDE | DATE_LONGDATE, &st, NULL, buf, ARRAY_SIZE(buf), NULL );
+    ok( !wcscmp( buf, L"2026\x5e74" L"12\x6708" L"7\x65e5" ), "got %s\n", debugstr_w(buf) );
+    /* an era is one pattern */
+    GetDateFormatEx( L"ja-JP", 0, &st, L"gg yyyy", buf, ARRAY_SIZE(buf), NULL );
+    ok( !wcscmp( buf, L"\x897f\x66a6 2026" ), "got %s\n", debugstr_w(buf) );
+
+    /* years from 1, at least two digits; the marks before quoted text too */
+    ret = pUpdateCalendarDayOfWeek( &first );
+    ok( ret && first.DayOfWeek == 1, "got %d %lu\n", ret, first.DayOfWeek );
+    ret = pGetCalendarDateFormatEx( L"ja-JP", DATE_LTRREADING, &first, L"gg yyyy'\x5e74'", buf, ARRAY_SIZE(buf) );
+    ok( ret && !wcscmp( buf, L"\x200e\x897f\x66a6 \x200e" L"01\x200e\x5e74" ), "got %d %s\n", ret, debugstr_w(buf) );
+    /* Meiji starts on 1868-09-08 */
+    ret = pUpdateCalendarDayOfWeek( &meiji );
+    ok( ret && meiji.DayOfWeek == 2, "got %d %lu %lu\n", ret, meiji.DayOfWeek, GetLastError() );
+
+    /* the Gregorian calendar has no eras to enumerate; the Japanese one each, newest first */
+    memset( last, 0, sizeof(last) );
+    EnumCalendarInfoExEx( count_calendar_info, L"ja-JP", CAL_GREGORIAN, NULL, CAL_IYEAROFFSETRANGE, (LPARAM)last );
+    ok( !last[0], "got %u\n", last[0] );
+    memset( last, 0, sizeof(last) );
+    EnumCalendarInfoExEx( count_calendar_info, L"ja-JP", CAL_JAPAN, NULL, CAL_SERASTRING, (LPARAM)last );
+    ok( last[0] >= 4 && !wcscmp( last + 1, L"\x660e\x6cbb" ), "got %u %s\n", last[0], debugstr_w(last + 1) );
+    memset( last, 0, sizeof(last) );
+    EnumCalendarInfoExEx( count_calendar_info, L"ja-JP", CAL_JAPAN, NULL, CAL_IYEAROFFSETRANGE, (LPARAM)last );
+    ok( last[0] >= 4 && !wcscmp( last + 1, L"1868" ), "got %u %s\n", last[0], debugstr_w(last + 1) );
+    memset( last, 0, sizeof(last) );
+    EnumCalendarInfoExEx( count_calendar_info, L"ja-JP", CAL_JAPAN, NULL, CAL_SABBREVERASTRING, (LPARAM)last );
+    ok( last[0] >= 4 && !wcscmp( last + 1, L"\x660e" ), "got %u %s\n", last[0], debugstr_w(last + 1) );
+}
+
+static void test_calendar_range(void)
+{
+    BOOL (WINAPI *pGetCalendarSupportedDateRange)(CALID, CALDATETIME *, CALDATETIME *);
+    CALDATETIME min, max;
+    BOOL ret;
+
+    pGetCalendarSupportedDateRange = (void *)GetProcAddress( GetModuleHandleA( "kernel32" ),
+                                                             "GetCalendarSupportedDateRange" );
+    if (!pGetCalendarSupportedDateRange)
+    {
+        win_skip( "GetCalendarSupportedDateRange not available\n" );
+        return;
+    }
+    ret = pGetCalendarSupportedDateRange( CAL_GREGORIAN, &min, &max );
+    ok( ret, "failed %lu\n", GetLastError() );
+    ok( min.CalId == CAL_GREGORIAN && min.Era == 1 && min.Year == 1 && min.Month == 1 && min.Day == 1 &&
+        min.DayOfWeek == 1 && !min.Hour && !min.Minute && !min.Second && !min.Tick,
+        "min %lu %lu %lu-%lu-%lu %lu\n", min.CalId, min.Era, min.Year, min.Month, min.Day, min.DayOfWeek );
+    ok( max.Year == 9999 && max.Month == 12 && max.Day == 31 && max.DayOfWeek == 5 && max.Hour == 23 &&
+        max.Minute == 59 && max.Second == 59 && max.Tick == 9999999,
+        "max %lu-%lu-%lu %lu %lu:%lu:%lu %lu\n", max.Year, max.Month, max.Day, max.DayOfWeek, max.Hour,
+        max.Minute, max.Second, max.Tick );
+    ret = pGetCalendarSupportedDateRange( CAL_JAPAN, &min, &max );
+    ok( ret, "failed %lu\n", GetLastError() );
+    ok( min.Era == 1 && min.Year == 1 && min.Month == 9 && min.Day == 8 && min.DayOfWeek == 2,
+        "min %lu %lu-%lu-%lu %lu\n", min.Era, min.Year, min.Month, min.Day, min.DayOfWeek );
+    ok( max.Era >= 4 && max.Month == 12 && max.Day == 31, "max %lu %lu-%lu-%lu\n", max.Era, max.Year, max.Month, max.Day );
+    ret = pGetCalendarSupportedDateRange( CAL_HEBREW, &min, &max );
+    ok( ret, "failed %lu\n", GetLastError() );
+    ok( min.Year == 5343 && min.Month == 4 && min.Day == 7 && max.Year == 5999 && max.Month == 13 && max.Day == 29,
+        "%lu-%lu-%lu to %lu-%lu-%lu\n", min.Year, min.Month, min.Day, max.Year, max.Month, max.Day );
+    SetLastError( 0xdeadbeef );
+    ret = pGetCalendarSupportedDateRange( 13, &min, &max );
+    ok( !ret && GetLastError() == ERROR_INVALID_PARAMETER, "got %d %lu\n", ret, GetLastError() );
+    SetLastError( 0xdeadbeef );
+    ret = pGetCalendarSupportedDateRange( CAL_GREGORIAN, NULL, &max );
+    ok( !ret && GetLastError() == ERROR_INVALID_PARAMETER, "got %d %lu\n", ret, GetLastError() );
+}
+
+static void test_caldatetime(void)
+{
+    BOOL (WINAPI *pConvertSystemTimeToCalDateTime)(const SYSTEMTIME *, CALID, CALDATETIME *);
+    BOOL (WINAPI *pConvertCalDateTimeToSystemTime)(const CALDATETIME *, SYSTEMTIME *);
+    BOOL (WINAPI *pUpdateCalendarDayOfWeek)(CALDATETIME *);
+    BOOL (WINAPI *pGetCalendarDateFormat)(LCID, DWORD, const CALDATETIME *, const WCHAR *, WCHAR *, int);
+    BOOL (WINAPI *pGetCalendarDateFormatEx)(const WCHAR *, DWORD, const CALDATETIME *, const WCHAR *, WCHAR *, int);
+    HMODULE mod = GetModuleHandleA( "kernel32" );
+    SYSTEMTIME st = { 2026, 12, 1, 7, 10, 20, 30, 500 }, back;
+    CALDATETIME cdt;
+    WCHAR buf[64], small[4];
+    BOOL ret;
+
+    pConvertSystemTimeToCalDateTime = (void *)GetProcAddress( mod, "ConvertSystemTimeToCalDateTime" );
+    pConvertCalDateTimeToSystemTime = (void *)GetProcAddress( mod, "ConvertCalDateTimeToSystemTime" );
+    pUpdateCalendarDayOfWeek = (void *)GetProcAddress( mod, "UpdateCalendarDayOfWeek" );
+    pGetCalendarDateFormat = (void *)GetProcAddress( mod, "GetCalendarDateFormat" );
+    pGetCalendarDateFormatEx = (void *)GetProcAddress( mod, "GetCalendarDateFormatEx" );
+    if (!pConvertSystemTimeToCalDateTime || !pGetCalendarDateFormatEx)
+    {
+        win_skip( "CALDATETIME functions not available\n" );
+        return;
+    }
+
+    SetLastError( 0xdeadbeef );
+    ret = pConvertSystemTimeToCalDateTime( &st, CAL_GREGORIAN, &cdt );
+    ok( ret, "failed\n" );
+    ok( GetLastError() == ERROR_SUCCESS, "got error %lu\n", GetLastError() );
+    ok( cdt.CalId == CAL_GREGORIAN && cdt.Era == 1 && cdt.Year == 2026 && cdt.Month == 12 && cdt.Day == 7 &&
+        cdt.DayOfWeek == 1 && cdt.Hour == 10 && cdt.Minute == 20 && cdt.Second == 30 && cdt.Tick == 5000000,
+        "got %lu %u %u/%u/%u %u %u:%u:%u %lu\n", cdt.CalId, cdt.Era, cdt.Year, cdt.Month, cdt.Day, cdt.DayOfWeek,
+        cdt.Hour, cdt.Minute, cdt.Second, cdt.Tick );
+
+    ret = pConvertSystemTimeToCalDateTime( &st, CAL_TAIWAN, &cdt );
+    ok( ret && cdt.Era == 1 && cdt.Year == 115, "got %d era %u year %u\n", ret, cdt.Era, cdt.Year );
+    ret = pConvertSystemTimeToCalDateTime( &st, CAL_THAI, &cdt );
+    ok( ret && cdt.Era == 1 && cdt.Year == 2569, "got %d era %u year %u\n", ret, cdt.Era, cdt.Year );
+    ret = pConvertSystemTimeToCalDateTime( &st, CAL_KOREA, &cdt );
+    ok( ret && cdt.Era == 1 && cdt.Year == 4359, "got %d era %u year %u\n", ret, cdt.Era, cdt.Year );
+
+    SetLastError( 0xdeadbeef );
+    ret = pConvertSystemTimeToCalDateTime( &st, 99, &cdt );
+    ok( !ret && GetLastError() == ERROR_INVALID_PARAMETER, "got %d error %lu\n", ret, GetLastError() );
+    st.wDayOfWeek = 2;  /* not the date's */
+    SetLastError( 0xdeadbeef );
+    ret = pConvertSystemTimeToCalDateTime( &st, CAL_GREGORIAN, &cdt );
+    ok( !ret && GetLastError() == ERROR_INVALID_PARAMETER, "got %d error %lu\n", ret, GetLastError() );
+    st.wDayOfWeek = 1;
+    st.wMilliseconds = 1000;
+    ret = pConvertSystemTimeToCalDateTime( &st, CAL_GREGORIAN, &cdt );
+    ok( !ret, "succeeded\n" );
+    st.wMilliseconds = 500;
+
+    /* the era of a date before its start: Heisei began on 1989-01-08 */
+    st.wYear = 1989; st.wMonth = 1; st.wDay = 8; st.wDayOfWeek = 0;
+    ret = pConvertSystemTimeToCalDateTime( &st, CAL_JAPAN, &cdt );
+    ok( ret && cdt.Year == 1, "got %d year %u\n", ret, cdt.Year );
+    cdt.Day = 7;  /* Heisei 1-01-07 is before the era */
+    SetLastError( 0xdeadbeef );
+    ret = pConvertCalDateTimeToSystemTime( &cdt, &back );
+    ok( !ret && GetLastError() == ERROR_INVALID_PARAMETER, "got %d error %lu\n", ret, GetLastError() );
+    st.wDay = 7; st.wDayOfWeek = 6;  /* Showa 64 */
+    ret = pConvertSystemTimeToCalDateTime( &st, CAL_JAPAN, &cdt );
+    ok( ret && cdt.Year == 64, "got %d year %u\n", ret, cdt.Year );
+    st.wYear = 1600; st.wMonth = 12; st.wDay = 31; st.wDayOfWeek = 0;
+    ret = pConvertSystemTimeToCalDateTime( &st, CAL_GREGORIAN, &cdt );
+    ok( !ret, "succeeded\n" );
+    st.wYear = 2026; st.wMonth = 12; st.wDay = 7; st.wDayOfWeek = 1;
+
+    pConvertSystemTimeToCalDateTime( &st, CAL_GREGORIAN, &cdt );
+    memset( &back, 0xcc, sizeof(back) );
+    SetLastError( 0xdeadbeef );
+    ret = pConvertCalDateTimeToSystemTime( &cdt, &back );
+    ok( ret, "failed\n" );
+    ok( GetLastError() == ERROR_SUCCESS, "got error %lu\n", GetLastError() );
+    ok( !memcmp( &back, &st, sizeof(st) ), "got %u-%u-%u %u %u:%u:%u.%u\n", back.wYear, back.wMonth, back.wDay,
+        back.wDayOfWeek, back.wHour, back.wMinute, back.wSecond, back.wMilliseconds );
+    cdt.Hour = 25;
+    SetLastError( 0xdeadbeef );
+    ret = pConvertCalDateTimeToSystemTime( &cdt, &back );
+    ok( !ret && GetLastError() == ERROR_INVALID_PARAMETER, "got %d error %lu\n", ret, GetLastError() );
+    cdt.Hour = 10;
+    cdt.Tick = 10000000;
+    ret = pConvertCalDateTimeToSystemTime( &cdt, &back );
+    ok( !ret, "succeeded\n" );
+    cdt.Tick = 0;
+    cdt.Era = 2;
+    ret = pConvertCalDateTimeToSystemTime( &cdt, &back );
+    ok( !ret, "succeeded\n" );
+
+    pConvertSystemTimeToCalDateTime( &st, CAL_GREGORIAN, &cdt );
+    cdt.Day = 25;
+    SetLastError( 0xdeadbeef );
+    ret = pUpdateCalendarDayOfWeek( &cdt );
+    ok( ret && cdt.DayOfWeek == 5, "got %d day of week %u\n", ret, cdt.DayOfWeek );
+    ok( GetLastError() == ERROR_SUCCESS, "got error %lu\n", GetLastError() );
+    cdt.Month = 13;
+    SetLastError( 0xdeadbeef );
+    ret = pUpdateCalendarDayOfWeek( &cdt );
+    ok( !ret && GetLastError() == ERROR_INVALID_PARAMETER, "got %d error %lu\n", ret, GetLastError() );
+    ok( cdt.DayOfWeek == 5, "got day of week %u\n", cdt.DayOfWeek );
+    pConvertSystemTimeToCalDateTime( &st, CAL_JAPAN, &cdt );
+    cdt.Era = 7;  /* not an era of the calendar */
+    SetLastError( 0xdeadbeef );
+    ret = pUpdateCalendarDayOfWeek( &cdt );
+    ok( !ret && GetLastError() == ERROR_NOT_OWNER, "got %d error %lu\n", ret, GetLastError() );
+
+    /* pictures */
+    st.wYear = 2005; st.wMonth = 3; st.wDay = 3; st.wDayOfWeek = 4;
+    pConvertSystemTimeToCalDateTime( &st, CAL_GREGORIAN, &cdt );
+    SetLastError( 0xdeadbeef );
+    ret = pGetCalendarDateFormat( MAKELCID( MAKELANGID( LANG_ENGLISH, SUBLANG_ENGLISH_US ), SORT_DEFAULT ), 0, &cdt,
+                                  L"y yy yyy M MM d dd 'q''t' H:mm", buf, ARRAY_SIZE(buf) );
+    ok( ret, "failed\n" );
+    ok( GetLastError() == ERROR_SUCCESS, "got error %lu\n", GetLastError() );
+    ok( !wcscmp( buf, L"5 05 2005 3 03 3 03 q't H:mm" ), "got %s\n", wine_dbgstr_w(buf) );
+    ret = pGetCalendarDateFormatEx( L"en-US", 0, &cdt, L"MMMM dddd", buf, ARRAY_SIZE(buf) );
+    ok( ret && !wcscmp( buf, L"March Thursday" ), "got %d %s\n", ret, wine_dbgstr_w(buf) );
+    ret = pGetCalendarDateFormatEx( L"en-US", DATE_LTRREADING, &cdt, L"M/d", buf, ARRAY_SIZE(buf) );
+    ok( ret && !wcscmp( buf, L"\x200e" L"3/\x200e" L"3" ), "got %d %s\n", ret, wine_dbgstr_w(buf) );
+
+    SetLastError( 0xdeadbeef );
+    ret = pGetCalendarDateFormatEx( L"en-US", 0, &cdt, L"yyyy/MM/dd", small, ARRAY_SIZE(small) );
+    ok( !ret && GetLastError() == ERROR_INSUFFICIENT_BUFFER, "got %d error %lu\n", ret, GetLastError() );
+    SetLastError( 0xdeadbeef );
+    ret = pGetCalendarDateFormatEx( L"en-US", 0, &cdt, L"yyyy/MM/dd", buf, 11 );
+    ok( ret, "failed, error %lu\n", GetLastError() );
+    SetLastError( 0xdeadbeef );
+    ret = pGetCalendarDateFormatEx( L"en-US", 0, &cdt, L"yyyy/MM/dd", buf, 10 );
+    ok( !ret && GetLastError() == ERROR_INSUFFICIENT_BUFFER, "got %d error %lu\n", ret, GetLastError() );
+    SetLastError( 0xdeadbeef );
+    ret = pGetCalendarDateFormatEx( L"en-US", DATE_SHORTDATE, &cdt, L"yyyy", buf, ARRAY_SIZE(buf) );
+    ok( !ret && GetLastError() == ERROR_INVALID_FLAGS, "got %d error %lu\n", ret, GetLastError() );
+    SetLastError( 0xdeadbeef );
+    ret = pGetCalendarDateFormatEx( L"en-US", DATE_YEARMONTH | DATE_LONGDATE, &cdt, NULL, buf, ARRAY_SIZE(buf) );
+    ok( !ret && GetLastError() == ERROR_INVALID_FLAGS, "got %d error %lu\n", ret, GetLastError() );
+    SetLastError( 0xdeadbeef );
+    ret = pGetCalendarDateFormatEx( L"en-US", 0, NULL, L"yyyy", buf, ARRAY_SIZE(buf) );
+    ok( !ret && GetLastError() == ERROR_INVALID_PARAMETER, "got %d error %lu\n", ret, GetLastError() );
+
+    /* a calendar that the locale does not have */
+    pConvertSystemTimeToCalDateTime( &st, CAL_JAPAN, &cdt );
+    SetLastError( 0xdeadbeef );
+    ret = pGetCalendarDateFormatEx( L"en-US", 0, &cdt, L"yyyy", buf, ARRAY_SIZE(buf) );
+    ok( !ret && GetLastError() == ERROR_INVALID_PARAMETER, "got %d error %lu\n", ret, GetLastError() );
+    /* the year of an era calendar is the era's whatever the picture */
+    ret = pGetCalendarDateFormatEx( L"ja-JP", 0, &cdt, L"y yy yyyy", buf, ARRAY_SIZE(buf) );
+    ok( ret && !wcscmp( buf, L"17 17 17" ), "got %d %s\n", ret, wine_dbgstr_w(buf) );
+    pConvertSystemTimeToCalDateTime( &st, CAL_THAI, &cdt );
+    ret = pGetCalendarDateFormatEx( L"th-TH", 0, &cdt, L"y yy yyyy", buf, ARRAY_SIZE(buf) );
+    ok( ret && !wcscmp( buf, L"48 48 2548" ), "got %d %s\n", ret, wine_dbgstr_w(buf) );
+}
+
 START_TEST(locale)
 {
   char **argv;
@@ -8808,6 +9165,10 @@ START_TEST(locale)
   test_GetDateFormatA();
   test_GetDateFormatEx();
   test_GetDateFormatW();
+  test_caldatetime();
+  test_calendar_range();
+  test_calendar_functions();
+  test_japanese_calendar_formats();
   test_GetCurrencyFormatA(); /* Also tests the W version */
   test_GetNumberFormatA();   /* Also tests the W version */
   test_GetNumberFormatEx();

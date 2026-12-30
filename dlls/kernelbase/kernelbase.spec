@@ -29,6 +29,7 @@
 # @ stub AddScopedPolicyIDAce
 @ stdcall AddVectoredContinueHandler(long ptr) ntdll.RtlAddVectoredContinueHandler
 @ stdcall AddVectoredExceptionHandler(long ptr) ntdll.RtlAddVectoredExceptionHandler
+@ stdcall AdjustCalendarDate(ptr long long)
 @ stdcall AdjustTokenGroups(long long ptr long ptr ptr)
 @ stdcall AdjustTokenPrivileges(long long ptr long ptr ptr)
 @ stdcall AllocConsole()
@@ -163,9 +164,12 @@
 @ stdcall ConnectNamedPipe(long ptr)
 @ stdcall ContinueDebugEvent(long long long)
 @ stdcall ConvertAuxiliaryCounterToPerformanceCounter(int64 ptr ptr)
+@ stdcall ConvertCalDateTimeToSystemTime(ptr ptr)
 @ stdcall ConvertDefaultLocale(long)
 @ stdcall ConvertFiberToThread()
+@ stdcall ConvertNLSDayOfWeekToWin32DayOfWeek(long)
 @ stdcall ConvertPerformanceCounterToAuxiliaryCounter(int64 ptr ptr)
+@ stdcall ConvertSystemTimeToCalDateTime(ptr long ptr)
 @ stdcall ConvertThreadToFiber(ptr)
 @ stdcall ConvertThreadToFiberEx(ptr long)
 @ stdcall ConvertToAutoInheritPrivateObjectSecurity(ptr ptr ptr ptr long ptr)
@@ -429,6 +433,12 @@
 # @ stub GetApplicationUserModelIdFromToken
 # @ stub GetAppliedGPOListInternalA
 # @ stub GetAppliedGPOListInternalW
+@ stdcall GetCalendarDateFormat(long long ptr wstr ptr long)
+@ stdcall GetCalendarDateFormatEx(wstr long ptr wstr ptr long)
+@ stdcall GetCalendarDaysInMonth(long long long long)
+@ stdcall GetCalendarDifferenceInDays(ptr ptr ptr)
+@ stdcall GetCalendarMonthsInYear(long long long)
+@ stdcall GetCalendarWeekNumber(ptr long long ptr)
 @ stub GetCPFileNameFromRegistry
 @ stub GetCPHashNode
 @ stdcall GetCPInfo(long ptr)
@@ -437,6 +447,7 @@
 @ stub GetCalendar
 @ stdcall GetCalendarInfoEx(wstr long ptr long ptr long ptr)
 @ stdcall GetCalendarInfoW(long long long ptr long ptr)
+@ stdcall GetCalendarSupportedDateRange(long ptr ptr)
 @ stdcall GetCommConfig(long ptr ptr)
 @ stdcall GetCommMask(long ptr)
 @ stdcall GetCommModemStatus(long ptr)
@@ -881,6 +892,7 @@
 # @ stub InvalidateAppModelVersionCache
 @ stub InvalidateTzSpecificCache
 @ stdcall IsApiSetImplemented(str)
+@ stdcall IsCalendarLeapYear(long long long)
 @ stdcall IsCharAlphaA(long)
 @ stdcall IsCharAlphaNumericA(long)
 @ stdcall IsCharAlphaNumericW(long)
@@ -914,9 +926,10 @@
 # @ stub IsSyncForegroundPolicyRefresh
 @ stdcall IsThreadAFiber()
 @ stdcall IsThreadpoolTimerSet(ptr) ntdll.TpIsTimerSet
-# @ stub IsTimeZoneRedirectionEnabled
+@ stdcall IsTimeZoneRedirectionEnabled()
 @ stdcall IsTokenRestricted(long)
 @ stdcall IsValidAcl(ptr)
+@ stdcall IsValidCalDateTime(ptr long)
 @ stdcall IsValidCodePage(long)
 @ stdcall IsValidLanguageGroup(long long)
 @ stdcall IsValidLocale(long long)
@@ -1677,6 +1690,7 @@
 @ stdcall UnregisterWaitEx(long long)
 # @ stub UnsubscribeEdpEnabledStateChange
 # @ stub UnsubscribeStateChangeNotification
+@ stdcall UpdateCalendarDayOfWeek(ptr)
 # @ stub UpdatePackageStatus
 # @ stub UpdatePackageStatusForUser
 @ stdcall UpdateProcThreadAttribute(ptr long long ptr long ptr ptr)

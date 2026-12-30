@@ -655,6 +655,20 @@ typedef enum _NORM_FORM {
 } NORM_FORM;
 
 typedef DWORD CALID;
+
+typedef struct _caldatetime
+{
+    CALID CalId;
+    UINT  Era;
+    UINT  Year;
+    UINT  Month;
+    UINT  Day;
+    UINT  DayOfWeek;
+    UINT  Hour;
+    UINT  Minute;
+    UINT  Second;
+    ULONG Tick;
+} CALDATETIME, *LPCALDATETIME;
 typedef DWORD CALTYPE;
 typedef LONG  GEOID;
 typedef DWORD GEOCLASS;
@@ -863,7 +877,18 @@ WINBASEAPI INT         WINAPI CompareStringW(LCID,DWORD,LPCWSTR,INT,LPCWSTR,INT)
 #define                       CompareString WINELIB_NAME_AW(CompareString)
 WINBASEAPI INT         WINAPI CompareStringEx(LPCWSTR,DWORD,LPCWSTR,INT,LPCWSTR,INT,LPNLSVERSIONINFO,LPVOID,LPARAM);
 WINBASEAPI INT         WINAPI CompareStringOrdinal(const WCHAR *,INT,const WCHAR *,INT,BOOL);
+WINBASEAPI BOOL        WINAPI ConvertCalDateTimeToSystemTime(const CALDATETIME*,SYSTEMTIME*);
 WINBASEAPI LCID        WINAPI ConvertDefaultLocale(LCID);
+WINBASEAPI BOOL        WINAPI ConvertSystemTimeToCalDateTime(const SYSTEMTIME*,CALID,CALDATETIME*);
+WINBASEAPI BOOL        WINAPI GetCalendarSupportedDateRange(CALID,CALDATETIME*,CALDATETIME*);
+WINBASEAPI BOOL        WINAPI AdjustCalendarDate(CALDATETIME*,int,int);
+WINBASEAPI DWORD       WINAPI ConvertNLSDayOfWeekToWin32DayOfWeek(DWORD);
+WINBASEAPI int         WINAPI GetCalendarDaysInMonth(CALID,UINT,UINT,UINT);
+WINBASEAPI BOOL        WINAPI GetCalendarDifferenceInDays(const CALDATETIME*,const CALDATETIME*,int*);
+WINBASEAPI int         WINAPI GetCalendarMonthsInYear(CALID,UINT,UINT);
+WINBASEAPI BOOL        WINAPI GetCalendarWeekNumber(const CALDATETIME*,int,int,int*);
+WINBASEAPI BOOL        WINAPI IsCalendarLeapYear(CALID,UINT,UINT);
+WINBASEAPI BOOL        WINAPI IsValidCalDateTime(const CALDATETIME*,DWORD);
 WINBASEAPI BOOL        WINAPI EnumCalendarInfoA(CALINFO_ENUMPROCA,LCID,CALID,CALTYPE);
 WINBASEAPI BOOL        WINAPI EnumCalendarInfoW(CALINFO_ENUMPROCW,LCID,CALID,CALTYPE);
 #define                       EnumCalendarInfo WINELIB_NAME_AW(EnumCalendarInfo)
@@ -909,6 +934,8 @@ WINBASEAPI BOOL        WINAPI GetCPInfoExW(UINT,DWORD,LPCPINFOEXW);
 #define                       GetCPInfoEx WINELIB_NAME_AW(GetCPInfoEx)
 WINBASEAPI INT         WINAPI GetCalendarInfoA(LCID,DWORD,DWORD,LPSTR,INT,LPDWORD);
 WINBASEAPI INT         WINAPI GetCalendarInfoEx(const WCHAR*,CALID,const WCHAR*,CALTYPE,WCHAR*,INT,DWORD*);
+WINBASEAPI BOOL        WINAPI GetCalendarDateFormat(LCID,DWORD,const CALDATETIME*,const WCHAR*,WCHAR*,INT);
+WINBASEAPI BOOL        WINAPI GetCalendarDateFormatEx(const WCHAR*,DWORD,const CALDATETIME*,const WCHAR*,WCHAR*,INT);
 WINBASEAPI INT         WINAPI GetCalendarInfoW(LCID,DWORD,DWORD,LPWSTR,INT,LPDWORD);
 #define                       GetCalendarInfo WINELIB_NAME_AW(GetCalendarInfo)
 WINBASEAPI INT         WINAPI GetCurrencyFormatA(LCID,DWORD,LPCSTR,const CURRENCYFMTA*,LPSTR,INT);
@@ -993,6 +1020,7 @@ WINBASEAPI BOOL        WINAPI SetThreadLocale(LCID);
 WINBASEAPI BOOL        WINAPI SetThreadPreferredUILanguages(DWORD,PCZZWSTR,PULONG);
 WINBASEAPI LANGID      WINAPI SetThreadUILanguage(LANGID);
 WINBASEAPI BOOL        WINAPI SetUserGeoID(GEOID);
+WINBASEAPI BOOL        WINAPI UpdateCalendarDayOfWeek(CALDATETIME*);
 WINBASEAPI BOOL        WINAPI SetUserGeoName(PWSTR);
 WINBASEAPI INT         WINAPI WideCharToMultiByte(UINT,DWORD,LPCWSTR,INT,LPSTR,INT,LPCSTR,LPBOOL);
 WINBASEAPI INT         WINAPI FindNLSStringEx(const WCHAR *,DWORD,const WCHAR *,INT,const WCHAR *,INT,INT *,NLSVERSIONINFO *,void *,LPARAM);
