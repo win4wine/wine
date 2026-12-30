@@ -856,7 +856,9 @@ static BOOL win7_run_cp_command(const WCHAR *path, const WCHAR *page, HRESULT *h
 static const WCHAR win7_control[] = L"C:\\w7\\w7-control.exe";
 
 /* win4wine: runs applet INDEX of FILE with PARAMS in win7_control
- * ("/applet"), and waits for it as for an applet run here. */
+ * ("/applet"), and waits for it as for an applet run here. The wait answers
+ * messages: applying a theme sends some to all windows, and took two seconds
+ * for each window of this process. */
 static BOOL win7_run_applet_in_shell(const WCHAR *file, int index, const WCHAR *params)
 {
     STARTUPINFOW si = { sizeof(si) };
@@ -864,6 +866,7 @@ static BOOL win7_run_applet_in_shell(const WCHAR *file, int index, const WCHAR *
     WCHAR *cmdline;
     size_t len;
     BOOL ok;
+    MSG msg;
 
     if (GetFileAttributesW(win7_control) == INVALID_FILE_ATTRIBUTES) return FALSE;
     len = wcslen(win7_control) + wcslen(file) + wcslen(params) + 32;
@@ -873,7 +876,11 @@ static BOOL win7_run_applet_in_shell(const WCHAR *file, int index, const WCHAR *
     ok = CreateProcessW(win7_control, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
     free(cmdline);
     if (!ok) return FALSE;
-    WaitForSingleObject(pi.hProcess, INFINITE);
+    while (MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+    {
+        while (PeekMessageW(&msg, 0, 0, 0, PM_REMOVE))
+            if (msg.message != WM_QUIT) DispatchMessageW(&msg);
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return TRUE;
