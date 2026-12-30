@@ -5771,13 +5771,68 @@ LONG get_char_dimensions( HDC hdc, TEXTMETRICW *metric, int *height )
     return (sz.cx / 26 + 1) / 2;
 }
 
+/* win4wine: GetSystemMetrics and AdjustWindowRect ask for the heights of the
+ * same three fonts each time, about 60 times for one step of resizing a folder
+ * window, and each took a new font, two selections and two measurements. The
+ * metrics of a font on the display depend on the LOGFONT and the fonts only. */
+static struct
+{
+    LOGFONTW    lf;
+    TEXTMETRICW tm;
+    LONG        serial;
+    UINT        dpi;
+    BOOL        valid;
+} metrics_cache[8];
+static unsigned int metrics_cache_next;
+static pthread_mutex_t metrics_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static BOOL get_cached_metrics( const LOGFONTW *lf, LONG serial, UINT dpi, TEXTMETRICW *tm )
+{
+    BOOL ret = FALSE;
+    unsigned int i;
+
+    pthread_mutex_lock( &metrics_cache_lock );
+    for (i = 0; i < ARRAY_SIZE(metrics_cache) && !ret; i++)
+    {
+        if (!metrics_cache[i].valid || metrics_cache[i].serial != serial || metrics_cache[i].dpi != dpi) continue;
+        if (memcmp( &metrics_cache[i].lf, lf, sizeof(*lf) )) continue;
+        *tm = metrics_cache[i].tm;
+        ret = TRUE;
+    }
+    pthread_mutex_unlock( &metrics_cache_lock );
+    return ret;
+}
+
+static void cache_metrics( const LOGFONTW *lf, LONG serial, UINT dpi, const TEXTMETRICW *tm )
+{
+    unsigned int i;
+
+    pthread_mutex_lock( &metrics_cache_lock );
+    i = metrics_cache_next++ % ARRAY_SIZE(metrics_cache);
+    metrics_cache[i].lf = *lf;
+    metrics_cache[i].tm = *tm;
+    metrics_cache[i].serial = serial;
+    metrics_cache[i].dpi = dpi;
+    metrics_cache[i].valid = TRUE;
+    pthread_mutex_unlock( &metrics_cache_lock );
+}
+
 /* get text metrics and/or "average" char width of the specified logfont
  * for the specified dc */
 static void get_text_metr_size( HDC hdc, LOGFONTW *lf, TEXTMETRICW *metric, UINT *psz )
 {
     HFONT hfont, hfontsav;
     TEXTMETRICW tm;
-    UINT ret;
+    UINT ret, dpi = 0;
+    LONG serial = 0;
+    BOOL cache = metric && !psz && win4wine_external_shell();
+
+    if (cache)
+    {
+        serial = ReadAcquire( &font_list_serial );
+        dpi = get_thread_dpi();
+        if (get_cached_metrics( lf, serial, dpi, metric )) return;
+    }
     if (!metric) metric = &tm;
     hfont = NtGdiHfontCreate( lf, sizeof(*lf), 0, 0, NULL );
     if (!hfont || !(hfontsav = NtGdiSelectFont( hdc, hfont )))
@@ -5789,6 +5844,7 @@ static void get_text_metr_size( HDC hdc, LOGFONTW *lf, TEXTMETRICW *metric, UINT
     }
     ret = get_char_dimensions( hdc, metric, NULL );
     if (psz) *psz = ret ? ret : 10;
+    if (cache && ret) cache_metrics( lf, serial, dpi, metric );
     NtGdiSelectFont( hdc, hfontsav );
     NtGdiDeleteObjectApp( hfont );
 }

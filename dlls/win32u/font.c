@@ -6637,6 +6637,9 @@ DWORD WINAPI NtGdiGetGlyphIndicesW( HDC hdc, const WCHAR *str, INT count,
  ***********************************************************************/
 
 
+/* win4wine: changes when a font was added or removed */
+LONG font_list_serial = 0;
+
 static int add_system_font_resource( const WCHAR *file, DWORD flags )
 {
     WCHAR path[MAX_PATH];
@@ -7132,8 +7135,12 @@ UINT font_init(void)
 INT WINAPI NtGdiAddFontResourceW( const WCHAR *str, ULONG size, ULONG files, DWORD flags,
                                   DWORD tid, void *dv )
 {
+    INT ret;
+
     if (!font_funcs) return 1;
-    return add_font_resource( str, flags );
+    ret = add_font_resource( str, flags );
+    InterlockedIncrement( &font_list_serial );
+    return ret;
 }
 
 /***********************************************************************
@@ -7158,6 +7165,7 @@ HANDLE WINAPI NtGdiAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG 
     pthread_mutex_lock( &font_lock );
     num_fonts = font_funcs->add_mem_font( copy, size, ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE );
     pthread_mutex_unlock( &font_lock );
+    InterlockedIncrement( &font_list_serial );
 
     if (!num_fonts)
     {
@@ -7200,8 +7208,12 @@ BOOL WINAPI NtGdiRemoveFontMemResourceEx( HANDLE handle )
 BOOL WINAPI NtGdiRemoveFontResourceW( const WCHAR *str, ULONG size, ULONG files, DWORD flags,
                                       DWORD tid, void *dv )
 {
+    BOOL ret;
+
     if (!font_funcs) return TRUE;
-    return remove_font_resource( str, flags );
+    ret = remove_font_resource( str, flags );
+    InterlockedIncrement( &font_list_serial );
+    return ret;
 }
 
 /***********************************************************************

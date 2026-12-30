@@ -179,6 +179,7 @@ extern UINT64 thunk_lock_callback;
 extern HBRUSH get_55aa_brush(void);
 extern DWORD get_dialog_base_units(void);
 extern LONG get_char_dimensions( HDC hdc, TEXTMETRICW *metric, int *height );
+extern LONG font_list_serial;
 extern HBITMAP get_display_bitmap(void);
 extern void reload_desk_wallpaper( HWND hwnd );
 extern void reload_nc_metrics( HWND hwnd );
