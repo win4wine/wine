@@ -545,6 +545,7 @@
 549 stdcall -noname SHCoCreateInstanceAC(ptr ptr long ptr ptr)
 550 stub -noname GetTemplateInfoFromHandle
 551 stub -noname IShellFolder_CompareIDs
+615 stdcall -ordinal SHCreateThreadWithHandle(ptr ptr long ptr ptr) shcore.SHCreateThreadWithHandle
 630 stdcall -noname SHRegGetBoolValueFromHKCUHKLM(wstr wstr long) shcore.#123
 631 stdcall -noname SHRegSetValue(long wstr wstr long long ptr long) shcore.#121
 

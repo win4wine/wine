@@ -45,7 +45,7 @@
 @ stdcall SHCreateStreamOnFileW(wstr long ptr)
 @ stdcall SHCreateThread(ptr ptr long ptr)
 @ stdcall SHCreateThreadRef(ptr ptr)
-@ stub SHCreateThreadWithHandle
+@ stdcall SHCreateThreadWithHandle(ptr ptr long ptr ptr)
 @ stdcall SHDeleteEmptyKeyA(long str)
 @ stdcall SHDeleteEmptyKeyW(long wstr)
 @ stdcall SHDeleteKeyA(long str)

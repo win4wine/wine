@@ -1656,15 +1656,11 @@ static DWORD WINAPI shcore_thread_wrapper(void *data)
     return retval;
 }
 
-/*************************************************************************
- *      SHCreateThread        [SHCORE.@]
- */
-BOOL WINAPI SHCreateThread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD flags, LPTHREAD_START_ROUTINE callback)
+static BOOL create_thread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD flags,
+        LPTHREAD_START_ROUTINE callback, HANDLE *handle)
 {
     struct thread_data thread_data;
     BOOL called = FALSE;
-
-    TRACE("%p, %p, %#lx, %p.\n", thread_proc, data, flags, callback);
 
     thread_data.thread_proc = thread_proc;
     thread_data.callback = callback;
@@ -1693,7 +1689,8 @@ BOOL WINAPI SHCreateThread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD
         {
             /* Wait for the thread to signal us to continue */
             WaitForSingleObject(thread_data.hEvent, INFINITE);
-            CloseHandle(hThread);
+            if (handle) *handle = hThread;
+            else CloseHandle(hThread);
             called = TRUE;
         }
         CloseHandle(thread_data.hEvent);
@@ -1718,6 +1715,31 @@ BOOL WINAPI SHCreateThread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD
     }
 
     return called;
+}
+
+/*************************************************************************
+ *      SHCreateThread        [SHCORE.@]
+ */
+BOOL WINAPI SHCreateThread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD flags, LPTHREAD_START_ROUTINE callback)
+{
+    TRACE("%p, %p, %#lx, %p.\n", thread_proc, data, flags, callback);
+
+    return create_thread(thread_proc, data, flags, callback, NULL);
+}
+
+/*************************************************************************
+ *      SHCreateThreadWithHandle        [SHCORE.@]
+ *
+ * SHCreateThread that also gives the new thread's handle; the caller
+ * closes it.
+ */
+BOOL WINAPI SHCreateThreadWithHandle(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD flags,
+        LPTHREAD_START_ROUTINE callback, HANDLE *handle)
+{
+    TRACE("%p, %p, %#lx, %p, %p.\n", thread_proc, data, flags, callback, handle);
+
+    if (handle) *handle = NULL;
+    return create_thread(thread_proc, data, flags, callback, handle);
 }
 
 /*************************************************************************
