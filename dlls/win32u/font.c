@@ -3432,7 +3432,7 @@ static BOOL face_matches( const WCHAR *family_name, struct gdi_font_face *face, 
 
 static BOOL enum_face_charsets( const struct gdi_font_family *family, struct gdi_font_face *face,
                                 struct enum_charset *list, DWORD count, font_enum_proc proc, LPARAM lparam,
-                                const WCHAR *subst )
+                                const WCHAR *subst, DWORD linked )
 {
     ENUMLOGFONTEXW elf;
     NEWTEXTMETRICEXW ntm;
@@ -3473,7 +3473,7 @@ static BOOL enum_face_charsets( const struct gdi_font_family *family, struct gdi
         }
         else
         {
-            if (!(face->fs.fsCsb[0] & list[i].mask)) continue;
+            if (!((face->fs.fsCsb[0] | linked) & list[i].mask)) continue;
             /* use the DEFAULT_CHARSET case only if no other charset is present */
             if (list[i].charset == DEFAULT_CHARSET && (face->fs.fsCsb[0] & ~list[i].mask)) continue;
             elf.elfLogFont.lfCharSet = ntm.ntmTm.tmCharSet = list[i].charset;
@@ -3490,6 +3490,18 @@ static BOOL enum_face_charsets( const struct gdi_font_family *family, struct gdi
         pthread_mutex_lock( &font_lock );
     }
     return TRUE;
+}
+
+/* The charsets that a family's system link (FontLink\SystemLink) gives it,
+ * for an enumeration of one charset: Windows lists Tahoma in Japanese, which
+ * only its linked MS UI Gothic has, when that charset is asked for, but not
+ * among Tahoma's charsets when all of them are. */
+static DWORD linked_charsets( const struct gdi_font_family *family, UINT charset )
+{
+    struct gdi_font_link *link;
+
+    if (charset == DEFAULT_CHARSET || !(link = find_gdi_font_link( family->family_name ))) return 0;
+    return link->fs.fsCsb[0];
 }
 
 /*************************************************************
@@ -3527,7 +3539,8 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
             LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
             {
                 if (!face_matches( family->family_name, face, face_name )) continue;
-                if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, orig_name ))
+                if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, orig_name,
+                                         linked_charsets( family, charset ) ))
                     return FALSE; /* enum_face_charsets() unlocked font_lock */
 	    }
 	}
@@ -3538,7 +3551,8 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
         WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
         {
             face = LIST_ENTRY( list_head(get_family_face_list(family)), struct gdi_font_face, entry );
-            if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, NULL ))
+            if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, NULL,
+                                     linked_charsets( family, charset ) ))
                 return FALSE; /* enum_face_charsets() unlocked font_lock */
 	}
     }
