@@ -1045,6 +1045,7 @@ static BOOL set_console_font_cell( struct console *console, const LOGFONTW *logf
 
     if (console->window->font && !cell_height && !console->window->pad_top && !console->window->pad_bottom &&
         logfont->lfHeight == console->active->font.height &&
+        (!logfont->lfWidth || logfont->lfWidth == console->active->font.width) &&
         logfont->lfWeight == console->active->font.weight &&
         !logfont->lfItalic && !logfont->lfUnderline && !logfont->lfStrikeOut &&
         console->active->font.face_len == wcslen( logfont->lfFaceName ) &&
@@ -1209,6 +1210,12 @@ void update_console_font( struct console *console, const WCHAR *face_name, size_
         height = 2 * width;
     }
     fill_logfont( &lf, face_name, face_name_size, height, weight );
+    if (width && win4wine_external_shell() && !wcsicmp( lf.lfFaceName, L"Terminal" ))
+    {
+        /* The raster fonts have several widths for a height. */
+        lf.lfWidth = width;
+        lf.lfCharSet = OEM_CHARSET;
+    }
 
     set_console_font_cell( console, &lf, cell_height );
 }
