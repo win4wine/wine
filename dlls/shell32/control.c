@@ -874,6 +874,11 @@ static	void	Control_DoLaunch(CPanel* panel, HWND hWnd, LPCWSTR wszCmd)
                 if (StrCmpIW(extraPmts, applet->info[sp].name) == 0)
                     break;
             }
+            /* win4wine: as Windows 7, an applet's name only chooses the applet
+             * (Control Panel's items open "file.cpl",name); it is not passed
+             * to the applet as its parameters. */
+            if (sp < applet->count && win4wine_shell() == WIN4WINE_SHELL_WIN7)
+                extraPmts = NULL;
         }
 
         if (sp >= applet->count) {
