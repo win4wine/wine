@@ -33,7 +33,7 @@
 @ stub WinStationEnumerate_IndexedA
 @ stub WinStationEnumerate_IndexedW
 @ stub WinStationFreeGAPMemory
-@ stub WinStationFreeMemory
+@ stdcall WinStationFreeMemory(ptr)
 @ stub WinStationGenerateLicense
 @ stdcall WinStationGetAllProcesses(ptr long ptr ptr)
 @ stub WinStationGetLanAdapterNameA

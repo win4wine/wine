@@ -36,9 +36,65 @@ BOOLEAN WINAPI WinStationQueryInformationA( HANDLE server, ULONG logon_id, WINST
     return FALSE;
 }
 
+/* WINSTATIONINFORMATIONW, as System Informer's phnt (winsta.h) has it: Microsoft
+ * documents its size and where LogonId is (winternl.h). */
+typedef struct
+{
+    WINSTATIONSTATECLASS ConnectState;
+    WINSTATIONNAME WinStationName;
+    ULONG LogonId;
+    LARGE_INTEGER ConnectTime, DisconnectTime, LastInputTime, LogonTime;
+    BYTE Status[1012];  /* PROTOCOLSTATUS */
+    WCHAR Domain[18];
+    WCHAR UserName[21];
+    LARGE_INTEGER CurrentTime;
+} station_information;
+C_ASSERT( sizeof(station_information) == sizeof(WINSTATIONINFORMATIONW) );
+C_ASSERT( offsetof(station_information, LogonId) == offsetof(WINSTATIONINFORMATIONW, LogonId) );
+
+/* win4wine: in Windows 7's shell, the session of the Linux user's, at the
+ * console: its User Accounts asks whether an account it deletes is logged on. */
+static BOOL own_session( void )
+{
+    return win4wine_shell() == WIN4WINE_SHELL_WIN7;
+}
+
 BOOLEAN WINAPI WinStationQueryInformationW( HANDLE server, ULONG logon_id, WINSTATIONINFOCLASS class,
                                             void *info, ULONG len, ULONG *ret_len )
 {
+    DWORD session = 0, size;
+
+    if (own_session() && class == WinStationInformation)
+    {
+        station_information *station = info;
+        FILETIME now;
+
+        TRACE( "%p %lu WinStationInformation\n", server, logon_id );
+        ProcessIdToSessionId( GetCurrentProcessId(), &session );
+        if (logon_id != session && logon_id != LOGONID_CURRENT)
+        {
+            SetLastError( ERROR_CTX_WINSTATION_NOT_FOUND );
+            return FALSE;
+        }
+        if (!info || len < sizeof(*station))
+        {
+            SetLastError( ERROR_INSUFFICIENT_BUFFER );
+            return FALSE;
+        }
+        memset( station, 0, sizeof(*station) );
+        station->ConnectState = State_Active;
+        lstrcpyW( station->WinStationName, L"Console" );
+        station->LogonId = session;
+        size = ARRAY_SIZE(station->Domain);
+        GetComputerNameW( station->Domain, &size );
+        size = ARRAY_SIZE(station->UserName);
+        GetUserNameW( station->UserName, &size );
+        GetSystemTimeAsFileTime( &now );
+        station->CurrentTime.u.LowPart = now.dwLowDateTime;
+        station->CurrentTime.u.HighPart = now.dwHighDateTime;
+        if (ret_len) *ret_len = sizeof(*station);
+        return TRUE;
+    }
     FIXME( "%p %lu %u %p %lu %p\n", server, logon_id, class, info, len, ret_len );
     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return FALSE;
@@ -86,6 +142,23 @@ BOOL WINAPI WinStationVirtualOpen( PVOID a, PVOID b, PVOID c )
 
 BOOLEAN WINAPI WinStationEnumerateW( HANDLE server, PSESSIONIDW *sessionids, ULONG *count )
 {
+    if (own_session() && sessionids && count)
+    {
+        SESSIONIDW *id = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*id) );
+
+        TRACE( "%p: the console\n", server );
+        if (!id)
+        {
+            SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+            return FALSE;
+        }
+        ProcessIdToSessionId( GetCurrentProcessId(), &id->SessionId );
+        lstrcpyW( id->WinStationName, L"Console" );
+        id->State = State_Active;
+        *sessionids = id;
+        *count = 1;
+        return TRUE;
+    }
     FIXME( "%p %p %p\n", server, sessionids, count );
     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return FALSE;
@@ -165,4 +238,11 @@ BOOLEAN WINAPI WinStationDisconnect( HANDLE server, ULONG logon_id, BOOLEAN wait
     FIXME( "%p %lu %d: not supported\n", server, logon_id, wait );
     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return FALSE;
+}
+
+BOOLEAN WINAPI WinStationFreeMemory( void *memory )
+{
+    TRACE( "%p\n", memory );
+    HeapFree( GetProcessHeap(), 0, memory );
+    return TRUE;
 }
