@@ -2106,6 +2106,20 @@ static BOOL xp_menu_bar(void)
     return win4wine_shell() == WIN4WINE_SHELL_XP && !themed_menus();
 }
 
+/* Windows 2000's menu bar: like XP's, the items fill the bar from
+ * its top and the spare row (SM_CYMENU - SM_CYMENUSIZE) is at the
+ * bottom, but the text sits one pixel higher still than DT_VCENTER
+ * within the item rect puts it.  Measured on the reference Windows
+ * 2000 system: GetMenuItemRect reports the first item at the bar's
+ * top with height SM_CYMENUSIZE, the pressed item's sunken edge is
+ * drawn on that same rect, and with the 12-pixel menu font in the
+ * 18-pixel item the glyphs start at item_top + 2 where plain
+ * centering gives + 3. */
+static BOOL win2k_menu_bar(void)
+{
+    return win4wine_shell() == WIN4WINE_SHELL_WIN2K && !themed_menus();
+}
+
 static void draw_menu_part( HWND hwnd, HDC hdc, int part, int state, const RECT *rect )
 {
     struct menu_theme_params params = { MENU_THEME_DRAW, hwnd, hdc, part, state, *rect };
@@ -2427,9 +2441,10 @@ static void calc_menu_bar_size( HDC hdc, POINT pos, UINT width, struct menu *men
 
     /* Start with a 1 pixel top border.
        This corresponds to the difference between SM_CYMENU and SM_CYMENUSIZE.
-       Themed menu bars have it at the bottom instead (see themed_menus). */
+       Themed menu bars have it at the bottom instead (see themed_menus),
+       and so does the Windows 2000 menu bar (see win2k_menu_bar). */
     update_menu_theme();
-    SetRect( &menu->items_rect, 0, 0, width, themed_menus() || xp_menu_bar() ? 0 : 1 );
+    SetRect( &menu->items_rect, 0, 0, width, themed_menus() || xp_menu_bar() || win2k_menu_bar() ? 0 : 1 );
     start = 0;
     help_pos = ~0u;
     menu->textOffset = 0;
@@ -2464,7 +2479,7 @@ static void calc_menu_bar_size( HDC hdc, POINT pos, UINT width, struct menu *men
     OffsetRect( &menu->items_rect, pos.x, pos.y );
     menu->Width = menu->items_rect.right - menu->items_rect.left;
     menu->Height = menu->items_rect.bottom - menu->items_rect.top;
-    if (themed_menus() || xp_menu_bar()) menu->Height++;
+    if (themed_menus() || xp_menu_bar() || win2k_menu_bar()) menu->Height++;
 
     /* Flush right all items between the MF_RIGHTJUSTIFY and */
     /* the last item (if several lines, only move the last line) */
@@ -3119,6 +3134,10 @@ bk_mode_set:
         UINT format = menu_bar ?
             DT_CENTER | DT_VCENTER | DT_SINGLELINE :
             DT_LEFT | DT_VCENTER | DT_SINGLELINE;
+
+        /* Windows 2000 menu bar text is drawn one pixel higher than
+           DT_VCENTER within the item rect (see win2k_menu_bar). */
+        if (menu_bar && win2k_menu_bar()) { rect.top--; rect.bottom--; }
 
         if (!(menu->dwStyle & MNS_CHECKORBMP))
             rect.left += menu->textOffset;
