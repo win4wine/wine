@@ -1838,7 +1838,7 @@ CONFIGRET WINAPI CM_Locate_DevNode_ExW( DEVINST *node, DEVINSTID_W instance_id, 
 
     TRACE( "node %p, instance_id %s, flags %#lx, machine %p\n", node, debugstr_w(instance_id), flags, machine );
     if (machine) FIXME( "machine %p not implemented!\n", machine );
-    if (flags & ~CM_LOCATE_DEVNODE_PHANTOM) FIXME( "flags %#lx not implemented!\n", flags );
+    if (flags & ~(CM_LOCATE_DEVNODE_PHANTOM | CM_LOCATE_DEVNODE_NOVALIDATION)) FIXME( "flags %#lx not implemented!\n", flags );
     if (!node) return CR_INVALID_POINTER;
     *node = 0;
 
