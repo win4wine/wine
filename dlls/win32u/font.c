@@ -1128,6 +1128,8 @@ static inline BOOL faces_equal( const struct gdi_font_face *f1, const struct gdi
     if (facename_compare( f1->full_name, f2->full_name, -1 )) return FALSE;
     if (f1->scalable) return TRUE;
     if (f1->size.y_ppem != f2->size.y_ppem) return FALSE;
+    /* win4wine: fonts of one height and several widths, as the OEM fonts' 5x12 and 7x12 */
+    if (!f1->fs.fsCsb[0] && f1->size.width != f2->size.width && win4wine_external_shell()) return FALSE;
     return !memcmp( &f1->fs, &f2->fs, sizeof(f1->fs) );
 }
 
@@ -2357,6 +2359,37 @@ static struct gdi_font_face *find_best_matching_face( const struct gdi_font_fami
     return best->scalable ? best : best_bitmap;
 }
 
+/* win4wine: a raster font of OEM_CHARSET, which has no character set in its signature */
+static BOOL is_oem_face( const struct gdi_font_face *face )
+{
+    return !face->scalable && !face->fs.fsCsb[0];
+}
+
+/* win4wine: the raster font for a LOGFONT with OEM_CHARSET: the tallest one that is not
+ * taller than asked for (or the smallest), and of those the one with the nearest width */
+static struct gdi_font_face *find_oem_face( const struct gdi_font_family *family, const LOGFONTW *lf )
+{
+    struct gdi_font_face *face, *best = NULL;
+    int diff, width, best_diff = 0, best_width = 0;
+
+    LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
+    {
+        if (!is_oem_face( face )) continue;
+        if (lf->lfHeight > 0) diff = lf->lfHeight - face->size.height;
+        else diff = -lf->lfHeight - (face->size.height - face->size.internal_leading);
+        width = lf->lfWidth ? abs( abs( lf->lfWidth ) - face->size.width ) : 0;
+        if (best && diff == best_diff)
+        {
+            if (width >= best_width) continue;
+        }
+        else if (best && (best_diff >= 0 ? diff < 0 || diff > best_diff : diff < best_diff)) continue;
+        best = face;
+        best_diff = diff;
+        best_width = width;
+    }
+    return best;
+}
+
 static struct gdi_font_face *find_matching_face_by_name( const WCHAR *name, const WCHAR *subst,
                                                          const LOGFONTW *lf, FONTSIGNATURE fs,
                                                          BOOL can_use_bitmap, const WCHAR **orig_name )
@@ -2365,6 +2398,8 @@ static struct gdi_font_face *find_matching_face_by_name( const WCHAR *name, cons
     struct gdi_font_face *face;
 
     family = find_family_from_any_name( name );
+    if (family && lf->lfCharSet == OEM_CHARSET && can_use_bitmap && win4wine_external_shell() &&
+        (face = find_oem_face( family, lf ))) goto found;
     if (family && (face = find_best_matching_face( family, lf, fs, can_use_bitmap ))) goto found;
     if (subst)
     {
@@ -4836,6 +4871,11 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
     font->matrix = dcmat;
     font->can_use_bitmap = can_use_bitmap;
     if (!csi.fs.fsCsb[0]) get_nearest_charset( face->family->family_name, face, &csi );
+    if (lf->lfCharSet == OEM_CHARSET && is_oem_face( face ) && win4wine_external_shell())
+    {
+        csi.ciCharset = OEM_CHARSET;
+        csi.ciACP = oem_cp.CodePage;
+    }
     font->charset = csi.ciCharset;
     font->codepage = csi.ciACP;
 
