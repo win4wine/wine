@@ -131,4 +131,6 @@ LRESULT WINAPI UXTHEME_ScrollbarWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 BOOL MSSTYLES_ActiveThemeFormat4(void);
 int MSSTYLES_AppliedPaddedBorder(void);
 
+BOOL has_classic_frame(HWND hwnd);
+
 #endif /* __WINE_UXTHEMEDLL_H */

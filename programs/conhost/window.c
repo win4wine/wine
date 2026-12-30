@@ -269,7 +269,8 @@ static void load_config( const WCHAR *key_name, struct console_config *config )
     config->quick_edit   = 0;
     config->sb_height    = 150;
     config->sb_width     = 80;
-    config->attr         = 0x000F;
+    /* Windows writes light grey on black */
+    config->attr         = win4wine_external_shell() ? 0x0007 : 0x000F;
     config->win_height   = 25;
     config->win_width    = 80;
     config->win_pos.X    = 0;
@@ -281,6 +282,11 @@ static void load_config( const WCHAR *key_name, struct console_config *config )
     if (!RegOpenKeyW( HKEY_CURRENT_USER, L"Console", &key ))
     {
         load_registry_key( key, config );
+        /* Wine's white on black was saved with the other defaults at the first
+         * console, before the default was Windows' light grey; nobody chose it. */
+        if (win4wine_external_shell() && config->attr == 0x000F &&
+            RegQueryValueExW( key, L"Win4WineScreenColors", 0, NULL, NULL, NULL ))
+            config->attr = 0x0007;
 
         /* Load app-specific console settings (if any) */
         if (key_name && !RegOpenKeyW( key, key_name, &app_key ))
@@ -414,6 +420,9 @@ static void save_registry_key( HKEY key, const struct console_config *config, BO
     {
         val = config->attr;
         RegSetValueExW( key, L"ScreenColors", 0, REG_DWORD, (BYTE *)&val, sizeof(val) );
+        /* White in the defaults is the user's choice from here on (see load_config) */
+        if (save_all && win4wine_external_shell())
+            RegSetValueExW( key, L"Win4WineScreenColors", 0, REG_DWORD, (BYTE *)&val, sizeof(val) );
     }
 
     if (save_all || config->win_width != default_config.win_width ||
@@ -651,7 +660,8 @@ static void update_window( struct console *console )
         r.left   = r.top = 0;
         r.right  = win_width  * console->active->font.width;
         r.bottom = win_height * console->active->font.height;
-        AdjustWindowRect( &r, GetWindowLongW( console->win, GWL_STYLE ), FALSE );
+        AdjustWindowRectEx( &r, GetWindowLongW( console->win, GWL_STYLE ), FALSE,
+                            GetWindowLongW( console->win, GWL_EXSTYLE ) );
 
         dx = dy = 0;
         if (console->active->width > win_width)
@@ -2129,6 +2139,18 @@ static BOOL fill_menu( HMENU menu, BOOL sep )
     return TRUE;
 }
 
+/* XP draws a console's frame and scroll bars in the classic look also under a
+ * visual style (its dialogs get the style's frame); Windows 7 draws the style's. */
+static void set_classic_frame( HWND hwnd )
+{
+    void (WINAPI *set)(HWND);
+    HMODULE theme;
+
+    if (win4wine_shell() != WIN4WINE_SHELL_XP) return;
+    if (!(theme = LoadLibraryW( L"uxtheme.dll" ))) return;
+    if ((set = (void *)GetProcAddress( theme, "Win4WineSetClassicFrame" ))) set( hwnd );
+}
+
 static LRESULT window_create( HWND hwnd, const CREATESTRUCTW *create )
 {
     struct console *console = create->lpCreateParams;
@@ -2150,6 +2172,7 @@ static LRESULT window_create( HWND hwnd, const CREATESTRUCTW *create )
         fill_menu( console->window->popup_menu, FALSE );
 
         console->window->mem_dc = CreateCompatibleDC( 0 );
+        set_classic_frame( hwnd );
     }
     return 0;
 }
@@ -2671,7 +2694,8 @@ BOOL init_window( struct console *console )
     wndclass.lpszClassName = L"WineConsoleClass";
     RegisterClassW(&wndclass);
 
-    if (!CreateWindowW( wndclass.lpszClassName, NULL,
+    /* Windows' console has a sunken edge around its text */
+    if (!CreateWindowExW( win4wine_external_shell() ? WS_EX_CLIENTEDGE : 0, wndclass.lpszClassName, NULL,
                         WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_THICKFRAME|WS_MINIMIZEBOX|
                         WS_MAXIMIZEBOX|WS_HSCROLL|WS_VSCROLL, CW_USEDEFAULT, CW_USEDEFAULT,
                         0, 0, 0, 0, wndclass.hInstance, console ))

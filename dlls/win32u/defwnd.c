@@ -1624,6 +1624,16 @@ static void draw_caption_bar( HDC hdc, const RECT *rect, DWORD style, BOOL activ
 }
 
 /* Draw the system icon */
+/* XP centres the classic caption's icon in a square as high as the caption,
+ * and the title follows the square: 5 and 27 pixels from the frame for Luna's
+ * SM_CYCAPTION of 26 (a console on the reference XP machine), and the usual 2
+ * and 20 for the classic look's 19. */
+static int caption_icon_space(void)
+{
+    if (win4wine_shell() != WIN4WINE_SHELL_XP) return 0;
+    return max( 0, get_system_metrics( SM_CYCAPTION ) - 1 - get_system_metrics( SM_CXSMICON ) - 2 );
+}
+
 BOOL draw_nc_sys_button( HWND hwnd, HDC hdc, BOOL down )
 {
     HICON icon = get_nc_icon_for_window( hwnd );
@@ -1636,8 +1646,9 @@ BOOL draw_nc_sys_button( HWND hwnd, HDC hdc, BOOL down )
         DWORD ex_style = get_window_long( hwnd, GWL_EXSTYLE );
 
         get_inside_rect( hwnd, COORDS_WINDOW, &rect, style, ex_style );
-        pt.x = rect.left + 2;
-        pt.y = rect.top + (get_system_metrics( SM_CYCAPTION ) - get_system_metrics( SM_CYSMICON )) / 2;
+        pt.x = rect.left + 2 + caption_icon_space() / 2;
+        pt.y = rect.top + (get_system_metrics( SM_CYCAPTION ) - (win4wine_shell() == WIN4WINE_SHELL_XP)
+                           - get_system_metrics( SM_CYSMICON )) / 2;
         NtUserDrawIconEx( hdc, pt.x, pt.y, icon,
                           get_system_metrics( SM_CXSMICON ),
                           get_system_metrics( SM_CYSMICON ), 0, 0, DI_NORMAL );
@@ -2004,7 +2015,7 @@ static void draw_nc_caption( HDC hdc, RECT *rect, HWND hwnd, DWORD  style,
     if ((style & WS_SYSMENU) && !(ex_style & WS_EX_TOOLWINDOW))
     {
         if (draw_nc_sys_button( hwnd, hdc, FALSE ))
-            r.left += get_system_metrics( SM_CXSMICON ) + 2;
+            r.left += get_system_metrics( SM_CXSMICON ) + 2 + caption_icon_space();
     }
 
     if (style & WS_SYSMENU)

@@ -314,12 +314,32 @@ static void uxtheme_draw_menu_button(HTHEME theme, HWND hwnd, HDC hdc, enum NONC
     DrawThemeBackground(theme, hdc, part, state, &rect, NULL);
 }
 
+/* The window of this process that keeps the classic frame and scroll bars
+ * under a visual style: conhost's console in the XP shell. */
+static HWND classic_frame;
+
+void WINAPI Win4WineSetClassicFrame(HWND hwnd)
+{
+    classic_frame = hwnd;
+}
+
+BOOL has_classic_frame(HWND hwnd)
+{
+    return hwnd && hwnd == classic_frame;
+}
+
+/* Whether the visual style draws the window's frame */
+static BOOL themed_frame(HWND hwnd)
+{
+    return !has_classic_frame(hwnd) && IsThemeActive();
+}
+
 void WINAPI UXTHEME_NonClientButtonDraw(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
                                         RECT rect, BOOL down, BOOL grayed)
 {
     HTHEME theme;
 
-    theme = OpenThemeDataForDpi(NULL, L"Window", GetDpiForWindow(hwnd));
+    theme = has_classic_frame(hwnd) ? NULL : OpenThemeDataForDpi(NULL, L"Window", GetDpiForWindow(hwnd));
     if (!theme)
     {
         user_api.pNonClientButtonDraw(hwnd, hdc, type, rect, down, grayed);
@@ -595,7 +615,7 @@ LRESULT WINAPI Win4WineNcHitTest(HWND hwnd, LPARAM coordinates, LRESULT original
     BOOL tool, frames;
     int border_x, border_y;
 
-    if (!win4wine_external_shell() || !IsThemeActive()
+    if (!win4wine_external_shell() || !themed_frame(hwnd)
         || (style & WS_CAPTION) != WS_CAPTION
         || (style & WS_CHILD) || ((exstyle & WS_EX_TOOLWINDOW) && !themed_tool_window(exstyle))) return original;
     /* XP's and Windows 7's frames; a maximized window's is off the screen */
@@ -724,7 +744,7 @@ BOOL WINAPI Win4WineCaptionBand(HWND hwnd, RECT *band)
     int border_y;
 
     if (!win4wine_external_shell() || (style & WS_CAPTION) != WS_CAPTION || (style & WS_CHILD) ||
-        !IsThemeActive() || ((exstyle & WS_EX_TOOLWINDOW) && !themed_tool_window(exstyle)))
+        !themed_frame(hwnd) || ((exstyle & WS_EX_TOOLWINDOW) && !themed_tool_window(exstyle)))
         return FALSE;
     if (!(theme = OpenThemeDataForDpi(NULL, L"Window", GetDpiForWindow(hwnd)))) return FALSE;
     GetWindowRect(hwnd, &window);
@@ -766,7 +786,7 @@ static BOOL draw_non_client(HWND hwnd, HDC target, BOOL paint)
         return FALSE;
     }
     tool = themed_tool_window(exstyle);
-    if (!IsThemeActive())
+    if (!themed_frame(hwnd))
     {
         UINT flags = DFCS_CAPTIONRESTORE;
         POINT cursor;

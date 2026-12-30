@@ -134,3 +134,4 @@
 @ stdcall Win4WineNcHitTest(ptr long long)
 @ stdcall Win4WineTitleBarInfoEx(ptr ptr)
 @ stdcall Win4WineMenuTheme(long ptr ptr long long ptr ptr)
+@ stdcall Win4WineSetClassicFrame(ptr)
