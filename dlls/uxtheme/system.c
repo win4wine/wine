@@ -19,6 +19,7 @@
  */
 
 #include <stdarg.h>
+#include <stdlib.h>
 #include <stdio.h>
 
 #include "windef.h"
@@ -1688,6 +1689,240 @@ HRESULT WINAPI EnumThemeSizes(LPWSTR pszThemeFileName, LPWSTR pszColorName,
         hr = E_PROP_ID_UNSUPPORTED;
 
     MSSTYLES_CloseThemeFile(pt);
+    return hr;
+}
+
+typedef struct _THEMEPROPERTYINFO
+{
+    const WCHAR *pszClass;
+    int iPart;
+    int iState;
+    int iProperty;
+    const WCHAR *pszProperty;
+    int iType;
+    const WCHAR *pszType;
+    void *pvData;
+    int cbData;
+} THEMEPROPERTYINFO;
+
+typedef BOOL (CALLBACK *ENUMTHEMEPROPERTIESPROC)(HINSTANCE, THEMEPROPERTYINFO *, void *);
+
+typedef struct _ENUMTHEMEPROPERTIES
+{
+    ULONG cbStruct;
+    const WCHAR *pszMSStylesFile;
+    const WCHAR *pszColorVariant;
+    const WCHAR *pszSizeVariant;
+    const WCHAR **prgClassFilter;
+    ULONG cClassFilter;
+    LONG *prgSymbolFilter;
+    ULONG cSymbolFilter;
+    LONG *prgTypeFilter;
+    ULONG cTypeFilter;
+    void *pvParam;
+    ENUMTHEMEPROPERTIESPROC pfnCB;
+} ENUMTHEMEPROPERTIES;
+
+struct enum_property
+{
+    const WCHAR *cls;
+    int part, state;
+    PTHEME_PROPERTY prop;
+};
+
+static int __cdecl compare_enum_property(const void *a, const void *b)
+{
+    const struct enum_property *x = a, *y = b;
+    if (x->part != y->part) return x->part - y->part;
+    if (x->state != y->state) return x->state - y->state;
+    return x->prop->iPropertyId - y->prop->iPropertyId;
+}
+
+static BOOL enum_property_wanted(const ENUMTHEMEPROPERTIES *etp, PTHEME_PROPERTY prop)
+{
+    ULONG i;
+
+    if (etp->cSymbolFilter)
+    {
+        for (i = 0; i < etp->cSymbolFilter; i++) if (etp->prgSymbolFilter[i] == prop->iPropertyId) break;
+        if (i == etp->cSymbolFilter) return FALSE;
+    }
+    if (etp->cTypeFilter)
+    {
+        for (i = 0; i < etp->cTypeFilter; i++) if (etp->prgTypeFilter[i] == prop->iPrimitiveType) break;
+        if (i == etp->cTypeFilter) return FALSE;
+    }
+    return TRUE;
+}
+
+/* The point size of a font property's text ("face, size, ..."). */
+static int prop_point_size(PTHEME_PROPERTY prop)
+{
+    const WCHAR *p = prop->lpValue, *end = prop->lpValue + prop->dwValueLen;
+
+    while (p < end && *p != ',') p++;
+    while (p < end && (*p == ',' || *p == ' ')) p++;
+    return p < end ? _wtoi(p) : 0;
+}
+
+/* The property's value as Windows 7 gives it to the callback: the binary
+ * value of its type (LOGFONTW, COLORREF, int, BOOL, RECT, MARGINS, POINT,
+ * INTLIST, or the string with its terminating zero). */
+static int enum_property_value(PTHEME_PROPERTY prop, BYTE *data, int size)
+{
+    switch (prop->iPrimitiveType)
+    {
+    case TMT_FONT:
+        if (!prop->dwValueLen)  /* a format 4 theme's font, as stored */
+        {
+            memcpy(data, prop->lpValue, sizeof(LOGFONTW));
+            return sizeof(LOGFONTW);
+        }
+        else
+        {
+            /* At 96 dpi (Windows 7: 9 points are -12), with the quality the
+             * text asks for ("Quality:ClearType"). */
+            LOGFONTW *font = (LOGFONTW *)data;
+            const WCHAR *quality;
+            WCHAR *text;
+
+            if (FAILED(MSSTYLES_GetPropertyFont(prop, NULL, font))) return -1;
+            font->lfHeight = -MulDiv(abs(prop_point_size(prop)), 96, 72);
+            if ((text = calloc(prop->dwValueLen + 1, sizeof(WCHAR))))
+            {
+                memcpy(text, prop->lpValue, prop->dwValueLen * sizeof(WCHAR));
+                CharLowerW(text);
+                if ((quality = wcsstr(text, L"quality:")))
+                {
+                    quality += 8;
+                    if (!wcsncmp(quality, L"cleartype", 9)) font->lfQuality = CLEARTYPE_QUALITY;
+                    else if (!wcsncmp(quality, L"antialiased", 11)) font->lfQuality = ANTIALIASED_QUALITY;
+                    else if (!wcsncmp(quality, L"nonantialiased", 14)) font->lfQuality = NONANTIALIASED_QUALITY;
+                }
+                free(text);
+            }
+            return sizeof(LOGFONTW);
+        }
+    case TMT_COLOR:
+        return SUCCEEDED(MSSTYLES_GetPropertyColor(prop, (COLORREF *)data)) ? sizeof(COLORREF) : -1;
+    case TMT_BOOL:
+        return SUCCEEDED(MSSTYLES_GetPropertyBool(prop, (BOOL *)data)) ? sizeof(BOOL) : -1;
+    case TMT_INT:
+    case TMT_SIZE:
+    case TMT_ENUM:
+        return SUCCEEDED(MSSTYLES_GetPropertyInt(prop, (int *)data)) ? sizeof(int) : -1;
+    case TMT_RECT:
+        return SUCCEEDED(MSSTYLES_GetPropertyRect(prop, (RECT *)data)) ? sizeof(RECT) : -1;
+    case TMT_MARGINS:
+        return SUCCEEDED(MSSTYLES_GetPropertyMargins(prop, NULL, (MARGINS *)data)) ? sizeof(MARGINS) : -1;
+    case TMT_POSITION:
+        return SUCCEEDED(MSSTYLES_GetPropertyPosition(prop, (POINT *)data)) ? sizeof(POINT) : -1;
+    case TMT_INTLIST:
+        return SUCCEEDED(MSSTYLES_GetPropertyIntList(prop, (INTLIST *)data)) ? sizeof(INTLIST) : -1;
+    case TMT_STRING:
+    case TMT_FILENAME:
+        if (FAILED(MSSTYLES_GetPropertyString(prop, (WCHAR *)data, size / sizeof(WCHAR)))) return -1;
+        return (lstrlenW((WCHAR *)data) + 1) * sizeof(WCHAR);
+    }
+    return -1;
+}
+
+/**********************************************************************
+ *      EnumThemeProperties                                (UXTHEME.69)
+ *
+ * Windows 7's (its public symbols name it; it takes one structure). Calls
+ * the callback with each property of a theme file's color and size variant
+ * in the classes asked for ("sysmetrics" for the system metrics), keeping
+ * only the given property ids and types when there are any, until the
+ * callback returns FALSE. Measured on Windows 7 for "sysmetrics": part and
+ * state 0, the ids in ascending order, empty names, the theme file's module
+ * as the instance. Windows 7's window colour dialog (themeui.dll) reads the
+ * metrics of the current theme with it.
+ */
+HRESULT WINAPI EnumThemeProperties(ENUMTHEMEPROPERTIES *etp)
+{
+    struct enum_property *list = NULL, *tmp;
+    size_t count = 0, size = 0, i;
+    PTHEME_FILE tf;
+    PTHEME_CLASS cls;
+    PTHEME_PARTSTATE ps;
+    PTHEME_PROPERTY prop;
+    BYTE data[sizeof(INTLIST) > 1024 ? sizeof(INTLIST) : 1024];
+    HRESULT hr;
+    ULONG c;
+
+    TRACE("(%p)\n", etp);
+    if (!etp || !etp->pszMSStylesFile || !etp->pfnCB) return E_INVALIDARG;
+    TRACE("file %s color %s size %s classes %lu symbols %lu types %lu\n", debugstr_w(etp->pszMSStylesFile),
+          debugstr_w(etp->pszColorVariant), debugstr_w(etp->pszSizeVariant), etp->cClassFilter,
+          etp->cSymbolFilter, etp->cTypeFilter);
+
+    hr = MSSTYLES_OpenThemeFile(etp->pszMSStylesFile, etp->pszColorVariant, etp->pszSizeVariant, &tf);
+    if (FAILED(hr)) return hr;
+    MSSTYLES_ParseThemeFile(tf);
+
+#define ADD_PROPERTY(c, p, s, pr) do { \
+        if (count == size) { \
+            size = size ? size * 2 : 64; \
+            if (!(tmp = realloc(list, size * sizeof(*list)))) { hr = E_OUTOFMEMORY; goto done; } \
+            list = tmp; \
+        } \
+        list[count].cls = (c); list[count].part = (p); list[count].state = (s); list[count].prop = (pr); count++; \
+    } while (0)
+
+    for (c = 0; c < max(etp->cClassFilter, 1); c++)
+    {
+        const WCHAR *name = etp->cClassFilter ? etp->prgClassFilter[c] : NULL;
+        size_t first = count;
+
+        if (!name || !lstrcmpiW(name, L"sysmetrics"))
+        {
+            struct v4_font *font;
+
+            for (prop = tf->metrics; prop; prop = prop->next)
+                if (enum_property_wanted(etp, prop)) ADD_PROPERTY(name ? name : L"sysmetrics", 0, 0, prop);
+            for (font = tf->fonts; font; font = font->next)
+                if (enum_property_wanted(etp, &font->property))
+                    ADD_PROPERTY(name ? name : L"sysmetrics", 0, 0, &font->property);
+        }
+        for (cls = tf->classes; cls; cls = cls->next)
+        {
+            if (name && (*cls->szAppName || lstrcmpiW(cls->szClassName, name))) continue;
+            for (ps = cls->partstate; ps; ps = ps->next)
+                for (prop = ps->properties; prop; prop = prop->next)
+                    if (enum_property_wanted(etp, prop)) ADD_PROPERTY(cls->szClassName, ps->iPartId, ps->iStateId, prop);
+        }
+        qsort(list + first, count - first, sizeof(*list), compare_enum_property);
+    }
+#undef ADD_PROPERTY
+
+    for (i = 0; i < count; i++)
+    {
+        THEMEPROPERTYINFO info;
+        int len;
+
+        memset(data, 0, sizeof(data));
+        if ((len = enum_property_value(list[i].prop, data, sizeof(data))) < 0)
+        {
+            WARN("property %d type %d: unreadable value %s\n", list[i].prop->iPropertyId,
+                 list[i].prop->iPrimitiveType, debugstr_wn(list[i].prop->lpValue, list[i].prop->dwValueLen));
+            continue;
+        }
+        info.pszClass = list[i].cls;
+        info.iPart = list[i].part;
+        info.iState = list[i].state;
+        info.iProperty = list[i].prop->iPropertyId;
+        info.pszProperty = L"";
+        info.iType = list[i].prop->iPrimitiveType;
+        info.pszType = L"";
+        info.pvData = data;
+        info.cbData = len;
+        if (!etp->pfnCB(tf->hTheme, &info, etp->pvParam)) break;
+    }
+
+done:
+    free(list);
+    MSSTYLES_CloseThemeFile(tf);
     return hr;
 }
 

@@ -52,6 +52,16 @@ struct _THEME_FILE;
 
 #define MSSTYLES_VERSION_V4 0x0004
 
+/* A system metrics font of a format 4 theme: its LOGFONTW as stored, kept
+ * apart from the metrics (Wine does not apply them; only EnumThemeProperties
+ * reports them). The property has dwValueLen 0 and lpValue the font. */
+struct v4_font
+{
+    struct v4_font *next;
+    THEME_PROPERTY property;
+    LOGFONTW font;
+};
+
 /* A value of a format 4 theme, as the text of a format 3 theme's ini. */
 struct v4_text
 {
@@ -102,6 +112,7 @@ typedef struct _THEME_FILE {
     HMODULE strings;
     WCHAR variant[MAX_THEME_CLASS_NAME];
     struct v4_text *texts;
+    struct v4_font *fonts;
 } THEME_FILE, *PTHEME_FILE;
 
 typedef struct _UXINI_FILE *PUXINI_FILE;
@@ -109,6 +120,7 @@ typedef struct _UXINI_FILE *PUXINI_FILE;
 HRESULT MSSTYLES_OpenThemeFile(LPCWSTR lpThemeFile, LPCWSTR pszColorName, LPCWSTR pszSizeName, PTHEME_FILE *tf);
 void MSSTYLES_CloseThemeFile(PTHEME_FILE tf);
 HRESULT MSSTYLES_SetActiveTheme(PTHEME_FILE tf, BOOL setMetrics);
+void MSSTYLES_ParseThemeFile(PTHEME_FILE tf);
 PTHEME_CLASS MSSTYLES_OpenThemeClass(LPCWSTR pszAppName, LPCWSTR pszClassList, UINT dpi);
 PTHEME_CLASS MSSTYLES_OpenThemeClassFromFile(PTHEME_FILE theme, LPCWSTR pszAppName, LPCWSTR pszClassList, UINT dpi);
 HRESULT MSSTYLES_CloseThemeClass(PTHEME_CLASS tc);

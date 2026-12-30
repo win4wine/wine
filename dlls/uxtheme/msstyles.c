@@ -241,6 +241,12 @@ void MSSTYLES_CloseThemeFile(PTHEME_FILE tf)
                 tf->texts = text->next;
                 free(text);
             }
+            while (tf->fonts)
+            {
+                struct v4_font *font = tf->fonts;
+                tf->fonts = font->next;
+                free(font);
+            }
             if (tf->version == MSSTYLES_VERSION_V4)
             {
                 free(tf->pszAvailColors);
@@ -288,6 +294,21 @@ HRESULT MSSTYLES_SetActiveTheme(PTHEME_FILE tf, BOOL setMetrics)
 	}
     }
     return S_OK;
+}
+
+/***********************************************************************
+ *      MSSTYLES_ParseThemeFile
+ *
+ * Read the classes and system metrics of a theme file that need not be the
+ * active theme, without changing the system's metrics.
+ */
+void MSSTYLES_ParseThemeFile(PTHEME_FILE tf)
+{
+    if (tf->classes || tf->metrics || tf->fonts) return;
+    if (tf->version == MSSTYLES_VERSION_V4)
+        MSSTYLES_ParseThemeV4(tf, FALSE);
+    else
+        MSSTYLES_ParseThemeIni(tf, FALSE);
 }
 
 /***********************************************************************
@@ -1372,7 +1393,7 @@ PTHEME_CLASS MSSTYLES_OpenThemeClassFromFile(PTHEME_FILE theme, LPCWSTR pszAppNa
 
     if(!theme) return NULL;
     if(!theme->classes && theme != tfActiveTheme)
-        MSSTYLES_ParseThemeIni(theme, FALSE);
+        MSSTYLES_ParseThemeFile(theme);
     if(!theme->classes) {
 	return NULL;
     }
@@ -2257,6 +2278,20 @@ static void MSSTYLES_ParseThemeV4(PTHEME_FILE tf, BOOL setMetrics)
         if (!rec->resource) p += (rec->size + 7) & ~7;
         if (p > end) break;
         if (rec->class < 0 || rec->class >= count) continue;
+        if (rec->type == TMT_FONT && !rec->resource && rec->size >= sizeof(LOGFONTW) &&
+            !lstrcmpiW(names[rec->class], L"sysmetrics"))
+        {
+            struct v4_font *font = calloc(1, sizeof(*font));
+            if (!font) break;
+            font->property.iPrimitiveType = TMT_FONT;
+            font->property.iPropertyId = rec->id;
+            font->property.origin = PO_GLOBAL;
+            memcpy(&font->font, data, sizeof(LOGFONTW));
+            font->property.lpValue = (const WCHAR *)&font->font;
+            font->next = tf->fonts;
+            tf->fonts = font;
+            continue;
+        }
         if (!format_v4_value(tf, rec, data, text, ARRAY_SIZE(text))) continue;
         if (!(value = add_v4_text(tf, text))) break;
 

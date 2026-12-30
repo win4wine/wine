@@ -44,6 +44,7 @@
 62 stub -noname ServerClearStockObjects
 63 stub -noname MarkSelection
 65 stdcall -noname SetSystemVisualStyle(wstr wstr wstr long)
+69 stdcall -noname EnumThemeProperties(ptr)
 73 stdcall -noname IsThemeActiveByPolicy()
 95 stdcall GetImmersiveColorFromColorSetEx(long long long long)
 96 stdcall -noname GetImmersiveColorTypeFromName(wstr)
@@ -97,7 +98,7 @@
 59 stdcall GetThemeInt(ptr long long long ptr)
 67 stdcall GetThemeIntList(ptr long long long ptr)
 68 stdcall GetThemeMargins(ptr ptr long long long ptr ptr)
-69 stdcall GetThemeMetric(ptr ptr long long long ptr)
+@ stdcall GetThemeMetric(ptr ptr long long long ptr)
 70 stdcall GetThemePartSize(ptr ptr long long ptr long ptr)
 71 stdcall GetThemePosition(ptr long long long ptr)
 72 stdcall GetThemePropertyOrigin(ptr long long long ptr)
