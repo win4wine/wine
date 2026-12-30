@@ -86,6 +86,7 @@ extern void actctx_init(void);
 extern void locale_init(void);
 extern void init_user_process_params(void);
 extern ULONG get_resource_lcids( LANGID *langs, ULONG size, LCID lcid );
+extern void WINAPI __wine_forget_module( const void *base );
 
 /* module handling */
 extern FARPROC RELAY_GetProcAddress( HMODULE module, const IMAGE_EXPORT_DIRECTORY *exports,

@@ -37,6 +37,8 @@
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(heap);
+
+extern void WINAPI __wine_forget_module( const void *base );
 WINE_DECLARE_DEBUG_CHANNEL(virtual);
 WINE_DECLARE_DEBUG_CHANNEL(globalmem);
 
@@ -393,6 +395,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH UnmapViewOfFile( const void *addr )
             return FALSE;
         }
     }
+    __wine_forget_module( addr );  /* it may be a module loaded as a data file */
     return set_ntstatus( NtUnmapViewOfSection( GetCurrentProcess(), (void *)addr ));
 }
 
