@@ -2841,6 +2841,23 @@ static struct list gdi_font_list = LIST_INIT( gdi_font_list );
 static struct list unused_gdi_font_list = LIST_INIT( unused_gdi_font_list );
 static unsigned int unused_font_count;
 #define UNUSED_CACHE_SIZE 10
+#define UNUSED_CACHE_SIZE_EXTERNAL 48
+
+/* win4wine: fonts are kept for longer than in Wine, so those that were chosen
+ * before a font was added or removed must not be found any more */
+static LONG current_font_serial(void)
+{
+    return win4wine_external_shell() ? ReadAcquire( &font_list_serial ) : 0;
+}
+
+/* the same for what is drawn with the font that is selected in a DC */
+LONG get_dc_font_serial( DC *dc )
+{
+    PHYSDEV dev = find_dc_driver( dc, &font_driver );
+    struct font_physdev *physdev = dev ? get_font_dev( dev ) : NULL;
+
+    return physdev && physdev->font ? physdev->font->list_serial : 0;
+}
 
 static BOOL fontcmp( const struct gdi_font *font, DWORD hash, const LOGFONTW *lf,
                      const FMAT2 *matrix, BOOL can_use_bitmap )
@@ -2891,10 +2908,12 @@ static struct gdi_font *find_cached_gdi_font( const LOGFONTW *lf, const FMAT2 *m
 {
     struct gdi_font *font;
     DWORD hash = hash_font( lf, matrix, can_use_bitmap );
+    LONG serial = current_font_serial();
 
     /* try the in-use list */
     LIST_FOR_EACH_ENTRY( font, &gdi_font_list, struct gdi_font, entry )
     {
+        if (font->list_serial != serial) continue;
         if (fontcmp( font, hash, lf, matrix, can_use_bitmap )) continue;
         list_remove( &font->entry );
         list_add_head( &gdi_font_list, &font->entry );
@@ -2919,7 +2938,7 @@ static void release_gdi_font( struct gdi_font *font )
     if (!--font->refcount)
     {
         list_add_head( &unused_gdi_font_list, &font->unused_entry );
-        if (unused_font_count > UNUSED_CACHE_SIZE)
+        if (unused_font_count > (win4wine_external_shell() ? UNUSED_CACHE_SIZE_EXTERNAL : UNUSED_CACHE_SIZE))
         {
             font = LIST_ENTRY( list_tail( &unused_gdi_font_list ), struct gdi_font, unused_entry );
             TRACE( "freeing %p\n", font );
@@ -4634,6 +4653,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
     CHARSETINFO csi;
     const WCHAR *orig_name = NULL;
     BOOL substituted = FALSE;
+    LONG serial = current_font_serial();  /* before a face is looked for */
 
     static const WCHAR symbolW[] = {'S','y','m','b','o','l',0};
 
@@ -4658,6 +4678,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
 
     font = create_gdi_font( face, orig_name, lf );
     font->use_logfont_name = substituted;
+    font->list_serial = serial;
     font->matrix = dcmat;
     font->can_use_bitmap = can_use_bitmap;
     if (!csi.fs.fsCsb[0]) get_nearest_charset( face->family->family_name, face, &csi );

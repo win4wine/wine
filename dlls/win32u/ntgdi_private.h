@@ -232,6 +232,7 @@ extern const struct gdi_dc_funcs null_driver;
 extern const struct gdi_dc_funcs dib_driver;
 extern const struct gdi_dc_funcs path_driver;
 extern const struct gdi_dc_funcs font_driver;
+extern LONG get_dc_font_serial( DC *dc );
 extern const struct gdi_dc_funcs *get_display_driver(void);
 extern void init_display_driver(void);
 
@@ -271,6 +272,7 @@ struct gdi_font
     struct list            child_fonts;
     DWORD                  handle;
     DWORD                  cache_num;
+    LONG                   list_serial; /* win4wine: font_list_serial when the font was chosen */
     DWORD                  hash;
     UINT                   charset;
     UINT                   codepage;
