@@ -186,7 +186,10 @@ static void query_global_stats(IRP *irp, const MIB_IF_ROW2 *netdev)
 /* IOCTL_NDIS_RESERVED7: Windows XP's connection status asks for several OIDs
  * at once, a list of OIDs, and gets each value as the OID, its size and the
  * value, one after another. An OID with OID_OPTIONAL is left out when there
- * is no value; another one fails the request. (Measured on Windows XP.) */
+ * is no value; another one fails the request. (Measured on Windows XP.)
+ * IOCTL_NDIS_QUERY_SELECTED_STATS, which Windows 2000's connection status
+ * asks, takes the same list and answers the same NDIS_STATISTICS_VALUE
+ * entries (ntddndis.h). */
 static void query_selected_stats( IRP *irp, const MIB_IF_ROW2 *netdev )
 {
     IO_STACK_LOCATION *irpsp = IoGetCurrentIrpStackLocation( irp );
@@ -312,6 +315,7 @@ static NTSTATUS WINAPI ndis_ioctl(DEVICE_OBJECT *device, IRP *irp)
     switch (irpsp->Parameters.DeviceIoControl.IoControlCode)
     {
     case IOCTL_NDIS_QUERY_GLOBAL_STATS:
+    case IOCTL_NDIS_QUERY_SELECTED_STATS:
     case IOCTL_NDIS_RESERVED7:
         if ((status = start_stats( irp, netdev )) == STATUS_PENDING) return status;
         irp->IoStatus.Status = status;
