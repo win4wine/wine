@@ -4439,6 +4439,16 @@ NTSTATUS open_unix_file( HANDLE *handle, const char *unix_name, ACCESS_MASK acce
 }
 
 
+/* Whether NAME is a drive's DOS device, \??\X:. */
+static BOOL is_drive_device( const UNICODE_STRING *name )
+{
+    const WCHAR *p = name->Buffer;
+
+    return p && name->Length == 6 * sizeof(WCHAR) && p[0] == '\\' && p[1] == '?' && p[2] == '?' &&
+           p[3] == '\\' && ((p[4] | 0x20) >= 'a' && (p[4] | 0x20) <= 'z') && p[5] == ':';
+}
+
+
 /******************************************************************************
  *              NtCreateFile   (NTDLL.@)
  */
@@ -4495,6 +4505,14 @@ NTSTATUS WINAPI NtCreateFile( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBU
         name_hidden = is_hidden_file( unix_name );
         status = open_unix_file( handle, unix_name, access, &new_attr, attributes,
                                  sharing, disposition, options, ea_buffer, ea_length );
+        /* A drive (\\.\X:) whose Unix device the user may not open, such as a
+         * disc image's loop device: mountmgr's device for the drive, which its
+         * DOS name links to, answers the requests made of the drive (eject). */
+        if (status == STATUS_ACCESS_DENIED && disposition == FILE_OPEN && is_drive_device( new_attr.ObjectName ))
+        {
+            status = server_open_file_object( handle, access, &new_attr, sharing, options );
+            TRACE( "%s: the drive's device, status %x\n", debugstr_us(new_attr.ObjectName), status );
+        }
     }
     else WARN( "%s not found (%x)\n", debugstr_us(attr->ObjectName), status );
 

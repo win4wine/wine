@@ -2016,6 +2016,14 @@ done:
     return status;
 }
 
+/* Whether the device is a disc image: a loop device that is a CD or DVD drive.
+ * Called within device_section. */
+static BOOL is_disc_image( const struct disk_device *dev )
+{
+    return (dev->type == DEVICE_CDROM || dev->type == DEVICE_DVD) && dev->unix_device &&
+           !strncmp( dev->unix_device, "/dev/loop", 9 );
+}
+
 /* Eject a disc image: a loop device that UDisks2 follows as a CD or DVD drive.
  * Unmount it and delete the loop device, with UDisks2, which lets the user of
  * the session do both without a password; the drive goes with the device.
@@ -2030,8 +2038,7 @@ static NTSTATUS eject_disc_image( struct disk_device *dev )
     NTSTATUS status = STATUS_NOT_SUPPORTED;
 
     EnterCriticalSection( &device_section );
-    if ((dev->type == DEVICE_CDROM || dev->type == DEVICE_DVD) && dev->unix_device &&
-        !strncmp( dev->unix_device, "/dev/loop", 9 ))
+    if (is_disc_image( dev ))
     {
         device = strdup( dev->unix_device );
         mounted = dev->volume && dev->volume->unix_mount;
@@ -2197,9 +2204,10 @@ static NTSTATUS WINAPI disk_ioctl( DEVICE_OBJECT *device, IRP *irp )
     }
     case IOCTL_DISK_MEDIA_REMOVAL:
     case IOCTL_STORAGE_MEDIA_REMOVAL:
-        /* XP's shell allows the removal of a stick before it ejects it. There
-         * is no lock to open or close. */
-        if (dev->hotplug.bus)
+        /* XP's shell allows the removal of a stick before it ejects it, and
+         * ReactOS's that of a stick or a disc image. There is no lock to open
+         * or close. */
+        if (dev->hotplug.bus || is_disc_image( dev ))
         {
             status = STATUS_SUCCESS;
             break;
@@ -2260,6 +2268,14 @@ static NTSTATUS WINAPI disk_ioctl( DEVICE_OBJECT *device, IRP *irp )
     case FSCTL_DISMOUNT_VOLUME:
     {
         struct dismount_params params = {0};
+
+        /* ReactOS's shell dismounts the volume before it ejects it: the eject
+         * unmounts a stick or a disc image (eject_stick, eject_disc_image). */
+        if (dev->hotplug.bus || is_disc_image( dev ))
+        {
+            status = STATUS_SUCCESS;
+            break;
+        }
 
         if (!dev->volume || !dev->volume->unix_mount)
         {
