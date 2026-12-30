@@ -275,4 +275,7 @@ typedef struct
 
 WCHAR *shell_get_resource_string(UINT id);
 
+/* win4wine: Windows 7's shell32.dll.mui in its shell session (control.c) */
+HMODULE win7_shell32_resources(void);
+
 #endif
