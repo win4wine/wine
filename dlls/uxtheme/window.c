@@ -463,6 +463,11 @@ static void caption_region_update(HWND hwnd, HTHEME theme, const RECT *caption, 
             if (area && CombineRgn(area, current, NULL, RGN_COPY) != ERROR)
             {
                 OffsetRgn(area, window.left - origin.x, window.top - origin.y);
+                /* The children too, in their next paint: one that painted before the
+                 * region had grown painted nothing there, and counted as painted.
+                 * Office's toolbars do so on WM_ACTIVATEAPP, which comes while the
+                 * window is being restored and still has its minimized shape. */
+                RedrawWindow(hwnd, NULL, area, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
                 /* only the menu bar and the like: the caller paints the themed frame */
                 region->painting = paint;
                 RedrawWindow(hwnd, NULL, area, RDW_INVALIDATE | RDW_FRAME | RDW_NOCHILDREN | RDW_ERASENOW);
