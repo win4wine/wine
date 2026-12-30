@@ -21,12 +21,21 @@
 #include "windef.h"
 #include "winbase.h"
 #include "winternl.h"
+#include "wingdi.h"
+#include "winuser.h"
 #include "winnls.h"
 #include "lmcons.h"
 #include "wtsapi32.h"
+#include "wine/win4wine.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(wtsapi);
+
+static BOOL is_current_session(DWORD id)
+{
+    DWORD current;
+    return id == WTS_CURRENT_SESSION || (ProcessIdToSessionId(GetCurrentProcessId(), &current) && id == current);
+}
 
 
 /************************************************************
@@ -60,6 +69,19 @@ BOOL WINAPI WTSConnectSessionW(ULONG LogonId, ULONG TargetLogonId, PWSTR pPasswo
  */
 BOOL WINAPI WTSDisconnectSession(HANDLE hServer, DWORD SessionId, BOOL bWait)
 {
+    HMODULE winsta;
+    BOOLEAN (WINAPI *disconnect)(HANDLE,ULONG,BOOLEAN);
+    BOOL ret = FALSE;
+
+    if (win4wine_external_shell() && !hServer && is_current_session(SessionId) &&
+        (winsta = LoadLibraryW(L"winsta.dll")))
+    {
+        /* locks the screen and shows the logon screen, as "Switch User" does */
+        if ((disconnect = (void *)GetProcAddress(winsta, "WinStationDisconnect")))
+            ret = disconnect(NULL, WTS_CURRENT_SESSION, bWait);
+        FreeLibrary(winsta);
+        return ret;
+    }
     FIXME("Stub %p 0x%08lx %d\n", hServer, SessionId, bWait);
     return TRUE;
 }
@@ -405,6 +427,8 @@ BOOL WINAPI WTSFreeMemoryExW(WTS_TYPE_CLASS type, void *ptr, ULONG nmemb)
  */
 BOOL WINAPI WTSLogoffSession(HANDLE hserver, DWORD session_id, BOOL bwait)
 {
+    if (win4wine_external_shell() && !hserver && is_current_session(session_id))
+        return ExitWindowsEx(EWX_LOGOFF, 0);
     FIXME("(%p, 0x%lx, %d): stub\n", hserver, session_id, bwait);
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return FALSE;
@@ -562,6 +586,17 @@ BOOL WINAPI WTSQuerySessionInformationW(HANDLE server, DWORD session_id, WTS_INF
         *state = WTSActive;
         *buffer = (WCHAR *)state;
         *count = sizeof(*state);
+        return TRUE;
+    }
+
+    if (class == WTSClientName)
+    {
+        /* the console's session has no client */
+        WCHAR *name;
+
+        if (!(name = calloc(1, sizeof(*name)))) return FALSE;
+        *buffer = name;
+        *count = sizeof(*name);
         return TRUE;
     }
 

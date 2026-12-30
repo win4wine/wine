@@ -1,6 +1,7 @@
 MODULE    = wtsapi32.dll
 IMPORTLIB = wtsapi32
 IMPORTS   = advapi32
+DELAYIMPORTS = user32
 
 SOURCES = \
 	wtsapi32.c

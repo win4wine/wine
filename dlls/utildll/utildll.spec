@@ -1,5 +1,5 @@
 @ stub AsyncDeviceEnumerate
-@ stub CachedGetUserFromSid
+@ stdcall CachedGetUserFromSid(ptr ptr ptr)
 @ stub CalculateDiffTime
 @ stub CalculateElapsedTime
 @ stub CompareElapsedTime
@@ -14,7 +14,7 @@
 @ stub GetSystemMessageA
 @ stub GetSystemMessageW
 @ stub GetUnknownString
-@ stub GetUserFromSid
+@ stdcall GetUserFromSid(ptr ptr long)
 @ stub HaveAnonymousUsersChanged
 @ stub InitializeAnonymousUserCompareList
 @ stub InstallModem

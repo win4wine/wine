@@ -19,6 +19,8 @@
  */
 #include <stdarg.h>
 
+#include "ntstatus.h"
+#define WIN32_NO_STATUS
 #include "windef.h"
 #include "winbase.h"
 #include "winternl.h"
@@ -123,14 +125,104 @@ BOOLEAN WINAPI WinStationGetAllProcesses( HANDLE server, ULONG level,
     return FALSE;
 }
 
+/* win4wine: the user of a Linux process, which Task Manager has among the others
+ * (ntdll adds them for it). Those of the system without an account here run as
+ * Windows' services do: root is SYSTEM, the others LOCAL SERVICE. */
+static BOOL get_unix_process_user( ULONG id, TOKEN_USER *user, DWORD size )
+{
+    static CRITICAL_SECTION section = { NULL, -1, 0, 0, 0, 0 };
+    static SYSTEM_WINE_UNIX_PROCESS *processes;
+    static ULONG count, last_tick;
+    SYSTEM_WINE_UNIX_PROCESS process = { 0 };
+    ULONG i, len = 0x10000;
+    NTSTATUS status;
+    HANDLE token;
+    DWORD domain_len, sid_len = size - sizeof(*user);
+    SID_NAME_USE use;
+    WCHAR domain[256];
+    BOOL ret;
+
+    if (!win4wine_external_shell()) return FALSE;
+    if (id >= 0x40000000) id -= 0x40000000; /* where a Windows process has the same */
+
+    EnterCriticalSection( &section );
+    /* it asks for one after the other */
+    if (!processes || GetTickCount() - last_tick > 500)
+    {
+        count = 0;
+        do
+        {
+            HeapFree( GetProcessHeap(), 0, processes );
+            len *= 2;
+            if (!(processes = HeapAlloc( GetProcessHeap(), 0, len ))) break;
+            status = NtQuerySystemInformation( SystemWineUnixProcessInformation, processes, len, &i );
+            if (!status) count = i / sizeof(*processes);
+        } while (status == STATUS_INFO_LENGTH_MISMATCH && len < 0x4000000);
+        last_tick = GetTickCount();
+    }
+    for (i = 0; i < count; i++) if (processes[i].ProcessId == id) process = processes[i];
+    LeaveCriticalSection( &section );
+    if (!process.ProcessId) return FALSE;
+
+    if (process.OwnUser)
+    {
+        if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return FALSE;
+        ret = GetTokenInformation( token, TokenUser, user, size, &len );
+        CloseHandle( token );
+        return ret;
+    }
+    user->User.Sid = user + 1;
+    domain_len = ARRAY_SIZE(domain);
+    if (!wcscmp( process.UserName, L"root" ))
+        return CreateWellKnownSid( WinLocalSystemSid, NULL, user->User.Sid, &sid_len );
+    if (LookupAccountNameW( NULL, process.UserName, user->User.Sid, &sid_len, domain, &domain_len, &use ) &&
+        use == SidTypeUser)
+        return TRUE;
+    sid_len = size - sizeof(*user);
+    return CreateWellKnownSid( WinLocalServiceSid, NULL, user->User.Sid, &sid_len );
+}
+
 BOOLEAN WINAPI WinStationGetProcessSid( HANDLE server, ULONG process_id, FILETIME process_start_time,
                                         PVOID process_user_sid, PULONG sid_size )
 {
-    FIXME( "(%p, %ld, %I64x, %p, %p): stub\n", server, process_id,
+    char buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    TOKEN_USER *user = (TOKEN_USER *)buffer;
+    HANDLE process, token;
+    DWORD len, size = 0;
+    BOOL ret = FALSE;
+
+    TRACE( "(%p, %ld, %I64x, %p, %p)\n", server, process_id,
            ((UINT64)process_start_time.dwHighDateTime << 32) | process_start_time.dwLowDateTime,
            process_user_sid, sid_size);
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
+
+    if (server)
+    {
+        SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+        return FALSE;
+    }
+    if ((process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id )))
+    {
+        if (OpenProcessToken( process, TOKEN_QUERY, &token ))
+        {
+            ret = GetTokenInformation( token, TokenUser, buffer, sizeof(buffer), &len );
+            CloseHandle( token );
+        }
+        CloseHandle( process );
+    }
+    if (!ret && !get_unix_process_user( process_id, user, sizeof(buffer) ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    size = GetLengthSid( user->User.Sid );
+    len = sid_size ? *sid_size : 0;
+    if (sid_size) *sid_size = size;
+    if (!process_user_sid || len < size)
+    {
+        SetLastError( ERROR_INSUFFICIENT_BUFFER );
+        return FALSE;
+    }
+    return CopySid( len, process_user_sid, user->User.Sid );
 }
 
 BOOL WINAPI WinStationVirtualOpen( PVOID a, PVOID b, PVOID c )
