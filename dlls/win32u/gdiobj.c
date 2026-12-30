@@ -702,6 +702,10 @@ static void init_stock_objects( unsigned int dpi )
             default_gui = &JapaneseDefaultGuiFont;
         }
     }
+    /* win4wine: Windows 7's console properties take the OEM font for the raster
+     * fonts' face; the fallback for it was MS Gothic, which then had one size */
+    else if (win4wine_shell() == WIN4WINE_SHELL_WIN7 && deffonts->charset == SHIFTJIS_CHARSET)
+        oem_fixed = &JapaneseOEMFixedFont;
 
     /* slot 9 is not used for non-scaled stock objects */
     create_scaled_font( oem_fixed, dpi );

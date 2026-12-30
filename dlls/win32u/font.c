@@ -3564,6 +3564,8 @@ static BOOL get_face_enum_data( struct gdi_font_face *face, ENUMLOGFONTEXW *elf,
         ntm->ntmTm.ntmSizeEM = ntm->ntmTm.tmHeight - ntm->ntmTm.tmInternalLeading;
         ntm->ntmTm.ntmCellHeight = ntm->ntmTm.tmHeight;
         ntm->ntmTm.ntmAvgWidth = ntm->ntmTm.tmAveCharWidth;
+        /* no character of a bitmap font leaves its cell; Windows' console looks for this */
+        if (win4wine_external_shell()) font->ntmFlags |= NTM_NONNEGATIVE_AC;
     }
     ntm->ntmTm.ntmFlags = font->ntmFlags;
     ntm->ntmFontSig = font->fs;

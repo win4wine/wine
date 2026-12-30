@@ -2948,3 +2948,17 @@ found:
     *cs = charset_info[i];
     return TRUE;
 }
+
+/***********************************************************************
+ *           SetFontEnumeration    (GDI32.@)
+ *
+ * Undocumented; the console's property sheet (console.dll) calls it around
+ * its search for fonts and puts the former value back.
+ */
+DWORD WINAPI SetFontEnumeration( DWORD flags )
+{
+    static DWORD current;
+
+    TRACE( "%#lx\n", flags );
+    return InterlockedExchange( (LONG *)&current, flags );
+}

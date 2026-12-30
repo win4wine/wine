@@ -598,7 +598,7 @@
 @ stdcall SetDIBitsToDevice(long long long long long long long long long ptr ptr long)
 @ stdcall SetDeviceGammaRamp(long ptr) NtGdiSetDeviceGammaRamp
 @ stdcall SetEnhMetaFileBits(long ptr)
-@ stub SetFontEnumeration
+@ stdcall SetFontEnumeration(long)
 @ stdcall SetGraphicsMode(long long)
 @ stdcall SetICMMode(long long)
 @ stdcall SetICMProfileA(long str)
