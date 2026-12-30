@@ -34,6 +34,7 @@
 #define WINE_MOUNTMGR_EXTENSIONS
 #include "ddk/mountmgr.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 #include "mprres.h"
 #include "wnetpriv.h"
 
@@ -2955,6 +2956,25 @@ DWORD WINAPI WNetGetUserW( LPCWSTR lpName, LPWSTR lpUserID, LPDWORD lpBufferSize
     return GetLastError();
 }
 
+/* A function of XP's mprui.dll, which shows its mpr.dll's dialogs, or NULL.
+ * The library stays loaded: the dialogs' libraries may keep windows. */
+static void *get_mprui_proc( const char *name )
+{
+    static HMODULE mprui;
+    HMODULE module;
+    void *proc;
+
+    if (!win4wine_external_shell()) return NULL;
+    if (!mprui && (module = LoadLibraryW(L"mprui.dll")) &&
+        InterlockedCompareExchangePointer((void **)&mprui, module, NULL))
+        FreeLibrary(module);
+    if (!mprui) return NULL;
+    if ((proc = GetProcAddress(mprui, name))) return proc;
+    /* Windows 2000's mprui.dll exports them without the prefix */
+    if (!strncmp(name, "MPRUI_", 6)) proc = GetProcAddress(mprui, name + 6);
+    return proc;
+}
+
 /*********************************************************************
  * WNetConnectionDialog [MPR.@]
  */
@@ -2990,6 +3010,14 @@ DWORD WINAPI WNetConnectionDialog1A( LPCONNECTDLGSTRUCTA lpConnDlgStruct )
  */
 DWORD WINAPI WNetConnectionDialog1W( LPCONNECTDLGSTRUCTW lpConnDlgStruct )
 {
+    DWORD (WINAPI *dialog)( LPCONNECTDLGSTRUCTW );
+
+    if ((dialog = get_mprui_proc("MPRUI_WNetConnectionDialog1W")))
+    {
+        TRACE("(%p)\n", lpConnDlgStruct);
+        return dialog(lpConnDlgStruct);
+    }
+
     FIXME( "(%p): stub\n", lpConnDlgStruct );
 
     SetLastError(WN_NO_NETWORK);
@@ -3001,6 +3029,14 @@ DWORD WINAPI WNetConnectionDialog1W( LPCONNECTDLGSTRUCTW lpConnDlgStruct )
  */
 DWORD WINAPI WNetDisconnectDialog( HWND hwnd, DWORD dwType )
 {
+    DWORD (WINAPI *dialog)( HWND, DWORD );
+
+    if ((dialog = get_mprui_proc("MPRUI_WNetDisconnectDialog")))
+    {
+        TRACE("(%p, %08lX)\n", hwnd, dwType);
+        return dialog(hwnd, dwType);
+    }
+
     FIXME( "(%p, %08lX): stub\n", hwnd, dwType );
 
     SetLastError(WN_NO_NETWORK);
@@ -3023,6 +3059,14 @@ DWORD WINAPI WNetDisconnectDialog1A( LPDISCDLGSTRUCTA lpConnDlgStruct )
  */
 DWORD WINAPI WNetDisconnectDialog1W( LPDISCDLGSTRUCTW lpConnDlgStruct )
 {
+    DWORD (WINAPI *dialog)( LPDISCDLGSTRUCTW );
+
+    if ((dialog = get_mprui_proc("MPRUI_WNetDisconnectDialog1W")))
+    {
+        TRACE("(%p)\n", lpConnDlgStruct);
+        return dialog(lpConnDlgStruct);
+    }
+
     FIXME( "(%p): stub\n", lpConnDlgStruct );
 
     SetLastError(WN_NO_NETWORK);
