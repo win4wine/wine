@@ -247,6 +247,29 @@ static BYTE * ICO_GetIconDirectory( LPBYTE peimage, LPicoICONDIR* lplpiID, ULONG
  *  failure:0;
  *  success: number of icons in file (nIcons = 0) or nr of icons retrieved
  */
+/* win4wine: the MUI file of a language neutral module, <dir>\<UI language>\<name>.mui (or
+ * en-US's), as ntdll finds its resources (Wine patch ntdll-mui-files): Windows 7 keeps some modules' icons
+ * only there (icardres.dll, Windows CardSpace's Control Panel icon), and the icon is
+ * extracted from it as Windows does. FALSE without one. */
+static BOOL get_mui_icon_file( const WCHAR *path, WCHAR *mui, DWORD size )
+{
+    const WCHAR *file = wcsrchr( path, '\\' );
+    WCHAR language[LOCALE_NAME_MAX_LENGTH];
+    unsigned int i;
+
+    if (!file) return FALSE;
+    for (i = 0; i < 2; i++)
+    {
+        if (i == 0 && !LCIDToLocaleName( MAKELCID( GetUserDefaultUILanguage(), SORT_DEFAULT ), language,
+                                         ARRAY_SIZE(language), 0 ))
+            continue;
+        if (i == 1) lstrcpyW( language, L"en-US" );
+        if (swprintf( mui, size, L"%.*s\\%s%s.mui", (int)(file - path), path, language, file ) < 0) continue;
+        if (GetFileAttributesW( mui ) != INVALID_FILE_ATTRIBUTES) return TRUE;
+    }
+    return FALSE;
+}
+
 static UINT ICO_ExtractIconExW(
 	LPCWSTR lpszExeFileName,
 	HICON * RetPtr,
@@ -268,6 +291,7 @@ static UINT ICO_ExtractIconExW(
 	DWORD		fsizeh,fsizel;
         WCHAR		szExePath[MAX_PATH];
         DWORD		dwSearchReturn;
+        BOOL		tried_mui = FALSE;
 
 	TRACE("%s, %d, %d %p 0x%08x\n", debugstr_w(lpszExeFileName), nIconIndex, nIcons, pIconId, flags);
 
@@ -278,6 +302,7 @@ static UINT ICO_ExtractIconExW(
             return -1;
         }
 
+map:
 	hFile = CreateFileW(szExePath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, 0);
 	if (hFile == INVALID_HANDLE_VALUE) return ret;
 	fsizel = GetFileSize(hFile,&fsizeh);
@@ -423,6 +448,16 @@ static UINT ICO_ExtractIconExW(
 	  /* search for the group icon directory */
 	  if (!(icongroupresdir = find_entry_by_id(rootresdir, LOWORD(RT_GROUP_ICON), rootresdir)))
 	  {
+	    WCHAR mui[MAX_PATH];
+
+	    if (!tried_mui && get_mui_icon_file( szExePath, mui, ARRAY_SIZE(mui) ))
+	    {
+	      TRACE("icons from %s\n", debugstr_w(mui));
+	      UnmapViewOfFile( peimage );
+	      lstrcpyW( szExePath, mui );
+	      tried_mui = TRUE;
+	      goto map;
+	    }
 	    WARN("No Icongroupresourcedirectory!\n");
 	    goto end;		/* failure */
 	  }
