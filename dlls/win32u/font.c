@@ -3803,16 +3803,97 @@ static UINT get_glyph_index( struct gdi_font *font, UINT glyph )
     return glyph;
 }
 
+
+/***********************************************************************
+ *           EUDC glyph substitution
+ *
+ * The state lives here because the substitution sits in the glyph
+ * index resolution below; the entry points and the loader are defined
+ * with the EUDC section near the end of this file. A process starts
+ * with EUDC enabled when the session carries a default EUDC font;
+ * eudc_init_once performs that one-time load (it must only run where
+ * font_lock is not held: add_font_resource takes the lock).
+ */
+static BOOL eudc_enabled;
+static DWORD eudc_timestamp;
+static WCHAR *eudc_loaded_file;
+static void eudc_init_once(void);
+
+static struct gdi_font *get_eudc_child_font( struct gdi_font *font )
+{
+    static const WCHAR eudcW[] = {'E','U','D','C',0};
+    FONTSIGNATURE fs = {{0}};
+    struct gdi_font *child;
+    struct gdi_font_face *face;
+    LOGFONTW lf = font->lf;
+
+    LIST_FOR_EACH_ENTRY( child, &font->child_fonts, struct gdi_font, entry )
+        if (child->eudc) return child;
+
+    /* Windows realizes the EUDC font by cell height: a positive
+       lfHeight asks for the height at which the EUDC font's own
+       ascent + descent span the base font's cell height. The otm is
+       filled lazily by the backend, so make sure it is there. */
+    if (!font->otm.otmSize) font_funcs->set_outline_text_metrics( font );
+    lf.lfHeight = font->otm.otmTextMetrics.tmHeight;
+    if (lf.lfHeight <= 0)
+        lf.lfHeight = font->lf.lfHeight < 0 ? -font->lf.lfHeight : font->lf.lfHeight;
+    if (lf.lfHeight <= 0) return NULL;
+    if (!(face = find_matching_face_by_name( eudcW, NULL, &lf, fs, FALSE, NULL ))) return NULL;
+    if (!(child = create_gdi_font( face, eudcW, &lf ))) return NULL;
+    child->matrix = font->matrix;
+    child->can_use_bitmap = font->can_use_bitmap;
+    child->scale_y = font->scale_y;
+    child->aveWidth = font->aveWidth;
+    child->charset = font->charset;
+    child->codepage = font->codepage;
+    child->base_font = font;
+    child->eudc = TRUE;
+    list_add_tail( &font->child_fonts, &child->entry );
+    TRACE( "created EUDC child font %p for base %p\n", child, font );
+    return child;
+}
+
+static UINT get_glyph_index_eudc( struct gdi_font **font, UINT glyph )
+{
+    struct gdi_font *child;
+    GLYPHMETRICS gm;
+    ABC abc;
+    UINT index = glyph;
+
+    if (glyph < 0xe000 || glyph > 0xf8ff) return 0;
+    if ((*font)->codepage == CP_SYMBOL || (*font)->eudc) return 0;
+    if (!(child = get_eudc_child_font( *font ))) return 0;
+    if (!child->private && !font_funcs->load_font( child )) return 0;
+    if (!font_funcs->get_glyph_index( child, &index, TRUE ) || !index) return 0;
+    /* A code point the user never registered carries neither an
+       advance nor an outline in the editor's file format; Windows
+       leaves such characters to the base font instead of substituting
+       an empty glyph. */
+    if (!get_gdi_font_glyph_metrics( child, index, &gm, &abc ))
+    {
+        if (font_funcs->get_glyph_outline( child, index, GGO_METRICS, &gm, &abc,
+                                           0, NULL, NULL, FALSE ) == GDI_ERROR)
+            return 0;
+        set_gdi_font_glyph_metrics( child, index, &gm, &abc );
+    }
+    if (!gm.gmCellIncX && gm.gmBlackBoxX <= 1 && gm.gmBlackBoxY <= 1) return 0;
+    *font = child;
+    return index;
+}
+
 static UINT get_glyph_index_linked( struct gdi_font **font, UINT glyph )
 {
     struct gdi_font *child;
     UINT res;
 
+    if (eudc_enabled && (res = get_glyph_index_eudc( font, glyph ))) return res;
     if ((res = get_glyph_index( *font, glyph ))) return res;
     if (glyph < 32) return 0;  /* don't check linked fonts for control characters */
 
     LIST_FOR_EACH_ENTRY( child, &(*font)->child_fonts, struct gdi_font, entry )
     {
+        if (child->eudc) continue;  /* EUDC serves only via get_glyph_index_eudc */
         if (!child->private && !font_funcs->load_font( child )) continue;
         if ((res = get_glyph_index( child, glyph )))
         {
@@ -3821,6 +3902,45 @@ static UINT get_glyph_index_linked( struct gdi_font **font, UINT glyph )
         }
     }
     return 0;
+}
+
+
+/* The Windows rasterizer bounds a glyph to the font's ascent/descent
+   band; ink outside it is not drawn. FreeType returns the full ink
+   box, so clip a substituted EUDC glyph to the band explicitly. */
+static DWORD eudc_clip_glyph( struct gdi_font *font, UINT format, GLYPHMETRICS *gm,
+                              void *buf, DWORD ret )
+{
+    INT ascent, descent;
+    INT clip_top = 0, clip_bottom = 0;
+    DWORD stride;
+
+    if (!font->otm.otmSize) font_funcs->set_outline_text_metrics( font );
+    ascent = font->otm.otmTextMetrics.tmAscent;
+    descent = font->otm.otmTextMetrics.tmDescent;
+    if (!gm->gmBlackBoxY) return ret;
+    if (gm->gmptGlyphOrigin.y > ascent)
+        clip_top = min( gm->gmptGlyphOrigin.y - ascent, (INT)gm->gmBlackBoxY );
+    if (gm->gmptGlyphOrigin.y - (INT)gm->gmBlackBoxY < -descent)
+        clip_bottom = min( -descent - (gm->gmptGlyphOrigin.y - (INT)gm->gmBlackBoxY),
+                           (INT)gm->gmBlackBoxY - clip_top );
+    if (!clip_top && !clip_bottom) return ret;
+
+    gm->gmBlackBoxY -= clip_top + clip_bottom;
+    gm->gmptGlyphOrigin.y -= clip_top;
+    if (!gm->gmBlackBoxY)
+    {
+        gm->gmBlackBoxX = 0;
+        gm->gmptGlyphOrigin.x = 0;
+        gm->gmptGlyphOrigin.y = 0;
+        return 0;
+    }
+    if (!buf) return ret;
+    if (format == GGO_BITMAP) stride = ((gm->gmBlackBoxX + 31) >> 5) << 2;
+    else stride = (gm->gmBlackBoxX + 3) & ~(DWORD)3;
+    if (clip_top && ret >= (DWORD)(clip_top + gm->gmBlackBoxY) * stride)
+        memmove( buf, (BYTE *)buf + clip_top * stride, gm->gmBlackBoxY * stride );
+    return gm->gmBlackBoxY * stride;
 }
 
 static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
@@ -3832,6 +3952,7 @@ static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
     DWORD ret = 1;
     UINT index = glyph;
     BOOL tategaki = (*get_gdi_font_name( font ) == '@');
+    BOOL eudc_sub = FALSE;
 
     if (format & GGO_GLYPH_INDEX)
     {
@@ -3845,7 +3966,10 @@ static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
     }
     else
     {
+        struct gdi_font *base_font = font;
+
         index = get_glyph_index_linked( &font, glyph );
+        eudc_sub = (font != base_font && font->eudc);
         if (tategaki)
         {
             UINT orig = index;
@@ -3864,6 +3988,9 @@ static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
 
     if (format == GGO_METRICS && !mat)
         set_gdi_font_glyph_metrics( font, index, &gm, &abc );
+
+    if (eudc_sub && format != GGO_NATIVE && format != GGO_BEZIER)
+        ret = eudc_clip_glyph( font, format, &gm, buf, ret );
 
 done:
     if (gm_ret) *gm_ret = gm;
@@ -5326,6 +5453,7 @@ BOOL WINAPI NtGdiGetTextExtentExW( HDC hdc, const WCHAR *str, INT count, INT max
     BOOL ret;
     INT buffer[256], *pos = dxs;
 
+    eudc_init_once();
     if (count < 0) return FALSE;
 
     dc = get_dc_ptr(hdc);
@@ -5509,6 +5637,8 @@ BOOL WINAPI NtGdiGetCharWidthW( HDC hdc, UINT first, UINT last, WCHAR *chars,
     BOOL ret;
     PHYSDEV dev;
     DC *dc;
+
+    eudc_init_once();
 
     if (flags & NTGDI_GETCHARWIDTH_INDICES)
     {
@@ -5900,6 +6030,8 @@ BOOL WINAPI NtGdiExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lpr
     INT breakRem;
     static int quietfixme = 0;
 
+    eudc_init_once();
+
     if (!dc) return FALSE;
     if (count > INT_MAX) return FALSE;
 
@@ -6255,6 +6387,8 @@ BOOL WINAPI NtGdiGetCharABCWidthsW( HDC hdc, UINT first, UINT last, WCHAR *chars
     unsigned int i, count = last;
     BOOL ret;
 
+    eudc_init_once();
+
     if (!dc) return FALSE;
 
     if (!buffer)
@@ -6318,6 +6452,8 @@ DWORD WINAPI NtGdiGetGlyphOutline( HDC hdc, UINT ch, UINT format, GLYPHMETRICS *
     DC *dc;
     DWORD ret;
     PHYSDEV dev;
+
+    eudc_init_once();
 
     TRACE( "(%p, %04x, %04x, %p, %d, %p, %p)\n", hdc, ch, format, metrics, size, buffer, mat2 );
 
@@ -6827,10 +6963,6 @@ static HKEY open_hkcu(void)
  * timestamp counts the loads, which is what callers of
  * GetEUDCTimeStamp compare to notice the font changed.
  */
-static BOOL eudc_enabled;
-static DWORD eudc_timestamp;
-static WCHAR *eudc_loaded_file;
-
 static void eudc_load_font(void)
 {
     static const WCHAR value_nameW[] = {'S','y','s','t','e','m','D','e','f','a','u','l','t',
@@ -6872,12 +7004,27 @@ static void eudc_load_font(void)
     NtClose( hkey );
 }
 
+static void eudc_init(void)
+{
+    /* A process starts with EUDC enabled when the session carries a
+       default EUDC font; EnableEUDC only toggles the state after. */
+    eudc_load_font();
+    if (eudc_loaded_file) eudc_enabled = TRUE;
+}
+
+static void eudc_init_once(void)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once( &once, eudc_init );
+}
+
 /***********************************************************************
  *             NtGdiEnableEudc   (win32u.@)
  */
 BOOL WINAPI NtGdiEnableEudc( BOOL enable )
 {
     TRACE( "(%d)\n", enable );
+    eudc_init_once();
     if (enable && !eudc_enabled) eudc_load_font();
     eudc_enabled = enable;
     return TRUE;
@@ -6888,13 +7035,13 @@ BOOL WINAPI NtGdiEnableEudc( BOOL enable )
  */
 DWORD WINAPI NtGdiGetEudcTimeStampEx( WCHAR *file, UINT size )
 {
+    eudc_init_once();
     if (file && size && eudc_loaded_file)
     {
         lstrcpynW( file, eudc_loaded_file, size );
     }
     return eudc_timestamp;
 }
-
 
 /***********************************************************************
  *              font_init

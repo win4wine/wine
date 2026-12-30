@@ -292,6 +292,7 @@ struct gdi_font
     UINT                   fake_bold : 1;
     UINT                   scalable : 1;
     UINT                   use_logfont_name : 1;
+    UINT                   eudc : 1;
     struct gdi_font       *base_font;
     void                  *gsub_table;
     void                  *vert_feature;
