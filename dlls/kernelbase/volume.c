@@ -546,16 +546,34 @@ UINT WINAPI DECLSPEC_HOTPATCH GetLogicalDriveStringsW( UINT len, LPWSTR buffer )
 }
 
 
+/* Whether ROOT is a volume GUID path, \\?\Volume{...}\ (or \\.\Volume{...}\). */
+static BOOL is_volume_guid_path( LPCWSTR root )
+{
+    return root && root[0] == '\\' && root[1] == '\\' && (root[2] == '?' || root[2] == '.') &&
+           root[3] == '\\' && !wcsnicmp( root + 4, L"Volume{", 7 );
+}
+
 /***********************************************************************
  *           GetDriveTypeW   (kernelbase.@)
  */
 UINT WINAPI DECLSPEC_HOTPATCH GetDriveTypeW( LPCWSTR root )
 {
     FILE_FS_DEVICE_INFORMATION info;
+    WCHAR mount_points[MAX_PATH];
     IO_STATUS_BLOCK io;
     NTSTATUS status;
     HANDLE handle;
+    DWORD len;
     UINT ret;
+
+    /* Windows takes a volume GUID path as the root too, and gives the type of
+     * the volume it names. The queries below know drive letters only (the
+     * mount manager's is by the letter): the volume's first mount point
+     * stands for it. */
+    if (is_volume_guid_path( root ) &&
+        GetVolumePathNamesForVolumeNameW( root, mount_points, ARRAY_SIZE(mount_points), &len ) &&
+        mount_points[0])
+        root = mount_points;
 
     if (!open_device_root( root, &handle ))
     {
