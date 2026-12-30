@@ -1542,6 +1542,45 @@ static BOOL create_native_process( const WCHAR *app, WCHAR *cmdline, BOOL inheri
     return ret;
 }
 
+/* win4wine: start the desktop's process (explorer.exe /desktop, which the
+ * shell's first window would start and wait for) beside the services: it reads
+ * the fonts and the graphics cards while the services start. */
+static void win4wine_start_desktop(void)
+{
+    WCHAR cmdline[] = L"\"C:\\windows\\system32\\explorer.exe\" /desktop";
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    WCHAR *strings, *env, *src, *dst;
+    SIZE_T len;
+
+    if (!(strings = GetEnvironmentStringsW())) return;
+    for (src = strings; *src; src += wcslen( src ) + 1) {}
+    len = src + 1 - strings;
+    if ((env = malloc( (len + 1) * sizeof(WCHAR) )))
+    {
+        /* the mark of wineboot's own start is not for other programs */
+        for (src = strings, dst = env; *src; src += len)
+        {
+            len = wcslen( src ) + 1;
+            if (!wcsncmp( src, L"WINEBOOTSTRAPMODE=", 18 )) continue;
+            memcpy( dst, src, len * sizeof(WCHAR) );
+            dst += len;
+        }
+        if (dst == env) *dst++ = 0;
+        *dst = 0;
+        if (CreateProcessW( L"C:\\windows\\system32\\explorer.exe", cmdline, NULL, NULL, FALSE,
+                            DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT, env,
+                            L"C:\\windows\\system32", &si, &pi ))
+        {
+            CloseHandle( pi.hThread );
+            CloseHandle( pi.hProcess );
+        }
+        else WINE_WARN( "Couldn't start the desktop: error %lu\n", GetLastError() );
+        free( env );
+    }
+    FreeEnvironmentStringsW( strings );
+}
+
 static BOOL start_services_process(void)
 {
     static const WCHAR svcctl_started_event[] = SVCCTL_STARTED_EVENT;
@@ -2110,6 +2149,7 @@ int __cdecl main( int argc, char *argv[] )
     if (init || (kill && !restart))
     {
         ProcessRunKeys( HKEY_LOCAL_MACHINE, L"RunServices", FALSE, FALSE );
+        if (init && !update && win4wine_external_shell()) win4wine_start_desktop();
         start_services_process();
     }
     if (init || update) update_wineprefix( update );
