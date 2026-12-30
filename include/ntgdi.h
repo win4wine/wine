@@ -388,7 +388,9 @@ W32KAPI INT      WINAPI NtGdiGetDIBitsInternal( HDC hdc, HBITMAP hbitmap, UINT s
                                                 UINT max_bits, UINT max_info );
 W32KAPI INT      WINAPI NtGdiGetDeviceCaps( HDC hdc, INT cap );
 W32KAPI BOOL     WINAPI NtGdiGetDeviceGammaRamp( HDC hdc, void *ptr );
+W32KAPI BOOL     WINAPI NtGdiEnableEudc( BOOL enable );
 W32KAPI DWORD    WINAPI NtGdiGetFontData( HDC hdc, DWORD table, DWORD offset, void *buffer, DWORD length );
+W32KAPI DWORD    WINAPI NtGdiGetEudcTimeStampEx( WCHAR *file, UINT size );
 W32KAPI BOOL     WINAPI NtGdiGetFontFileData( DWORD instance_id, DWORD file_index, UINT64 *offset,
                                               void *buff, SIZE_T buff_size );
 W32KAPI BOOL     WINAPI NtGdiGetFontFileInfo( DWORD instance_id, DWORD file_index, struct font_fileinfo *info,

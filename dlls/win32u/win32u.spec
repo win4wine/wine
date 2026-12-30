@@ -409,7 +409,7 @@
 @ stdcall -syscall NtGdiDrawStream(long long ptr)
 @ stub -syscall NtGdiDwmCreatedBitmapRemotingOutput
 @ stdcall -syscall NtGdiEllipse(long long long long long)
-@ stub -syscall NtGdiEnableEudc
+@ stdcall -syscall NtGdiEnableEudc(long)
 @ stdcall -syscall NtGdiEndDoc(long)
 @ stub -syscall NtGdiEndGdiRendering
 @ stdcall -syscall NtGdiEndPage(long)
@@ -508,7 +508,7 @@
 @ stub -syscall NtGdiGetEmbUFI
 @ stub -syscall NtGdiGetEmbedFonts
 @ stub -syscall NtGdiGetEntry
-@ stub -syscall NtGdiGetEudcTimeStampEx
+@ stdcall -syscall NtGdiGetEudcTimeStampEx(ptr long)
 @ stdcall -syscall NtGdiGetFontData(long long long ptr long)
 @ stdcall -syscall NtGdiGetFontFileData(long long ptr ptr long)
 @ stdcall -syscall NtGdiGetFontFileInfo(long long ptr long ptr)

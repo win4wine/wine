@@ -2148,12 +2148,27 @@ LONG WINAPI GdiGetCharDimensions( HDC hdc, TEXTMETRICW *metric, LONG *height )
 }
 
 /***********************************************************************
- *          EnableEUDC  (GDI32.@)
+ *           EnableEUDC   (GDI32.@)
  */
 BOOL WINAPI EnableEUDC( BOOL enable )
 {
-    FIXME( "(%d): stub\n", enable );
-    return FALSE;
+    return NtGdiEnableEudc( enable );
+}
+
+/***********************************************************************
+ *           GetEUDCTimeStamp   (GDI32.@)
+ */
+DWORD WINAPI GetEUDCTimeStamp(void)
+{
+    return NtGdiGetEudcTimeStampEx( NULL, 0 );
+}
+
+/***********************************************************************
+ *           GetEUDCTimeStampExW   (GDI32.@)
+ */
+DWORD WINAPI GetEUDCTimeStampExW( LPWSTR file )
+{
+    return NtGdiGetEudcTimeStampEx( file, MAX_PATH );
 }
 
 /*************************************************************************

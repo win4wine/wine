@@ -2078,6 +2078,21 @@ NTSTATUS WINAPI wow64_NtGdiGetFontData( UINT *args )
     return NtGdiGetFontData( hdc, table, offset, buffer, length );
 }
 
+NTSTATUS WINAPI wow64_NtGdiEnableEudc( UINT *args )
+{
+    BOOL enable = get_ulong( &args );
+
+    return NtGdiEnableEudc( enable );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetEudcTimeStampEx( UINT *args )
+{
+    WCHAR *file = get_ptr( &args );
+    UINT size = get_ulong( &args );
+
+    return NtGdiGetEudcTimeStampEx( file, size );
+}
+
 NTSTATUS WINAPI wow64_NtGdiGetFontFileData( UINT *args )
 {
     DWORD instance_id = get_ulong( &args );

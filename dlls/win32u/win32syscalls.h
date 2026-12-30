@@ -411,7 +411,7 @@
     SYSCALL_ENTRY( 0x1197, NtGdiDrawStream, 12 ) \
     SYSCALL_ENTRY( 0x1198, NtGdiDwmCreatedBitmapRemotingOutput, 0 ) \
     SYSCALL_ENTRY( 0x1199, NtGdiEllipse, 20 ) \
-    SYSCALL_ENTRY( 0x119a, NtGdiEnableEudc, 0 ) \
+    SYSCALL_ENTRY( 0x119a, NtGdiEnableEudc, 4 ) \
     SYSCALL_ENTRY( 0x119b, NtGdiEndDoc, 4 ) \
     SYSCALL_ENTRY( 0x119c, NtGdiEndGdiRendering, 0 ) \
     SYSCALL_ENTRY( 0x119d, NtGdiEndPage, 4 ) \
@@ -510,7 +510,7 @@
     SYSCALL_ENTRY( 0x11fa, NtGdiGetEmbUFI, 0 ) \
     SYSCALL_ENTRY( 0x11fb, NtGdiGetEmbedFonts, 0 ) \
     SYSCALL_ENTRY( 0x11fc, NtGdiGetEntry, 0 ) \
-    SYSCALL_ENTRY( 0x11fd, NtGdiGetEudcTimeStampEx, 0 ) \
+    SYSCALL_ENTRY( 0x11fd, NtGdiGetEudcTimeStampEx, 8 ) \
     SYSCALL_ENTRY( 0x11fe, NtGdiGetFontData, 20 ) \
     SYSCALL_ENTRY( 0x11ff, NtGdiGetFontFileData, 20 ) \
     SYSCALL_ENTRY( 0x1200, NtGdiGetFontFileInfo, 20 ) \
@@ -1953,7 +1953,7 @@
     SYSCALL_ENTRY( 0x1197, NtGdiDrawStream, 24 ) \
     SYSCALL_ENTRY( 0x1198, NtGdiDwmCreatedBitmapRemotingOutput, 0 ) \
     SYSCALL_ENTRY( 0x1199, NtGdiEllipse, 40 ) \
-    SYSCALL_ENTRY( 0x119a, NtGdiEnableEudc, 0 ) \
+    SYSCALL_ENTRY( 0x119a, NtGdiEnableEudc, 8 ) \
     SYSCALL_ENTRY( 0x119b, NtGdiEndDoc, 8 ) \
     SYSCALL_ENTRY( 0x119c, NtGdiEndGdiRendering, 0 ) \
     SYSCALL_ENTRY( 0x119d, NtGdiEndPage, 8 ) \
@@ -2052,7 +2052,7 @@
     SYSCALL_ENTRY( 0x11fa, NtGdiGetEmbUFI, 0 ) \
     SYSCALL_ENTRY( 0x11fb, NtGdiGetEmbedFonts, 0 ) \
     SYSCALL_ENTRY( 0x11fc, NtGdiGetEntry, 0 ) \
-    SYSCALL_ENTRY( 0x11fd, NtGdiGetEudcTimeStampEx, 0 ) \
+    SYSCALL_ENTRY( 0x11fd, NtGdiGetEudcTimeStampEx, 16 ) \
     SYSCALL_ENTRY( 0x11fe, NtGdiGetFontData, 40 ) \
     SYSCALL_ENTRY( 0x11ff, NtGdiGetFontFileData, 40 ) \
     SYSCALL_ENTRY( 0x1200, NtGdiGetFontFileInfo, 40 ) \
@@ -3413,7 +3413,6 @@
     SYSCALL_STUB( NtGdiDoBanding ) \
     SYSCALL_STUB( NtGdiDrawEscape ) \
     SYSCALL_STUB( NtGdiDwmCreatedBitmapRemotingOutput ) \
-    SYSCALL_STUB( NtGdiEnableEudc ) \
     SYSCALL_STUB( NtGdiEndGdiRendering ) \
     SYSCALL_STUB( NtGdiEngAlphaBlend ) \
     SYSCALL_STUB( NtGdiEngAssociateSurface ) \
@@ -3478,7 +3477,6 @@
     SYSCALL_STUB( NtGdiGetEmbUFI ) \
     SYSCALL_STUB( NtGdiGetEmbedFonts ) \
     SYSCALL_STUB( NtGdiGetEntry ) \
-    SYSCALL_STUB( NtGdiGetEudcTimeStampEx ) \
     SYSCALL_STUB( NtGdiGetFontResourceInfoInternalW ) \
     SYSCALL_STUB( NtGdiGetGammaRampCapability ) \
     SYSCALL_STUB( NtGdiGetGlyphIndicesWInternal ) \

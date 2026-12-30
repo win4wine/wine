@@ -6816,6 +6816,87 @@ static HKEY open_hkcu(void)
 }
 
 /***********************************************************************
+ *           EUDC (end user defined characters)
+ *
+ * The registration an install carries (HKCU\EUDC\<codepage>,
+ * SystemDefaultEUDCFont) names the font file holding the user's
+ * glyphs. Enabling EUDC loads that file into the process font
+ * list through the same path AddFontResource takes, so the font
+ * is present like any other; the editor disables and re-enables
+ * EUDC around a save to force the reload this performs. The
+ * timestamp counts the loads, which is what callers of
+ * GetEUDCTimeStamp compare to notice the font changed.
+ */
+static BOOL eudc_enabled;
+static DWORD eudc_timestamp;
+static WCHAR *eudc_loaded_file;
+
+static void eudc_load_font(void)
+{
+    static const WCHAR value_nameW[] = {'S','y','s','t','e','m','D','e','f','a','u','l','t',
+                                        'E','U','D','C','F','o','n','t',0};
+    char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[MAX_PATH * sizeof(WCHAR)])];
+    KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
+    char key_name[32];
+    HKEY hkcu, hkey;
+    WCHAR *path;
+
+    if (!(hkcu = open_hkcu())) return;
+    snprintf( key_name, sizeof(key_name), "EUDC\\%u", ansi_cp.CodePage );
+    hkey = reg_open_ascii_key( hkcu, key_name );
+    NtClose( hkcu );
+    if (!hkey) return;
+    if (query_reg_value( hkey, value_nameW, info, sizeof(value_buffer) )
+        && info->Type == REG_SZ
+        && (path = get_nt_path( (WCHAR *)info->Data )))
+    {
+        /* Reload unconditionally: the caller reaches this on a
+         * disable->enable transition, and the genuine system
+         * re-reads the file there -- the editor rewrites the
+         * same path around the toggle, so a path comparison
+         * would keep the stale glyphs. */
+        if (eudc_loaded_file)
+        {
+            remove_font_resource( eudc_loaded_file, 0 );
+            free( eudc_loaded_file );
+            eudc_loaded_file = NULL;
+        }
+        if (add_font_resource( path, 0 ))
+        {
+            eudc_loaded_file = path;
+            path = NULL;
+            eudc_timestamp++;
+        }
+        free( path );
+    }
+    NtClose( hkey );
+}
+
+/***********************************************************************
+ *             NtGdiEnableEudc   (win32u.@)
+ */
+BOOL WINAPI NtGdiEnableEudc( BOOL enable )
+{
+    TRACE( "(%d)\n", enable );
+    if (enable && !eudc_enabled) eudc_load_font();
+    eudc_enabled = enable;
+    return TRUE;
+}
+
+/***********************************************************************
+ *             NtGdiGetEudcTimeStampEx   (win32u.@)
+ */
+DWORD WINAPI NtGdiGetEudcTimeStampEx( WCHAR *file, UINT size )
+{
+    if (file && size && eudc_loaded_file)
+    {
+        lstrcpynW( file, eudc_loaded_file, size );
+    }
+    return eudc_timestamp;
+}
+
+
+/***********************************************************************
  *              font_init
  */
 UINT font_init(void)

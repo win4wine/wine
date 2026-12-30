@@ -481,6 +481,11 @@ BOOL SYSCALL_API NtGdiEllipse( HDC hdc, INT left, INT top, INT right, INT bottom
     SYSCALL_FUNC( NtGdiEllipse );
 }
 
+BOOL SYSCALL_API NtGdiEnableEudc( BOOL enable )
+{
+    SYSCALL_FUNC( NtGdiEnableEudc );
+}
+
 INT SYSCALL_API NtGdiEndDoc( HDC hdc )
 {
     SYSCALL_FUNC( NtGdiEndDoc );
@@ -681,6 +686,11 @@ BOOL SYSCALL_API NtGdiGetFontFileInfo( DWORD instance_id, DWORD file_index, stru
 DWORD SYSCALL_API NtGdiGetFontUnicodeRanges( HDC hdc, GLYPHSET *lpgs )
 {
     SYSCALL_FUNC( NtGdiGetFontUnicodeRanges );
+}
+
+DWORD SYSCALL_API NtGdiGetEudcTimeStampEx( WCHAR *file, UINT size )
+{
+    SYSCALL_FUNC( NtGdiGetEudcTimeStampEx );
 }
 
 DWORD SYSCALL_API NtGdiGetGlyphIndicesW( HDC hdc, const WCHAR *str, INT count,
