@@ -977,7 +977,8 @@ static void MDI_UpdateFrameText( HWND frame, HWND hClient, BOOL repaint, LPCWSTR
 	    if( i_frame_text_length + 6 < MDI_MAXTITLELENGTH )
             {
 		lstrcatW( lpBuffer, L" - [" );
-                if (GetWindowTextW( ci->hwndActiveChild, lpBuffer + i_frame_text_length + 4,
+                /* the active child may not be set yet for one that is created maximized */
+                if (GetWindowTextW( ci->hwndChildMaximized, lpBuffer + i_frame_text_length + 4,
                                     MDI_MAXTITLELENGTH - i_frame_text_length - 5 ))
                     lstrcatW( lpBuffer, L"]" );
                 else
