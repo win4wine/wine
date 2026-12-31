@@ -4020,7 +4020,7 @@ static void init_sys_menu_popup( HMENU hmenu, DWORD style, DWORD class_style )
     /* Grey the appropriate items in System menu */
     gray = !(style & WS_THICKFRAME) || (style & (WS_MAXIMIZE | WS_MINIMIZE));
     NtUserEnableMenuItem( hmenu, SC_SIZE, gray ? MF_GRAYED : MF_ENABLED );
-    gray = ((style & WS_MAXIMIZE) != 0);
+    gray = ((style & WS_MAXIMIZE) != 0) || (win4wine_external_shell() && (style & WS_MINIMIZE));
     NtUserEnableMenuItem( hmenu, SC_MOVE, gray ? MF_GRAYED : MF_ENABLED );
     gray = !(style & WS_MINIMIZEBOX) || (style & WS_MINIMIZE);
     NtUserEnableMenuItem( hmenu, SC_MINIMIZE, gray ? MF_GRAYED : MF_ENABLED );
@@ -4032,6 +4032,15 @@ static void init_sys_menu_popup( HMENU hmenu, DWORD style, DWORD class_style )
 
     /* The menu item must keep its state if it's disabled */
     if (gray) NtUserEnableMenuItem( hmenu, SC_CLOSE, MF_GRAYED );
+
+    /* win4wine: as on Windows 2000, XP and 7 (tests/minimized-menu.c); a default item
+     * that the program has chosen stays */
+    if (win4wine_external_shell())
+    {
+        UINT item = get_menu_default_item( hmenu, FALSE, GMDI_USEDISABLED );
+        if (style & WS_MINIMIZE) { if (item == SC_CLOSE) NtUserSetMenuDefaultItem( hmenu, SC_RESTORE, FALSE ); }
+        else if (item == SC_RESTORE) NtUserSetMenuDefaultItem( hmenu, SC_CLOSE, FALSE );
+    }
 }
 
 static BOOL init_popup( HWND owner, HMENU hmenu, UINT flags )
