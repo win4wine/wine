@@ -42,6 +42,7 @@
 #include "commctrl.h"
 #include "comctl32.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(statusbar);
 
@@ -163,6 +164,27 @@ STATUSBAR_DrawSizeGrip (HWND hwnd, HDC hdc, LPRECT lpRect)
 #endif
 
     TRACE("draw size grip %s\n", wine_dbgstr_rect(lpRect));
+    if (win4wine_external_shell())
+    {
+        /* Windows 2000, XP and 7 (tests/win2k-looks.c): inside the border, which
+         * is wiped out beside the grip's lines */
+        int size = min( GetSystemMetrics(SM_CXVSCROLL), GetSystemMetrics(SM_CYHSCROLL) ) - 2;
+        int lines = (4 * size + 4) / 5;
+        RECT edge = *lpRect;
+
+        rc.right--;
+        rc.bottom--;
+        rc.left = max( rc.left, rc.right - size );
+        rc.top = max( rc.top, rc.bottom - size - 2 );
+        DrawFrameControl( hdc, &rc, DFC_SCROLL, DFCS_SCROLLSIZEGRIP );
+        edge.left = edge.right - 1;
+        edge.top = edge.bottom - lines;
+        FillRect( hdc, &edge, GetSysColorBrush(COLOR_3DFACE) );
+        edge.left = edge.right - lines;
+        edge.top = edge.bottom - 1;
+        FillRect( hdc, &edge, GetSysColorBrush(COLOR_3DFACE) );
+        return;
+    }
     rc.left = max( rc.left, rc.right - GetSystemMetrics(SM_CXVSCROLL) - 1 );
     rc.top  = max( rc.top, rc.bottom - GetSystemMetrics(SM_CYHSCROLL) - 1 );
     DrawFrameControl( hdc, &rc, DFC_SCROLL, DFCS_SCROLLSIZEGRIP );
@@ -189,7 +211,7 @@ STATUSBAR_DrawPartBackground (const STATUS_INFO *infoPtr, HDC hdc, const STATUSW
 #endif
 
     if (part->style & SBT_POPOUT)
-        border = BDR_RAISEDOUTER;
+        border = win4wine_external_shell() ? BDR_RAISEDINNER : BDR_RAISEDOUTER;
     else if (part->style & SBT_NOBORDERS)
         border = 0;
     else

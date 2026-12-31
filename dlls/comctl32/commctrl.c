@@ -533,7 +533,7 @@ void COMCTL32_DrawStatusText(HDC hdc, LPCRECT lprc, LPCWSTR text, UINT style, BO
     if (draw_background)
     {
         if (style & SBT_POPOUT)
-            border = BDR_RAISEDOUTER;
+            border = win4wine_external_shell() ? BDR_RAISEDINNER : BDR_RAISEDOUTER;
         else if (style & SBT_NOBORDERS)
             border = 0;
         else
@@ -555,7 +555,13 @@ void COMCTL32_DrawStatusText(HDC hdc, LPCRECT lprc, LPCWSTR text, UINT style, BO
         if (style & SBT_RTLREADING)
             FIXME("Unsupported RTL style!\n");
         /* a pixel less on Windows 7 SP1 and XP SP3 */
+#if __WINE_COMCTL32_VERSION == 6
         r.left += COMCTL32_IsWin7Shell() || COMCTL32_IsXPShell() ? 2 : 3;
+#else
+        /* version 5's, on Windows 2000, XP and 7 (tests/win2k-looks.c) */
+        r.left += win4wine_external_shell() ? 1 : 3;
+        if (win4wine_external_shell()) r.right--;
+#endif
         do {
             if (*text == '\t') {
                 if (strCnt) {
