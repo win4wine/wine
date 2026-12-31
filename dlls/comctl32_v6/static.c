@@ -38,6 +38,7 @@
 #include "commctrl.h"
 
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 
 #include "comctl32.h"
 
@@ -896,6 +897,12 @@ static void STATIC_PaintBitmapfn(HWND hwnd, HDC hdc, HBRUSH hbrush, DWORD style 
             GdiAlphaBlend(hdc, rcClient.left, rcClient.top, rcClient.right - rcClient.left,
                    rcClient.bottom - rcClient.top, hMemDC,
                    0, 0, bm.bmWidth, bm.bmHeight, blend);
+        /* XP's version 6 control leaves out the pixels in the 3D face colour, so
+         * that pictures loaded with LR_LOADMAP3DCOLORS show a themed tab page. */
+        else if (bm.bmBitsPixel > 1 && win4wine_shell() == WIN4WINE_SHELL_XP)
+            GdiTransparentBlt(hdc, rcClient.left, rcClient.top, rcClient.right - rcClient.left,
+                   rcClient.bottom - rcClient.top, hMemDC,
+                   0, 0, bm.bmWidth, bm.bmHeight, GetSysColor(COLOR_3DFACE));
         else
             StretchBlt(hdc, rcClient.left, rcClient.top, rcClient.right - rcClient.left,
                    rcClient.bottom - rcClient.top, hMemDC,
