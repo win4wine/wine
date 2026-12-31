@@ -1134,7 +1134,9 @@ STATUSBAR_WMSize (STATUS_INFO *infoPtr, WORD flags)
     width = parent_rect.right - parent_rect.left;
     x = parent_rect.left;
     y = parent_rect.bottom - infoPtr->height;
-    MoveWindow(infoPtr->Self, x, y, width, infoPtr->height, FALSE);
+    /* repaints, so that the parent erases the bar's old place (flags of
+     * WM_WINDOWPOSCHANGING on Windows 2000 and XP: SWP_NOZORDER) */
+    MoveWindow(infoPtr->Self, x, y, width, infoPtr->height, TRUE);
     STATUSBAR_SetPartBounds (infoPtr);
     InvalidateRect(infoPtr->Self, NULL, FALSE);
     return TRUE;
