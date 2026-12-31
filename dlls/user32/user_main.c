@@ -318,14 +318,16 @@ BOOL WINAPI ExitWindowsEx( UINT flags, DWORD reason )
     PROCESS_INFORMATION pi;
     STARTUPINFOW si;
     void *redir;
+    const char *request = NULL;
 
-    /* An external shell session ends the Linux session itself. Record what
-     * was requested before the Wine processes are asked to end, so that the
-     * session supervisor does not treat the shell's exit as a crash. */
+    /* An external shell session ends the Linux session itself, when what was
+     * requested is recorded. wineboot does it once the applications agreed;
+     * the shell's exit is then no crash for the session supervisor. */
     if (GetEnvironmentVariableW( L"WIN4WINE_SESSION_REQUEST", app, MAX_PATH ) - 1 < MAX_PATH - 1)
+        request = (flags & EWX_REBOOT) ? "reboot\n" :
+                  (flags & (EWX_SHUTDOWN | EWX_POWEROFF)) ? "shutdown\n" : "logoff\n";
+    if (request && (flags & EWX_FORCE))
     {
-        const char *request = (flags & EWX_REBOOT) ? "reboot\n" :
-                              (flags & (EWX_SHUTDOWN | EWX_POWEROFF)) ? "shutdown\n" : "logoff\n";
         HANDLE file = CreateFileW( app, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
         DWORD written;
         if (file != INVALID_HANDLE_VALUE)
@@ -345,6 +347,8 @@ BOOL WINAPI ExitWindowsEx( UINT flags, DWORD reason )
     {
         lstrcatW( cmdline, L" --end-session" );
         if (flags & EWX_FORCEIFHUNG) lstrcatW( cmdline, L" --force" );
+        if (request) lstrcatW( cmdline, *request == 'r' ? L" --request=reboot" :
+                                        *request == 's' ? L" --request=shutdown" : L" --request=logoff" );
     }
     if (!(flags & EWX_REBOOT)) lstrcatW( cmdline, L" --shutdown" );
 

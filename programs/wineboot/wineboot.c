@@ -88,6 +88,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(wineboot);
 
 extern BOOL shutdown_close_windows( BOOL force );
 extern BOOL shutdown_all_desktops( BOOL force );
+extern BOOL shutdown_external_session( const char *request, BOOL force );
 extern void kill_processes( BOOL kill_desktop );
 
 static WCHAR windowsdir[MAX_PATH];
@@ -2066,6 +2067,7 @@ int __cdecl main( int argc, char *argv[] )
     /* First, set the current directory to SystemRoot */
     int i, j;
     BOOL end_session, force, init, kill, restart, shutdown, update;
+    const char *request = NULL;
     HANDLE event;
     OBJECT_ATTRIBUTES attr;
     UNICODE_STRING nameW = RTL_CONSTANT_STRING( L"\\KernelObjects\\__wineboot_event" );
@@ -2115,6 +2117,7 @@ int __cdecl main( int argc, char *argv[] )
             else if (!strcmp( argv[i], "--restart" )) restart = TRUE;
             else if (!strcmp( argv[i], "--shutdown" )) shutdown = TRUE;
             else if (!strcmp( argv[i], "--update" )) update = TRUE;
+            else if (!strncmp( argv[i], "--request=", 10 )) request = argv[i] + 10;
             else usage( 1 );
             continue;
         }
@@ -2134,6 +2137,8 @@ int __cdecl main( int argc, char *argv[] )
             }
         }
     }
+
+    if (end_session && request && !shutdown_external_session( request, force )) return 1;
 
     if (end_session)
     {

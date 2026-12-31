@@ -43,6 +43,7 @@ static UINT win_count;
 static UINT win_max;
 static struct window_info *windows;
 static DWORD desktop_pid;
+static BOOL external_session;  /* asking an external shell session's applications */
 
 /* store a new window; callback for EnumWindows */
 static BOOL CALLBACK enum_proc( HWND hwnd, LPARAM lp )
@@ -119,9 +120,28 @@ static void CALLBACK end_session_message_callback( HWND hwnd, UINT msg, ULONG_PT
 struct endtask_dlg_data
 {
     struct window_info *win;
+    UINT count;
     BOOL cancelled;
     BOOL terminated;
 };
+
+/* add the program's window title to the dialog's caption */
+static void name_program( HWND dialog, const struct window_info *win, UINT count )
+{
+    WCHAR caption[256], title[128];
+    UINT i;
+
+    for (i = 0; i < count; i++)
+    {
+        /* does not wait for the process */
+        if (!IsWindowVisible( win[i].hwnd ) || !InternalGetWindowText( win[i].hwnd, title, ARRAY_SIZE(title) )) continue;
+        GetWindowTextW( dialog, caption, ARRAY_SIZE(caption) - ARRAY_SIZE(title) - 3 );
+        wcscat( caption, L" - " );
+        wcscat( caption, title );
+        SetWindowTextW( dialog, caption );
+        break;
+    }
+}
 
 static INT_PTR CALLBACK endtask_dlg_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
 {
@@ -132,6 +152,8 @@ static INT_PTR CALLBACK endtask_dlg_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
     {
     case WM_INITDIALOG:
         SetWindowLongPtrW( hwnd, DWLP_USER, lparam );
+        data = (struct endtask_dlg_data *)lparam;
+        if (external_session) name_program( hwnd, data->win, data->count );
         ShowWindow( hwnd, SW_SHOWNORMAL );
         return TRUE;
     case WM_COMMAND:
@@ -157,6 +179,40 @@ static INT_PTR CALLBACK endtask_dlg_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
     return FALSE;
 }
 
+/* whether the threads of all windows answer; one in a message box does */
+static BOOL windows_respond( const struct window_info *win, UINT count )
+{
+    DWORD_PTR result;
+    DWORD tid = 0;
+    UINT i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (win[i].tid == tid) continue;
+        tid = win[i].tid;
+        if (!SendMessageTimeoutW( win[i].hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1000, &result ) &&
+            IsWindow( win[i].hwnd )) return FALSE;
+    }
+    return TRUE;
+}
+
+/* show the user what a process asks, such as whether to save a document */
+static void show_question( const struct window_info *win, UINT count )
+{
+    HWND popup;
+    UINT i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (!IsWindowVisible( win[i].hwnd ) || IsWindowEnabled( win[i].hwnd )) continue;
+        popup = GetLastActivePopup( win[i].hwnd );
+        if (popup == win[i].hwnd || !IsWindowVisible( popup )) continue;
+        if (IsIconic( win[i].hwnd )) ShowWindow( win[i].hwnd, SW_RESTORE );
+        SetForegroundWindow( popup );
+        break;
+    }
+}
+
 /* Sends a message to a set of windows, displaying a dialog if the window
  * doesn't respond to the message within a set amount of time.
  * If the process has already been terminated, the function returns -1.
@@ -173,6 +229,8 @@ static LRESULT send_messages_with_timeout_dialog(
     HWND hwnd_endtask = NULL;
     struct endtask_dlg_data dlg_data;
     LRESULT result;
+    BOOL shown = !external_session;
+    DWORD timeout = external_session ? 500 : MESSAGE_TIMEOUT;
 
     cb_data = malloc( sizeof(*cb_data) );
     if (!cb_data)
@@ -183,6 +241,7 @@ static LRESULT send_messages_with_timeout_dialog(
     cb_data->window_count = count;
 
     dlg_data.win = win;
+    dlg_data.count = count;
     dlg_data.terminated = FALSE;
     dlg_data.cancelled = FALSE;
 
@@ -199,7 +258,8 @@ static LRESULT send_messages_with_timeout_dialog(
         DWORD current_time = GetTickCount();
 
         ret = MsgWaitForMultipleObjects( 1, &process_handle, FALSE,
-                                         MESSAGE_TIMEOUT - (current_time - start_time),
+                                         hwnd_endtask || current_time - start_time < timeout ?
+                                         timeout - (current_time - start_time) : 0,
                                          QS_ALLINPUT );
         if (ret == WAIT_OBJECT_0) /* process exited */
         {
@@ -233,8 +293,20 @@ static LRESULT send_messages_with_timeout_dialog(
                 goto cleanup;
             }
         }
+        else if ((ret == WAIT_TIMEOUT) && !shown)
+        {
+            show_question( win, count );
+            shown = TRUE;
+            timeout = MESSAGE_TIMEOUT;
+        }
         else if ((ret == WAIT_TIMEOUT) && !hwnd_endtask)
         {
+            if (external_session && windows_respond( win, count ))
+            {
+                /* the user has not answered it yet */
+                start_time = GetTickCount();
+                continue;
+            }
             hwnd_endtask = CreateDialogParamW( GetModuleHandleW(NULL),
                                                MAKEINTRESOURCEW(IDD_ENDTASK),
                                                NULL, endtask_dlg_proc,
@@ -271,6 +343,14 @@ static DWORD_PTR send_end_session_messages( struct window_info *win, UINT count,
     {
         CloseHandle( process_handle );
         return 1;
+    }
+
+    if (external_session && !end_session)
+    {
+        /* the session goes on; a hung process would not take the message */
+        while (count--) SendNotifyMessageW( win[count].hwnd, WM_ENDSESSION, FALSE, 0 );
+        CloseHandle( process_handle );
+        return 0;
     }
 
     result = send_messages_with_timeout_dialog( win, count, process_handle,
@@ -329,6 +409,73 @@ BOOL shutdown_close_windows( BOOL force )
     free( windows );
 
     return (result != 0);
+}
+
+/* whether a process is asked before the session ends: it shows a window, and
+ * is neither the shell nor one of the session's own programs, without which
+ * the session could not go on when another application refuses */
+static BOOL is_application( const struct window_info *win, UINT count )
+{
+    DWORD shell_pid = 0, tray_pid = 0;
+    BOOL visible = FALSE;
+    WCHAR name[64];
+    UINT i;
+
+    GetWindowThreadProcessId( GetShellWindow(), &shell_pid );
+    GetWindowThreadProcessId( FindWindowW( L"Shell_TrayWnd", NULL ), &tray_pid );
+    if (win[0].pid == desktop_pid || win[0].pid == shell_pid || win[0].pid == tray_pid ||
+        win[0].pid == GetCurrentProcessId()) return FALSE;
+
+    for (i = 0; i < count; i++)
+    {
+        if (GetClassNameW( win[i].hwnd, name, ARRAY_SIZE(name) ) &&
+            (!wcsncmp( name, L"Win4Wine", 8 ) || !wcscmp( name, L"XPTrayHelper" ))) return FALSE;
+        if (IsWindowVisible( win[i].hwnd )) visible = TRUE;
+    }
+    return visible;
+}
+
+/* End the applications of an external shell session, each of which may ask
+ * its user or refuse. When all have agreed, record the request for the
+ * session supervisor, which covers the screen and ends the rest. */
+BOOL shutdown_external_session( const char *request, BOOL force )
+{
+    WCHAR path[MAX_PATH];
+    HANDLE mutex, file;
+    DWORD written;
+    BOOL ret = TRUE;
+    UINT i, n;
+
+    if (GetEnvironmentVariableW( L"WIN4WINE_SESSION_REQUEST", path, MAX_PATH ) - 1 >= MAX_PATH - 1) return TRUE;
+
+    /* one at a time: the user may choose it again while an application asks */
+    mutex = CreateMutexW( NULL, TRUE, L"__win4wine_end_session" );
+    if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) return FALSE;
+
+    if (!get_all_windows()) return FALSE;
+    GetWindowThreadProcessId( GetDesktopWindow(), &desktop_pid );
+
+    external_session = TRUE;
+    for (i = 0; ret && i < win_count; i += n)
+    {
+        for (n = 1; i + n < win_count && windows[i + n].pid == windows[i].pid; n++) ;
+        if (is_application( windows + i, n ))
+            ret = send_end_session_messages( windows + i, n, force ? SMTO_ABORTIFHUNG : 0 );
+    }
+    external_session = FALSE;
+    free( windows );
+    if (!ret) return FALSE;
+
+    file = CreateFileW( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        WINE_ERR( "cannot record the session request in %s\n", wine_dbgstr_w(path) );
+        return FALSE;
+    }
+    WriteFile( file, request, strlen( request ), &written, NULL );
+    WriteFile( file, "\n", 1, &written, NULL );
+    CloseHandle( file );
+    return TRUE;
 }
 
 static BOOL CALLBACK shutdown_one_desktop( LPWSTR name, LPARAM force )
