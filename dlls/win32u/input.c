@@ -1974,6 +1974,15 @@ static HWND get_mouse_window( HWND hwnd, INT *hittest, POINT *ret_pos, struct mo
         *hittest = tracking->last_mouse_message_hittest;
         *ret_pos = tracking->last_mouse_message_pos;
     }
+    /* A child that answered WM_NCHITTEST with HTTRANSPARENT here: the mouse is
+     * in the window behind it, which got the last mouse message. */
+    else if (ret && tracking->last_mouse_message_hwnd && is_child( tracking->last_mouse_message_hwnd, ret ) &&
+             tracking->last_mouse_message_pos.x == pos.x && tracking->last_mouse_message_pos.y == pos.y)
+    {
+        ret = tracking->last_mouse_message_hwnd;
+        *hittest = tracking->last_mouse_message_hittest;
+        *ret_pos = pos;
+    }
     else
     {
         tracking->last_mouse_message_hwnd = NULL;
@@ -2133,6 +2142,10 @@ BOOL WINAPI NtUserTrackMouseEvent( TRACKMOUSEEVENT *info )
          * called. In such a situation, post the WM_MOUSELEAVE now. */
         if ((tracking->info.dwFlags & TME_LEAVE) && tracking->info.hwndTrack != NULL)
             check_mouse_leave( hwnd, hittest, tracking );
+
+        /* The mouse is still in the tracked window, a child of the one that
+         * asks: go on, or the child would never get its WM_MOUSELEAVE. */
+        if ((tracking->info.dwFlags & TME_LEAVE) && info->hwndTrack != hwnd) return TRUE;
 
         NtUserKillSystemTimer( tracking->info.hwndTrack, SYSTEM_TIMER_TRACK_MOUSE );
         tracking->info.hwndTrack = 0;
