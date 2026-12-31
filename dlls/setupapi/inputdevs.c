@@ -58,13 +58,12 @@
 #include "wine/win4wine.h"
 
 #include "setupapi_private.h"
+#include "devinf.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(setupapi);
 
 #define MOUSE_CLASS    L"{4D36E96F-E325-11CE-BFC1-08002BE10318}"
 #define KEYBOARD_CLASS L"{4D36E96B-E325-11CE-BFC1-08002BE10318}"
-#define ENUM_KEY       L"System\\CurrentControlSet\\Enum"
-#define CLASS_KEY      L"System\\CurrentControlSet\\Control\\Class"
 /* the device keys' mark: written by this file, with what they were made from */
 #define MARK           L"Win4WineInput"
 
@@ -87,15 +86,6 @@ struct input_device
     DWORD ids_size;          /* in bytes */
     WCHAR mark[160];
     char  port[96];          /* a PS/2 device's port */
-};
-
-struct match
-{
-    WCHAR description[256];
-    WCHAR manufacturer[256];
-    WCHAR section[128];
-    WCHAR id[128];
-    int   rank;
 };
 
 static CRITICAL_SECTION section;
@@ -255,7 +245,7 @@ static BOOL section_exists( HINF hinf, const WCHAR *name )
 }
 
 /* A section with the decoration that a 64-bit or 32-bit Windows would use. */
-static BOOL decorated( HINF hinf, const WCHAR *base, WCHAR *name, DWORD size )
+BOOL decorated( HINF hinf, const WCHAR *base, WCHAR *name, DWORD size )
 {
     static const WCHAR *decorations[] = {L".NTamd64", L".NTx86", L".NT", L""};
     unsigned int i;
@@ -271,7 +261,7 @@ static BOOL decorated( HINF hinf, const WCHAR *base, WCHAR *name, DWORD size )
 /* The string of the user's language: a key the localized [Strings] lacks
  * comes from [Strings] (ReactOS's INFs translate only some), and Windows 7's
  * translations are in DriverStore\<language>\<inf>_loc (pSetupLoadIndirectString). */
-static void localize( HINF hinf, const WCHAR *inf, WCHAR *text, DWORD size )
+void localize( HINF hinf, const WCHAR *inf, WCHAR *text, DWORD size )
 {
     WCHAR key[128], value[256], spec[512], result[256];
     INFCONTEXT context;
@@ -296,7 +286,7 @@ static void localize( HINF hinf, const WCHAR *inf, WCHAR *text, DWORD size )
 
 /* The best model line of the INF for the device's hardware IDs (the earliest
  * of them), as Windows' driver search ranks them. */
-static BOOL match_driver( HINF hinf, const WCHAR *inf, const WCHAR *ids, struct match *best )
+BOOL match_driver( HINF hinf, const WCHAR *inf, const WCHAR *ids, struct driver_match *best )
 {
     WCHAR models[128], actual[160], id[128], manufacturer[256];
     INFCONTEXT mfg, model;
@@ -340,7 +330,7 @@ static BOOL match_driver( HINF hinf, const WCHAR *inf, const WCHAR *ids, struct 
 }
 
 /* HKR,,NAME,,value in the AddReg sections of the install section. */
-static BOOL addreg_value( HINF hinf, const WCHAR *inf, const WCHAR *install, const WCHAR *name,
+BOOL addreg_value( HINF hinf, const WCHAR *inf, const WCHAR *install, const WCHAR *name,
                           WCHAR *value, DWORD size )
 {
     WCHAR addreg[128], field[128];
@@ -365,7 +355,7 @@ static BOOL addreg_value( HINF hinf, const WCHAR *inf, const WCHAR *install, con
     return FALSE;
 }
 
-static HINF open_inf( const WCHAR *name, WCHAR *path, DWORD size )
+HINF open_inf( const WCHAR *name, WCHAR *path, DWORD size )
 {
     WCHAR dir[MAX_PATH];
 
@@ -374,12 +364,12 @@ static HINF open_inf( const WCHAR *name, WCHAR *path, DWORD size )
     return SetupOpenInfFileW( path, NULL, INF_STYLE_WIN4, NULL );
 }
 
-static void set_string( HKEY key, const WCHAR *name, const WCHAR *value )
+void set_string( HKEY key, const WCHAR *name, const WCHAR *value )
 {
     RegSetValueExW( key, name, 0, REG_SZ, (const BYTE *)value, (wcslen( value ) + 1) * sizeof(WCHAR) );
 }
 
-static void set_dword( HKEY key, const WCHAR *name, DWORD value )
+void set_dword( HKEY key, const WCHAR *name, DWORD value )
 {
     RegSetValueExW( key, name, 0, REG_DWORD, (const BYTE *)&value, sizeof(value) );
 }
@@ -418,7 +408,7 @@ static void install_class( HINF hinf, const WCHAR *inf, const WCHAR *guid )
 }
 
 /* "06/21/2006,6.1.7600.16385" */
-static void write_driver_version( HINF hinf, HKEY key )
+void write_driver_version( HINF hinf, HKEY key )
 {
     WCHAR text[64], version[64], date[16];
     INFCONTEXT context;
@@ -439,7 +429,7 @@ static void write_driver_version( HINF hinf, HKEY key )
 }
 
 /* The driver key's number: the device's own, or the first free one. */
-static BOOL driver_key( HKEY device, const WCHAR *guid, WCHAR *driver, DWORD size )
+BOOL driver_key( HKEY device, const WCHAR *guid, WCHAR *driver, DWORD size )
 {
     WCHAR path[128];
     DWORD len = size * sizeof(WCHAR);
@@ -465,7 +455,7 @@ static void write_device( const struct input_device *device, HINF hinf, const WC
 {
     const WCHAR *guid = device->keyboard ? KEYBOARD_CLASS : MOUSE_CLASS;
     WCHAR path[256], driver[64], install[160], value[256], mark[160];
-    struct match match;
+    struct driver_match match;
     DWORD size = sizeof(mark);
     HKEY key, drv;
 
@@ -528,7 +518,7 @@ static void write_device( const struct input_device *device, HINF hinf, const WC
     if (device->usb && input != INVALID_HANDLE_VALUE)
     {
         static const WCHAR usb[] = L"USB\\Class_03&SubClass_01\0USB\\Class_03\0";
-        struct match parent;
+        struct driver_match parent;
 
         if (match_driver( input, L"input.inf", usb, &parent )) set_string( key, L"LocationInformation", parent.description );
     }

@@ -746,8 +746,8 @@ static const DEVPROPKEY *const root_device_keys[] =
     &DEVPKEY_Device_ContainerId,
 };
 
-/* Whether a device is one of the Linux system's mice and keyboards that
- * setupapi's inputdevs.c writes: Wine can't disable or stop them, so the
+/* Whether a device is one of the Linux system's mice and keyboards, USB devices
+ * and disks that setupapi's inputdevs.c and sysdevs.c write: Wine can't disable or stop them, so the
  * device manager doesn't offer it. */
 static BOOL is_input_device( const struct device *dev )
 {
@@ -755,7 +755,8 @@ static BOOL is_input_device( const struct device *dev )
     BOOL ret;
 
     if (open_device_key( HKEY_LOCAL_MACHINE, dev, KEY_QUERY_VALUE, TRUE, &hkey )) return FALSE;
-    ret = !RegQueryValueExW( hkey, L"Win4WineInput", NULL, NULL, NULL, NULL );
+    ret = !RegQueryValueExW( hkey, L"Win4WineInput", NULL, NULL, NULL, NULL ) ||
+          !RegQueryValueExW( hkey, L"Win4WineDevice", NULL, NULL, NULL, NULL );
     RegCloseKey( hkey );
     return ret;
 }

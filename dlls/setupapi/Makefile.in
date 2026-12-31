@@ -20,4 +20,5 @@ SOURCES = \
 	setupapi.rc \
 	setupcab.c \
 	stringtable.c \
-	stubs.c
+	stubs.c \
+	sysdevs.c

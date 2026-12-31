@@ -2201,6 +2201,7 @@ HDEVINFO WINAPI SetupDiGetClassDevsExW(const GUID *class, PCWSTR enumstr, HWND p
         {
             win4wine_net_adapters(class);
             win4wine_input_devices(class);
+            win4wine_system_devices(class);
             SETUPDI_EnumerateDevices(set, class, enumstr, flags);
         }
     }
@@ -4537,6 +4538,21 @@ static DWORD get_device_property( struct device *device, HDEVINFO devinfo, PSP_D
          * friendly name, or else its description */
         ret = get_device_property( device, devinfo, device_data, &DEVPKEY_Device_FriendlyName, prop_type, buf,
                                     buf_size, req_size, flags );
+        if (ret == ERROR_NOT_FOUND)
+        {
+            DWORD size;
+
+            /* the one of the registry (SPDRP_FRIENDLYNAME), which is the same on Windows */
+            *prop_type = DEVPROP_TYPE_STRING;
+            if (SetupDiGetDeviceRegistryPropertyW( devinfo, device_data, SPDRP_FRIENDLYNAME, NULL, buf, buf_size, &size ))
+                ret = ERROR_SUCCESS;
+            else if (GetLastError() == ERROR_INSUFFICIENT_BUFFER) ret = ERROR_INSUFFICIENT_BUFFER;
+            if (ret != ERROR_NOT_FOUND)
+            {
+                if (req_size) *req_size = size;
+                return ret;
+            }
+        }
         if (ret == ERROR_NOT_FOUND)
             ret = get_device_property( device, devinfo, device_data, &DEVPKEY_Device_DeviceDesc, prop_type, buf,
                                         buf_size, req_size, flags );

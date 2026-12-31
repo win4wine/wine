@@ -106,6 +106,8 @@ extern void win4wine_net_adapters( const GUID *class_guid );
 BOOL WINAPI pSetupLoadIndirectString( const WCHAR *source, WCHAR *buffer, DWORD size, DWORD *required );
 /* win4wine: the Linux mice and keyboards as mouse and keyboard devices (inputdevs.c) */
 extern void win4wine_input_devices( const GUID *class_guid );
+/* win4wine: the Linux USB devices and disks (sysdevs.c) */
+extern void win4wine_system_devices( const GUID *class_guid );
 
 extern BOOL create_fake_dll( const WCHAR *name, const WCHAR *source );
 extern void cleanup_fake_dlls(void);
