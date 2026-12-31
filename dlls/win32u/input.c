@@ -2417,7 +2417,13 @@ BOOL set_active_window( HWND hwnd, HWND *prev, BOOL mouse, BOOL focus, DWORD new
         if (hwnd == info.hwndActive)
         {
             if (!info.hwndFocus || !hwnd || NtUserGetAncestor( info.hwndFocus, GA_ROOT ) != hwnd)
-                set_focus_window( hwnd );
+            {
+                /* win4wine: a minimized window gets no focus (see WM_SYSKEYDOWN);
+                 * it gets WM_SETFOCUS when it is restored, and Notepad then
+                 * focuses its text */
+                BOOL iconic = win4wine_external_shell() && hwnd && is_iconic( hwnd );
+                if (!iconic || info.hwndFocus) set_focus_window( iconic ? 0 : hwnd );
+            }
         }
     }
 

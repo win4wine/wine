@@ -55,6 +55,7 @@
 #include "kbd.h"
 #include "wine/server.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 #include "wine/list.h"
 
 #ifdef HAVE_LINUX_INPUT_H
@@ -1610,6 +1611,11 @@ BOOL X11DRV_KeyEvent( HWND hwnd, XEvent *xev )
     if (scan_is_extended( scan )) dwFlags |= KEYEVENTF_EXTENDEDKEY;
 
     update_lock_state( hwnd, vkey, event->state, event_time );
+
+    /* win4wine: X's focus is on the taskbar, which is not active in Win32, while
+     * the foreground window's system menu is open. As on Windows, the foreground
+     * window gets the keys; for the taskbar's thread they were dropped. */
+    if (win4wine_external_shell() && !get_active_window() && !get_focus()) hwnd = 0;
 
     X11DRV_send_keyboard_input( hwnd, vkey & 0xff, scan & 0xff, dwFlags, event_time );
     return TRUE;

@@ -2269,6 +2269,13 @@ BOOL X11DRV_GetWindowStateUpdates( HWND hwnd, UINT *state_cmd, UINT *swp_flags, 
                 *foreground = 0;
             }
         }
+        /* win4wine: the taskbar makes a minimized window the foreground window for
+         * its system menu, which X cannot do. Without this the menu got no keys. */
+        if (win4wine_external_shell() && *foreground && (NtUserGetWindowLongW( old_foreground, GWL_STYLE ) & WS_MINIMIZE))
+        {
+            GUITHREADINFO info = { .cbSize = sizeof(info) };
+            if (NtUserGetGUIThreadInfo( GetCurrentThreadId(), &info ) && (info.flags & GUI_INMENUMODE)) *foreground = 0;
+        }
     }
 
     if ((data = get_win_data( hwnd )))
