@@ -2330,7 +2330,7 @@ static INT release_dc( HWND hwnd, HDC hdc, BOOL end_paint )
             dce->count = 0;
             set_dc_pixel_format_internal( hdc, 0, &drawables );
             set_dce_flags( dce->hdc, DCHF_DISABLEDC );
-            foreign = (win4wine_shell() == WIN4WINE_SHELL_WIN7 ||
+            foreign = (win4wine_shell() == WIN4WINE_SHELL_WIN7 || win4wine_shell() == WIN4WINE_SHELL_XP ||
                        win4wine_shell() == WIN4WINE_SHELL_WIN2K) && dce->hwnd == hwnd;
         }
         ret = TRUE;

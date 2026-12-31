@@ -3068,7 +3068,8 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
     /* win4wine: a child of this process in another process's window; the
      * USER lock is released now, as sending needs */
     if (ret && is_child && surface_win &&
-        (win4wine_shell() == WIN4WINE_SHELL_WIN7 || win4wine_shell() == WIN4WINE_SHELL_WIN2K))
+        (win4wine_shell() == WIN4WINE_SHELL_WIN7 || win4wine_shell() == WIN4WINE_SHELL_XP ||
+         win4wine_shell() == WIN4WINE_SHELL_WIN2K))
     {
         DWORD process;
         if (get_window_thread( surface_win, &process ) && process != GetCurrentProcessId())
