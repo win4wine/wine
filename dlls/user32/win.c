@@ -692,7 +692,14 @@ void WINAPI SwitchToThisWindow( HWND hwnd, BOOL alt_tab )
      * proxy raise the window of a thread that does not answer soon. */
     if (!SendMessageTimeoutW( hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 200, &result ))
         helper = FindWindowW( L"Win4WineHungWindows", NULL );
-    if (IsIconic( hwnd )) NtUserShowWindowAsync( hwnd, SW_RESTORE );
+    if (IsIconic( hwnd ))
+    {
+        /* On XP the window gets a posted WM_SYSCOMMAND, which also plays the
+         * title bar's animation. */
+        if (win4wine_shell() == WIN4WINE_SHELL_XP || win4wine_shell() == WIN4WINE_SHELL_WIN2K)
+            PostMessageW( hwnd, WM_SYSCOMMAND, SC_RESTORE, 0 );
+        else NtUserShowWindowAsync( hwnd, SW_RESTORE );
+    }
     else NtUserSetWindowPos( hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS );
     /* Also makes it the foreground window; an external shell's taskbar
      * (ReactOS's) switches tasks with this alone. Switching with Alt+Tab is the
