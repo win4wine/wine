@@ -1992,6 +1992,7 @@ void reset_menu_fonts(void)
 {
     InterlockedExchangePointer( (void **)&menu_font, NULL );
     InterlockedExchangePointer( (void **)&menu_font_bold, NULL );
+    menucharsize.cx = 0;
 }
 
 static HFONT get_menu_font( BOOL bold )
@@ -2165,14 +2166,6 @@ static BOOL hide_menu_prefixes(void)
     return !cues;
 }
 
-static HBITMAP get_xp_arrow_bitmap(void)
-{
-    static const BYTE bits[] = { 0x7f, 0xff, 0x3f, 0xff, 0x1f, 0xff, 0x0f, 0xff, 0x1f, 0xff, 0x3f, 0xff, 0x7f, 0xff };
-    static HBITMAP arrow;
-    if (!arrow) arrow = NtGdiCreateBitmap( 4, 7, 1, 1, bits );
-    return arrow;
-}
-
 static UINT popup_arrow_width(void)
 {
     BITMAP bm;
@@ -2219,6 +2212,12 @@ static void get_bitmap_item_size( struct menu_item *item, SIZE *size, HWND owner
     case (INT_PTR)HBMMENU_MBAR_MINIMIZE_D:
     case (INT_PTR)HBMMENU_MBAR_CLOSE:
     case (INT_PTR)HBMMENU_MBAR_CLOSE_D:
+        if (xp_popup_menus())
+        {
+            size->cx = get_system_metrics( SM_CXMENUSIZE );
+            size->cy = get_system_metrics( SM_CYMENUSIZE );
+            return;
+        }
         size->cx = get_system_metrics( SM_CYMENU ) - 4;
         size->cy = size->cx;
         return;
@@ -2514,20 +2513,58 @@ UINT get_menu_bar_height( HWND hwnd, UINT width, INT org_x, INT org_y )
     return menu->Height;
 }
 
-static void draw_popup_arrow( HDC hdc, RECT rect, UINT arrow_width, UINT arrow_height )
+/* How Windows 2000 and XP draw a disabled item (tests/win2k-looks.c): the text
+ * and the marks in the shadow colour, over a copy in the highlight colour one
+ * pixel lower and to the right; a selected one in the gray text colour alone.
+ * With XP's own colours the copy is white on a popup menu's white. */
+static BOOL embossed_item( const struct menu_item *item )
 {
-    HDC mem_hdc = NtGdiCreateCompatibleDC( hdc );
+    return xp_popup_menus() && (item->fState & MF_GRAYED) && !(item->fState & MF_HILITE);
+}
+
+/* A check mark, a bullet or a submenu's arrow: Marlett's, in the DC's text colour. */
+static void draw_menu_mark( HDC hdc, int x, int y, int size, WCHAR mark )
+{
+    LOGFONTW logfont = { -size, 0, 0, 0, FW_NORMAL, 0, 0, 0, SYMBOL_CHARSET, 0, 0, 0, 0,
+                         {'M','a','r','l','e','t','t'}};
+    HFONT font = NtGdiHfontCreate( &logfont, sizeof(logfont), 0, 0, NULL );
+    HFONT prev_font = NtGdiSelectFont( hdc, font );
+    DWORD mode;
+
+    if (size >= 12) x--;
+    NtGdiGetAndSetDCDword( hdc, NtGdiSetBkMode, TRANSPARENT, &mode );
+    NtGdiExtTextOutW( hdc, x, y, 0, NULL, &mark, 1, NULL, 0 );
+    NtGdiGetAndSetDCDword( hdc, NtGdiSetBkMode, mode, NULL );
+    NtGdiSelectFont( hdc, prev_font );
+    NtGdiDeleteObjectApp( font );
+}
+
+static void draw_popup_arrow( HDC hdc, const struct menu_item *item, RECT rect,
+                              UINT arrow_width, UINT arrow_height )
+{
     HBITMAP prev_bitmap;
+    HDC mem_hdc;
+    DWORD text;
 
     if (xp_popup_menus())
     {
-        prev_bitmap = NtGdiSelectBitmap( mem_hdc, get_xp_arrow_bitmap() );
-        NtGdiBitBlt( hdc, rect.right - 7, rect.top + (rect.bottom - rect.top - 7) / 2,
-                     4, 7, mem_hdc, 0, 0, SRCCOPY, 0, 0 );
-        NtGdiSelectBitmap( mem_hdc, prev_bitmap );
-        NtGdiDeleteObjectApp( mem_hdc );
+        int size = get_system_metrics( SM_CYMENUCHECK ), color;
+        int x = rect.right - size, y = (rect.top + rect.bottom - size) / 2 - 1;
+
+        if (embossed_item( item ))
+        {
+            NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, get_sys_color( COLOR_BTNHIGHLIGHT ), &text );
+            draw_menu_mark( hdc, x + 1, y + 1, size, '8' );
+            color = COLOR_BTNSHADOW;
+        }
+        else if (item->fState & MF_GRAYED) color = COLOR_GRAYTEXT;
+        else color = item->fState & MF_HILITE ? COLOR_HIGHLIGHTTEXT : COLOR_MENUTEXT;
+        NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, get_sys_color( color ), embossed_item( item ) ? NULL : &text );
+        draw_menu_mark( hdc, x, y, size, '8' );
+        NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, text, NULL );
         return;
     }
+    mem_hdc = NtGdiCreateCompatibleDC( hdc );
     prev_bitmap = NtGdiSelectBitmap( mem_hdc, get_arrow_bitmap() );
     NtGdiBitBlt( hdc, rect.right - arrow_width - 1,
                  (rect.top + rect.bottom - arrow_height) / 2,
@@ -2662,7 +2699,7 @@ static void draw_bitmap_item( HWND hwnd, HDC hdc, struct menu_item *item, const 
             if (xp_popup_menus())
             {
                 logfont.lfHeight -= 2;
-                lower = 3;
+                lower = 2;
             }
             TRACE( " height %d rect %s\n", logfont.lfHeight, wine_dbgstr_rect( rect ));
             hfont = NtGdiHfontCreate( &logfont, sizeof(logfont), 0, 0, NULL );
@@ -2674,7 +2711,15 @@ static void draw_bitmap_item( HWND hwnd, HDC hdc, struct menu_item *item, const 
         else
         {
             r = *rect;
-            InflateRect( &r, -1, -1 );
+            if (xp_popup_menus())
+            {
+                /* like the buttons of a title bar, Close apart from the other two
+                 * (Windows 2000, XP and 7, tests/win2k-looks.c) */
+                InflateRect( &r, 0, -2 );
+                if (type == MENU_MIN_BUTTON) r.left += 2;
+                else r.right -= 2;
+            }
+            else InflateRect( &r, -1, -1 );
             if (item->fState & MF_HILITE) down = TRUE;
             draw_menu_button( hwnd, hdc, &r, type, down, grayed );
         }
@@ -2979,7 +3024,7 @@ static void draw_menu_item( HWND hwnd, struct menu *menu, HWND owner, HDC hdc,
         NtGdiGetAndSetDCDword( hdc, NtGdiGetBkColor, old_bk, NULL );
         NtGdiGetAndSetDCDword( hdc, NtGdiGetTextColor, old_text, NULL );
         if (item->fType & MF_POPUP)
-            draw_popup_arrow( hdc, rect, arrow_width, arrow_height );
+            draw_popup_arrow( hdc, item, rect, arrow_width, arrow_height );
         goto done;
     }
 
@@ -3054,7 +3099,7 @@ bk_mode_set:
         RECT rc = rect;
 
         InflateRect( &rc, -1, 0 );
-        rc.top = ( rc.top + rc.bottom) / 2;
+        rc.top = ( rc.top + rc.bottom) / 2 - (xp_popup_menus() ? 1 : 0);
         if (flat_menu)
         {
             oldPen = NtGdiSelectPen( hdc, get_sys_color_pen( COLOR_BTNSHADOW ));
@@ -3116,6 +3161,20 @@ bk_mode_set:
                 NtGdiDeleteObjectApp( mem_hdc );
                 checked = TRUE;
             }
+            else if ((item->fState & MF_CHECKED) && xp_popup_menus())
+            {
+                WCHAR mark = item->fType & MFT_RADIOCHECK ? 'h' : 'a';
+                int left = rect.left + 2, top = (y - (int)check_bitmap_height) / 2;
+
+                if (embossed_item( item ))
+                {
+                    NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, get_sys_color( COLOR_BTNHIGHLIGHT ), NULL );
+                    draw_menu_mark( hdc, left + 1, top + 1, check_bitmap_height, mark );
+                    NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, get_sys_color( COLOR_BTNSHADOW ), NULL );
+                }
+                draw_menu_mark( hdc, left, top, check_bitmap_height, mark );
+                checked = TRUE;
+            }
             else if (item->fState & MF_CHECKED) /* standard bitmaps */
             {
                 RECT r;
@@ -3144,7 +3203,7 @@ bk_mode_set:
         }
         /* Draw the popup-menu arrow */
         if (item->fType & MF_POPUP)
-            draw_popup_arrow( hdc, rect, arrow_width, arrow_height);
+            draw_popup_arrow( hdc, item, rect, arrow_width, arrow_height);
         rect.left += 4;
         if (!(menu->dwStyle & MNS_NOCHECK))
             rect.left += check_bitmap_width;
@@ -3163,13 +3222,22 @@ bk_mode_set:
     {
         int i;
         HFONT prev_font = 0;
+        DWORD highlight = RGB(0xff, 0xff, 0xff), shadow = RGB(0x80, 0x80, 0x80);
         UINT format = menu_bar ?
             DT_CENTER | DT_VCENTER | DT_SINGLELINE :
             DT_LEFT | DT_VCENTER | DT_SINGLELINE;
 
+        if (xp_popup_menus())
+        {
+            highlight = get_sys_color( COLOR_BTNHIGHLIGHT );
+            shadow = get_sys_color( embossed_item( item ) ? COLOR_BTNSHADOW : COLOR_GRAYTEXT );
+        }
+
         /* Windows 2000 menu bar text is drawn one pixel higher than
            DT_VCENTER within the item rect (see win2k_menu_bar). */
         if (menu_bar && win2k_menu_bar()) { rect.top--; rect.bottom--; }
+        /* that of popup menus too, in Windows 2000, XP and 7 (tests/win2k-looks.c) */
+        if (!menu_bar && xp_popup_menus()) { rect.top--; rect.bottom--; }
 
         if (!(menu->dwStyle & MNS_CHECKORBMP))
             rect.left += menu->textOffset;
@@ -3203,20 +3271,16 @@ bk_mode_set:
             if ((item->text[i] == '\t') || (item->text[i] == '\b'))
                 break;
 
-        /* XP's flat menus draw disabled text in the gray text colour, without the
-         * classic embossing. */
-        if ((item->fState & MF_GRAYED) && flat_menu && xp_popup_menus())
-            NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, get_sys_color( COLOR_GRAYTEXT ), NULL );
-        else if (item->fState & MF_GRAYED)
+        if (item->fState & MF_GRAYED)
         {
             if (!(item->fState & MF_HILITE) )
             {
                 ++rect.left; ++rect.top; ++rect.right; ++rect.bottom;
-                NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, RGB(0xff, 0xff, 0xff), NULL );
+                NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, highlight, NULL );
                 DrawTextW( hdc, item->text, i, &rect, format );
                 --rect.left; --rect.top; --rect.right; --rect.bottom;
             }
-            NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, RGB(0x80, 0x80, 0x80), NULL );
+            NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, shadow, NULL );
         }
 
         DrawTextW( hdc, item->text, i, &rect, format );
@@ -3227,6 +3291,8 @@ bk_mode_set:
             if (item->text[i] == '\t')
             {
                 rect.left = item->xTab;
+                /* it is relative to the items' area; Windows has two more pixels there */
+                if (xp_popup_menus()) rect.left += menu->items_rect.left + 2;
                 format = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
             }
             else
@@ -3235,18 +3301,16 @@ bk_mode_set:
                 format = DT_RIGHT | DT_VCENTER | DT_SINGLELINE;
             }
 
-            if ((item->fState & MF_GRAYED) && flat_menu && xp_popup_menus())
-                NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, get_sys_color( COLOR_GRAYTEXT ), NULL );
-            else if (item->fState & MF_GRAYED)
+            if (item->fState & MF_GRAYED)
             {
                 if (!(item->fState & MF_HILITE) )
                 {
                     ++rect.left; ++rect.top; ++rect.right; ++rect.bottom;
-                    NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, RGB(0xff, 0xff, 0xff), NULL );
+                    NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, highlight, NULL );
                     DrawTextW( hdc, item->text + i + 1, -1, &rect, format );
                     --rect.left; --rect.top; --rect.right; --rect.bottom;
                 }
-                NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, RGB(0x80, 0x80, 0x80), NULL );
+                NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, shadow, NULL );
             }
             DrawTextW( hdc, item->text + i + 1, -1, &rect, format );
         }
@@ -3626,8 +3690,8 @@ static void calc_popup_menu_size( struct menu *menu, UINT max_height )
     menu->nTotalHeight = menu->items_rect.bottom;
 
     /* space for the border */
-    OffsetRect( &menu->items_rect, MENU_MARGIN, MENU_MARGIN - (xp_popup_menus() ? 1 : 0) );
-    menu->Height = menu->items_rect.bottom + MENU_MARGIN + (xp_popup_menus() ? 1 : 0);
+    OffsetRect( &menu->items_rect, MENU_MARGIN, MENU_MARGIN );
+    menu->Height = menu->items_rect.bottom + MENU_MARGIN;
     menu->Width = menu->items_rect.right + MENU_MARGIN;
 
     /* Adjust popup height if it exceeds maximum */
@@ -4059,7 +4123,7 @@ static HMENU show_sub_popup( HWND owner, HMENU hmenu, BOOL select_first, UINT fl
                 rect.left += get_system_metrics( SM_CXBORDER );
             else
                 rect.left += item_rect.right - get_system_metrics( SM_CXBORDER );
-            rect.top += item_rect.top - MENU_MARGIN + (xp_popup_menus() ? 1 : 0);
+            rect.top += item_rect.top - MENU_MARGIN;
             rect.right = item_rect.left - item_rect.right + get_system_metrics( SM_CXBORDER );
             rect.bottom = item_rect.top - item_rect.bottom - 2 * MENU_MARGIN;
         }

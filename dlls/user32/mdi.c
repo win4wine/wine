@@ -87,6 +87,7 @@
 #include "wownt32.h"
 #include "controls.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mdi);
 
@@ -827,14 +828,32 @@ static BOOL MDI_AugmentFrameMenu( HWND frame, HWND hChild )
 
       if (hdc)
       {
-        int cx, cy;
+        int cx, cy, x = 0, y = 0;
         cx = GetSystemMetrics(SM_CXSMICON);
         cy = GetSystemMetrics(SM_CYSMICON);
+        /* Windows 2000, XP and 7 (tests/win2k-looks.c): as large as the buttons,
+         * with room on its left */
+        if (win4wine_shell() == WIN4WINE_SHELL_WIN2K || win4wine_shell() == WIN4WINE_SHELL_XP ||
+            win4wine_shell() == WIN4WINE_SHELL_REACTOS)
+        {
+            x = 4;
+            y = 2;
+            cx = GetSystemMetrics(SM_CXMENUSIZE) - 2;
+            cy = GetSystemMetrics(SM_CYMENUSIZE) - 4;
+        }
         hMemDC = CreateCompatibleDC(hdc);
-        hBitmap = CreateCompatibleBitmap(hdc, cx, cy);
+        hBitmap = CreateCompatibleBitmap(hdc, x + cx, cy + 2 * y);
         hOldBitmap = SelectObject(hMemDC, hBitmap);
         SetMapMode(hMemDC, MM_TEXT);
-        NtUserDrawIconEx(hMemDC, 0, 0, hIcon, cx, cy, 0, GetSysColorBrush(COLOR_MENU), DI_NORMAL);
+        if (x)
+        {
+            RECT rect = { 0, 0, x + cx, cy + 2 * y };
+            BOOL flat = FALSE;
+            SystemParametersInfoW(SPI_GETFLATMENU, 0, &flat, 0);
+            FillRect(hMemDC, &rect, GetSysColorBrush(flat ? COLOR_MENUBAR : COLOR_MENU));
+            NtUserDrawIconEx(hMemDC, x, y, hIcon, cx, cy, 0, 0, DI_NORMAL);
+        }
+        else NtUserDrawIconEx(hMemDC, 0, 0, hIcon, cx, cy, 0, GetSysColorBrush(COLOR_MENU), DI_NORMAL);
         SelectObject (hMemDC, hOldBitmap);
         DeleteDC(hMemDC);
         NtUserReleaseDC( hChild, hdc );

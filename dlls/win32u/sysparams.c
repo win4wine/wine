@@ -6929,7 +6929,10 @@ BOOL WINAPI NtUserSystemParametersInfo( UINT action, UINT val, void *ptr, UINT w
                   set_entry( &entry_STATUSLOGFONT, 0, &nm->lfStatusFont, winini ) &&
                   set_entry( &entry_MESSAGELOGFONT, 0, &nm->lfMessageFont, winini );
             if (ret && win4wine_shell() != WIN4WINE_SHELL_NONE && win4wine_shell() != WIN4WINE_SHELL_OTHER)
+            {
+                reset_menu_fonts();
                 notify_nc_metrics();
+            }
         }
         break;
     }

@@ -1223,6 +1223,25 @@ static BOOL UITOOLS95_DrawFrameMenu(HDC dc, LPRECT r, UINT uFlags)
     int xc, yc;
     BOOL retval = TRUE;
 
+    /* Windows 2000's and XP's check mark and bullet are Marlett's
+     * (tests/win2k-looks.c, 8 to 40 pixels) */
+    if (win4wine_external_shell() && ((uFlags & 0xff) == DFCS_MENUCHECK || (uFlags & 0xff) == DFCS_MENUBULLET))
+    {
+        HFONT font = CreateFontW(-SmallDiam, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, SYMBOL_CHARSET, OUT_DEFAULT_PRECIS,
+                                 CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, L"Marlett"), old_font = SelectObject(dc, font);
+        COLORREF text = SetTextColor(dc, RGB(0, 0, 0));
+        UINT align = SetTextAlign(dc, TA_TOP | TA_LEFT);
+        int mode = SetBkMode(dc, TRANSPARENT);
+
+        FillRect(dc, r, GetStockObject(WHITE_BRUSH));
+        TextOutW(dc, myr.left - (SmallDiam >= 12), myr.top, (uFlags & 0xff) == DFCS_MENUCHECK ? L"a" : L"h", 1);
+        SetBkMode(dc, mode);
+        SetTextAlign(dc, align);
+        SetTextColor(dc, text);
+        DeleteObject(SelectObject(dc, old_font));
+        return TRUE;
+    }
+
     /* Using black and white seems to be utterly wrong, but win95 doesn't */
     /* use anything else. I think I tried all sys-colors to change things */
     /* without luck. It seems as if this behavior is inherited from the */
