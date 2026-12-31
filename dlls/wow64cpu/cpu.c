@@ -431,8 +431,8 @@ NTSTATUS WINAPI BTCpuGetContext( HANDLE thread, HANDLE process, void *unknown, I
     }
     if (flags & CONTEXT_I386_SEGMENTS)
     {
-        ctx->SegDs = ds64_sel;
-        ctx->SegEs = ds64_sel;
+        ctx->SegDs = LOWORD(area->SegDs);
+        ctx->SegEs = LOWORD(area->SegEs);
         ctx->SegFs = LOWORD(area->SegFs);
         ctx->SegGs = ds64_sel;
         ctx->ContextFlags |= CONTEXT_I386_SEGMENTS;
@@ -475,8 +475,8 @@ NTSTATUS WINAPI BTCpuSetContext( HANDLE thread, HANDLE process, void *unknown, I
     }
     if (flags & CONTEXT_I386_SEGMENTS)  /* %fs stays that of the TEB */
     {
-        area->SegDs = ds64_sel;
-        area->SegEs = ds64_sel;
+        area->SegDs = ctx->SegDs;
+        area->SegEs = ctx->SegEs;
         area->SegGs = ds64_sel;
     }
     return STATUS_SUCCESS;
