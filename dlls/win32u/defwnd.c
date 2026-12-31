@@ -1550,6 +1550,9 @@ static HICON get_nc_icon_for_window( HWND hwnd )
     if (win && win != WND_OTHER_PROCESS && win != WND_DESKTOP)
     {
         icon = win->hIconSmall;
+        /* the 16x16 image of the big icon's resource, as on Windows 2000 and XP
+         * (tests/win2k-looks.c), not the big icon shrunk */
+        if (!icon) icon = win->hIconSmall2;
         if (!icon) icon = win->hIcon;
         release_win_ptr( win );
     }
@@ -2110,14 +2113,14 @@ BOOL WINAPI NtUserDrawCaptionTemp( HWND hwnd, HDC hdc, const RECT *rect, HFONT f
 
         if (flags & DC_ACTIVE)
         {
-            /* The pushed look is the face dithered with the highlight colour,
+            /* The pushed look is the face colour checkered with the highlight colour,
              * whatever colours the DC has (Windows 2000's taskbar leaves its
              * tab control's face and black text colours in it). */
             HBRUSH hbr = NtGdiSelectBrush( hdc, get_55aa_brush() );
             DWORD text, bk;
-            NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, RGB( 0, 0, 0 ), &text );
+            NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, get_sys_color( COLOR_3DFACE ), &text );
             NtGdiGetAndSetDCDword( hdc, NtGdiSetBkColor, get_sys_color( COLOR_3DHILIGHT ), &bk );
-            NtGdiPatBlt( hdc, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, 0xfa0089 );
+            NtGdiPatBlt( hdc, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, PATCOPY );
             NtGdiGetAndSetDCDword( hdc, NtGdiSetBkColor, bk, NULL );
             NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, text, NULL );
             NtGdiSelectBrush( hdc, hbr );
@@ -2129,11 +2132,11 @@ BOOL WINAPI NtUserDrawCaptionTemp( HWND hwnd, HDC hdc, const RECT *rect, HFONT f
         draw_caption_bar( hdc, &rc, style, flags & DC_ACTIVE, flags & DC_GRADIENT );
     }
 
-    /* drawing icon; Windows 7 draws none and leaves no room for one when
-     * there is neither a window nor an icon (the reference Windows 7,
-     * tests/preview-temp.c; the preview of "Window Color and Appearance") */
+    /* drawing icon; Windows draws none and leaves no room for one when there is
+     * neither a window nor an icon (Windows 2000, XP and 7: tests/win2k-looks.c,
+     * tests/preview-temp.c), as in the previews of the colour settings */
     if ((flags & DC_ICON) && !(flags & DC_SMALLCAP) &&
-        (hwnd || icon || win4wine_shell() != WIN4WINE_SHELL_WIN7))
+        (hwnd || icon))
     {
         POINT pt;
 
