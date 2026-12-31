@@ -1281,9 +1281,9 @@ void WINAPI Control_RunDLLW(HWND hWnd, HINSTANCE hInst, LPCWSTR cmd, DWORD nCmdS
     TRACE("(%p, %p, %s, 0x%08lx)\n",
 	  hWnd, hInst, debugstr_w(cmd), nCmdShow);
 
-    /* win4wine: Windows 7's ncpa.cpl creates the shell's objects without
-     * initializing COM itself */
-    if (win4wine_shell() == WIN4WINE_SHELL_WIN7)
+    /* win4wine: Windows 7's ncpa.cpl creates the shell's objects, and ReactOS's
+     * applets the pages that extensions add, without initializing COM themselves */
+    if (win4wine_shell() == WIN4WINE_SHELL_WIN7 || win4wine_shell() == WIN4WINE_SHELL_REACTOS)
         hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
     memset(&panel, 0, sizeof(panel));
