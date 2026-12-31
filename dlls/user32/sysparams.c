@@ -156,6 +156,20 @@ void release_display_dc( HDC hdc )
     LeaveCriticalSection( &display_dc_section );
 }
 
+/* win4wine: whether the program is a game, by the libraries that it and its
+ * DLLs link to, all of which are mapped by now. Stretched, a game that sets an
+ * 800x600 mode at 144 DPI finds a screen of 533x400. */
+static BOOL is_game(void)
+{
+    static const WCHAR * const names[] = { L"ddraw.dll", L"d3dim.dll", L"d3drm.dll", L"d3d8.dll", L"d3d9.dll",
+                                           L"d3d10.dll", L"d3d11.dll", L"dinput.dll", L"dinput8.dll",
+                                           L"opengl32.dll", L"glide2x.dll", L"glide3x.dll", L"sdl.dll", L"sdl2.dll" };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(names); i++) if (GetModuleHandleW( names[i] )) return TRUE;
+    return FALSE;
+}
+
 /***********************************************************************
  *           SYSPARAMS_Init
  */
@@ -210,6 +224,8 @@ void SYSPARAMS_Init(void)
         else
             SetProcessDpiAwarenessContext( DPI_AWARENESS_CONTEXT_UNAWARE );
     }
+    else if (win4wine_external_shell() && is_game())
+        SetProcessDpiAwarenessContext( DPI_AWARENESS_CONTEXT_SYSTEM_AWARE );
 }
 
 static BOOL update_desktop_wallpaper(void)

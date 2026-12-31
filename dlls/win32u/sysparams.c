@@ -6372,6 +6372,31 @@ static char *get_app_compat_flags( const WCHAR *appname )
     return compat_flags;
 }
 
+/* win4wine: whether the program is the shell's or came with its Windows:
+ * HKCU\Software\Wine, ShellPaths has the folders of those, each with a
+ * semicolon after it (see parse_win_version in ntdll). Without the value the
+ * prefix is one shell's own, and all programs count as such. */
+static BOOL is_shell_program(void)
+{
+    const WCHAR *image = RtlGetCurrentPeb()->ProcessParameters->ImagePathName.Buffer, *p, *end;
+    char buffer[4096 + sizeof(KEY_VALUE_PARTIAL_INFORMATION)];
+    KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
+    unsigned int len = lstrlenW( image );
+    BOOL ret = TRUE;
+    HKEY hkey;
+
+    if (!(hkey = reg_open_hkcu_key( "Software\\Wine" ))) return TRUE;
+    if (query_reg_ascii_value( hkey, "ShellPaths", info, sizeof(buffer) - sizeof(WCHAR) ))
+    {
+        ((WCHAR *)info->Data)[info->DataLength / sizeof(WCHAR)] = 0;
+        ret = FALSE;
+        for (p = (const WCHAR *)info->Data; !ret && (end = wcschr( p, ';' )); p = end + 1)
+            ret = end > p && len > end - p && !wcsnicmp( image, p, end - p ) && image[end - p] == '\\';
+    }
+    NtClose( hkey );
+    return ret;
+}
+
 void sysparams_init(void)
 {
     WCHAR buffer[MAX_PATH+16], *p, *appname;
@@ -6504,8 +6529,11 @@ void sysparams_init(void)
     free( app_compat_flags );
 
     /* XP has no DPI virtualization: every program draws at the system DPI
-     * itself. Keep an explicit AppCompatFlags layer, ignore manifests. */
-    if (win4wine_external_shell()) NtUserSetProcessDpiAwarenessContext( NTUSER_DPI_SYSTEM_AWARE, 0 );
+     * itself. The shell and the programs of its Windows do so well; keep an
+     * explicit AppCompatFlags layer, ignore manifests. A program installed
+     * later is stretched unless it says that it is DPI aware, as on Windows
+     * since Vista: it would stay as small as at 96 DPI. */
+    if (win4wine_external_shell() && is_shell_program()) NtUserSetProcessDpiAwarenessContext( NTUSER_DPI_SYSTEM_AWARE, 0 );
 }
 
 /* win4wine: raised whenever this process learns of a new wallpaper, so that
