@@ -3609,7 +3609,7 @@ HWND is_menu_active(void)
 /* Calculate the size of a popup menu */
 static void calc_popup_menu_size( struct menu *menu, UINT max_height )
 {
-    BOOL textandbmp = FALSE, multi_col = FALSE;
+    BOOL textandbmp = FALSE, multi_col = FALSE, mixed = FALSE;
     int org_x, org_y, max_tab, max_tab_width;
     struct menu_item *item;
     UINT start, i;
@@ -3639,6 +3639,8 @@ static void calc_popup_menu_size( struct menu *menu, UINT max_height )
             menu->textOffset = max( menu->textOffset, size.cx );
         }
     }
+    if (win4wine_external_shell())
+        for (i = 0; i < menu->nItems; i++) if (!(menu->items[i].fType & MF_OWNERDRAW)) mixed = TRUE;
 
     while (start < menu->nItems)
     {
@@ -3667,6 +3669,19 @@ static void calc_popup_menu_size( struct menu *menu, UINT max_height )
                 max_tab_width = max( max_tab_width, item->rect.right-item->xTab );
             }
             if (item->text && item->hbmpItem) textandbmp = TRUE;
+        }
+
+        /* Next to items that the menu draws itself, Windows 2000, XP and 7 give an
+         * owner-drawn one room for the check mark, and 2000 and XP for the shortcuts too
+         * (tests/menu-owner-draw.c) */
+        if (mixed)
+        {
+            int room = get_system_metrics( SM_CXMENUCHECK ) + menucharsize.cx;
+
+            if (max_tab_width && xp_popup_menus()) room += max( 0, max_tab_width - popup_arrow_width() - 2 );
+            for (item = &menu->items[start]; item < &menu->items[i]; item++)
+                if (item->fType & MF_OWNERDRAW)
+                    menu->items_rect.right = max( menu->items_rect.right, item->rect.right + room );
         }
 
         /* Finish the column (set all items to the largest width found) */
