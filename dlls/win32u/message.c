@@ -2650,6 +2650,12 @@ static unsigned int get_shell_hooks( HWND *hooks, unsigned int size )
  * only when it draws a button (set_window_icon). */
 void post_shell_redraw( HWND hwnd )
 {
+    post_shell_hook( HSHELL_REDRAW, hwnd );
+}
+
+/* Tells the windows registered with RegisterShellHookWindow. */
+void post_shell_hook( UINT event, HWND hwnd )
+{
     static const WCHAR shellhookW[] = {'S','H','E','L','L','H','O','O','K',0};
     UNICODE_STRING name = RTL_CONSTANT_STRING( shellhookW );
     UINT message = NtUserRegisterWindowMessage( &name );
@@ -2657,7 +2663,7 @@ void post_shell_redraw( HWND hwnd )
     unsigned int i, count;
 
     if (!message || !(count = get_shell_hooks( hooks, ARRAY_SIZE(hooks) ))) return;
-    for (i = 0; i < count; i++) NtUserPostMessage( hooks[i], message, HSHELL_REDRAW, (LPARAM)hwnd );
+    for (i = 0; i < count; i++) NtUserPostMessage( hooks[i], message, event, (LPARAM)hwnd );
 }
 
 static void post_task_list( BOOL foreground )

@@ -3258,6 +3258,10 @@ LRESULT default_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, 
     case WM_POPUPSYSTEMMENU:
         /* This is an undocumented message used by the windows taskbar to
          * display the system menu of windows that belong to other processes. */
+        /* win4wine: as on Windows, the shell hears that the window answers.
+         * Without it Windows 2000's taskbar puts its own menu over this one
+         * after two seconds (tests/system-menu-hook.c). */
+        if (win4wine_external_shell()) post_shell_hook( HSHELL_SYSMENU, hwnd );
         NtUserTrackPopupMenuEx( NtUserGetSystemMenu( hwnd, FALSE ), TPM_LEFTBUTTON | TPM_RIGHTBUTTON,
                                 (short)LOWORD(lparam), (short)HIWORD(lparam), hwnd, NULL );
         return 0;
