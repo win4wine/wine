@@ -1821,7 +1821,8 @@ static void update_wineprefix( BOOL force )
 
         if ((process = start_rundll32( inf_path, L"PreInstall", IMAGE_FILE_MACHINE_TARGET_HOST )))
         {
-            HWND hwnd = show_wait_window();
+            /* win4wine: a session's welcome screen is there already; the window came up over it */
+            HWND hwnd = GetEnvironmentVariableW( L"WIN4WINE_NO_UPDATE_WINDOW", NULL, 0 ) ? 0 : show_wait_window();
             for (;;)
             {
                 if (process)
