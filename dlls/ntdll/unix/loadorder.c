@@ -645,6 +645,16 @@ enum loadorder get_load_order( const UNICODE_STRING *nt_name, BOOL is_system_dir
         if (ret != LO_INVALID) goto done;
     }
 
+    /* win4wine: as in Wine 11, a program in syswow64 is an explicit path too.
+     * Windows 2000's Notepad, Task Manager and command prompt are there. */
+    if (is_system_dir && !main_exe_loaded && win4wine_external_shell() &&
+        wcsnicmp( nt_name->Buffer, system_dir, wcslen(system_dir) ))
+    {
+        ret = LO_NATIVE_BUILTIN;
+        TRACE( "got main exe default %s for %s\n", debugstr_loadorder(ret), debugstr_us(nt_name) );
+        goto done;
+    }
+
     /* and last the hard-coded default */
     ret = LO_DEFAULT;
     TRACE( "got hardcoded %s for %s\n", debugstr_loadorder(ret), debugstr_us(nt_name) );
