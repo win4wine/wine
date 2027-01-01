@@ -26,6 +26,7 @@
 #include "imm.h"
 #include "textserv.h"
 #include "wine/debug.h"
+#include "wine/win4wine.h"
 #include "editstr.h"
 #include "rtf.h"
 
@@ -42,6 +43,7 @@ struct host
     unsigned int want_return : 1;
     unsigned int sel_bar : 1;
     unsigned int client_edge : 1;
+    unsigned int created_border : 1; /* win4wine: WS_BORDER or WS_EX_CLIENTEDGE at first */
     unsigned int use_set_rect : 1;
     unsigned int use_back_colour : 1;
     unsigned int defer_release : 1;
@@ -86,9 +88,11 @@ static void host_init_props( struct host *host )
 
     host->sel_bar     = !!(style & ES_SELECTIONBAR);
     host->want_return = !!(style & ES_WANTRETURN);
+    host->created_border = !!(style & WS_BORDER);
 
     style = GetWindowLongW( host->window, GWL_EXSTYLE );
     host->client_edge = !!(style & WS_EX_CLIENTEDGE);
+    host->created_border |= host->client_edge;
 }
 
 struct host *host_create( HWND hwnd, CREATESTRUCTW *cs, BOOL emulate_10 )
@@ -1446,6 +1450,8 @@ static LRESULT RichEditWndProc_common( HWND hwnd, UINT msg, WPARAM wparam,
             if (!wparam) IntersectRect( &host->set_rect, &host->set_rect, &host->client_rect );
             host->use_set_rect = 1;
         }
+        /* The space around the rectangle too, which the application may draw. */
+        if (msg == EM_SETRECT && win4wine_external_shell()) InvalidateRect( hwnd, NULL, TRUE );
         ITextServices_OnTxPropertyBitsChange( host->text_srv, TXTBIT_CLIENTRECTCHANGE, 0 );
         break;
     }
@@ -1483,6 +1489,23 @@ static LRESULT RichEditWndProc_common( HWND hwnd, UINT msg, WPARAM wparam,
         res = 0;
         break;
     }
+    case WM_WINDOWPOSCHANGING:
+        /* win4wine: as on Windows, a control that was created with a border has
+         * its parent repaint its place. Windows 7's WordPad relies on it: it cuts
+         * the control to the page, and its frame draws the space around that. */
+        if (host->created_border && win4wine_external_shell())
+        {
+            HWND parent = GetAncestor( hwnd, GA_PARENT );
+            RECT rect;
+
+            GetWindowRect( hwnd, &rect );
+            MapWindowPoints( 0, parent, (POINT *)&rect, 2 );
+            InflateRect( &rect, 1, 1 );
+            if (parent != GetDesktopWindow()) InvalidateRect( parent, &rect, TRUE );
+        }
+        hr = S_FALSE; /* call defwndproc */
+        break;
+
     case WM_WINDOWPOSCHANGED:
     {
         RECT client;
