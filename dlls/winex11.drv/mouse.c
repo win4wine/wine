@@ -1680,19 +1680,27 @@ BOOL X11DRV_LeaveNotify( HWND hwnd, XEvent *xev )
 {
     XCrossingEvent *event = &xev->xcrossing;
     POINT pt = { event->x, event->y }, root = { event->x_root, event->y_root };
-    UINT time = EVENT_x11_time_to_win32_time( event->time );
+    INPUT input = { .type = INPUT_MOUSE };
 
     if (win4wine_shell() == WIN4WINE_SHELL_NONE) return FALSE;
 
-    TRACE( "hwnd %p/%lx pos %d,%d mode %d detail %d\n", hwnd, event->window,
-           event->x, event->y, event->mode, event->detail );
+    TRACE( "hwnd %p/%lx pos %s mode %d detail %d\n", hwnd, event->window,
+           wine_dbgstr_point( &pt ), event->mode, event->detail );
 
     if (event->mode != NotifyNormal || event->detail == NotifyInferior) return FALSE;
     if (hwnd == NtUserGetAncestor( get_capture_window(), GA_ROOT )) return FALSE;
     if (is_old_motion_event( event->serial )) return FALSE;
 
     pt = map_event_coords( hwnd, event->window, event->root, root, pt );
-    send_mouse_input( hwnd, pt, MOUSEEVENTF_ABSOLUTE, 0, time, NULL );
+    input.mi.dx      = pt.x;
+    input.mi.dy      = pt.y;
+    input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+    input.mi.time    = EVENT_x11_time_to_win32_time( event->time );
+    /* To no window: the server finds the one the cursor is over now. Sent to
+     * the window left, it took the move from another Wine window entered at the
+     * same place, whose own was then no change any more (a notification icon
+     * clicked at once was not lit, and the taskbar's menu opened too). */
+    NtUserSendHardwareInput( 0, 0, &input, 0 );
     return TRUE;
 }
 
