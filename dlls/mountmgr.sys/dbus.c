@@ -540,7 +540,7 @@ static void udisks2_add_device( const char *udi, DBusMessageIter *dict, DBusMess
 /* UDisks2 is almost, but not quite, entirely unlike UDisks.
  * It would have been easy to make it backwards compatible, but where would be the fun in that?
  */
-static BOOL udisks2_add_devices( const char *changed )
+static BOOL udisks2_add_devices( const char *changed, BOOL mapped_only )
 {
     DBusMessage *request, *reply;
     DBusMessageIter dict, iter, block;
@@ -570,6 +570,7 @@ static BOOL udisks2_add_devices( const char *changed )
         {
             if (!starts_with( udi, "/org/freedesktop/UDisks2/block_devices/" )) continue;
             if (changed && strcmp( changed, udi )) continue;
+            if (mapped_only && !starts_with( udi, "/org/freedesktop/UDisks2/block_devices/dm_2d" )) continue;
             udisks2_add_device( udi, &dict, &block );
         }
     }
@@ -607,18 +608,21 @@ static DBusHandlerResult udisks_filter( DBusConnection *ctx, DBusMessage *msg, v
              p_dbus_message_get_args( msg, &error, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID ))
     {
         TRACE( "added %s\n", wine_dbgstr_a(path) );
-        udisks2_add_devices( path );
+        udisks2_add_devices( path, FALSE );
     }
     else if (p_dbus_message_is_signal( msg, "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved" ) &&
              p_dbus_message_get_args( msg, &error, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID ))
     {
         udisks_removed_device( path );
+        /* What was unlocked on it goes with it. UDisks2 says nothing of that
+         * one while a program keeps it from being closed. */
+        if (starts_with( path, "/org/freedesktop/UDisks2/block_devices/" )) udisks2_add_devices( NULL, TRUE );
     }
     else if (p_dbus_message_is_signal( msg, "org.freedesktop.DBus.Properties", "PropertiesChanged" ))
     {
         const char *udi = p_dbus_message_get_path( msg );
         TRACE( "changed %s\n", wine_dbgstr_a(udi) );
-        udisks2_add_devices( udi );
+        udisks2_add_devices( udi, FALSE );
     }
     else TRACE( "ignoring message type=%d path=%s interface=%s method=%s\n",
                 p_dbus_message_get_type( msg ), p_dbus_message_get_path( msg ),
@@ -660,7 +664,7 @@ void run_dbus_loop(void)
     p_dbus_connection_add_filter( connection, udisks_filter, NULL, NULL );
     p_dbus_bus_add_match( connection, udisks2_match_interfaces, &error );
     p_dbus_bus_add_match( connection, udisks2_match_properties, &error );
-    if (udisks2_add_devices( NULL )) goto found;
+    if (udisks2_add_devices( NULL, FALSE )) goto found;
     p_dbus_bus_remove_match( connection, udisks2_match_interfaces, &error );
     p_dbus_bus_remove_match( connection, udisks2_match_properties, &error );
 
